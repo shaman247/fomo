@@ -66,10 +66,13 @@ class BridgeRoutingMergeTests(unittest.TestCase):
         self.assertStaysOnDuplicate(redirects=((DUP, SURVIVOR, bridge()),),
                                     survivor_venue=OTHER_VENUE, dismissed=[(SURVIVOR, DUP)])
 
-    def test_suppressed_survivor_still_declines(self):
-        self.assertStaysOnDuplicate(
+    def test_suppressed_survivor_takes_the_bridged_source(self):
+        """2026-11-08: a hidden survivor takes the source (it stays hidden there)."""
+        links, relocations, _ = self.run_merge(
             redirects=((DUP, SURVIVOR, bridge()),), survivor_venue=OTHER_VENUE,
             survivor_state={SURVIVOR: (1, 0, OTHER_VENUE, SURVIVOR_NAME)})
+        self.assertEqual(links, [(SURVIVOR, CE)])
+        self.assertEqual(relocations, [])
 
 
 class BridgeRouteTargetTests(unittest.TestCase):

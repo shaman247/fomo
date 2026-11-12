@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from session_details import preserve_session_details
+from session_details import preserve_session_details, render_session_details
 
 
 def row(description, start_date, url='https://example.org/e/1', sublocation=''):
@@ -49,81 +49,81 @@ class FoldingTests(unittest.TestCase):
             event = preserve([row(ordered[0], '2026-10-03'), row(ordered[1], '2026-10-10')])
             self.assertEqual(event['description'], complete)
 
-    def test_per_date_lineups_stay_sections(self):
+    def test_description_never_carries_session_dates(self):
+        # Lineups, fees, rooms: whatever differs, dates stay in the occurrences.
         base = 'Start your Saturday night off swinging. No cover.'
-        rows = [row(base + ' Featuring Kaushik Viswanath, voice.', '2026-10-10'),
-                row(base + ' Featuring William Humphrey, sax.', '2026-10-17'),
-                row(base, '2026-10-31')]
+        cases = [
+            [row(base + ' Featuring Kaushik Viswanath, voice.', '2030-10-10'),
+             row(base + ' Featuring William Humphrey, sax.', '2030-10-17'),
+             row(base, '2030-10-31')],
+            [row('There is a $42 fee.', '2030-10-01'), row('There is a $32 fee.', '2030-10-08')],
+            [row('Adults only.', '2030-10-01', sublocation='Mainstage'),
+             row('All ages welcome.', '2030-10-08', sublocation='LAB')],
+            [row('No description available.', '2030-11-07', sublocation='Mainstage'),
+             row('No description available.', '2030-12-19', sublocation='LAB')],
+        ]
+        for rows in cases:
+            with self.subTest(first=rows[0]['description']):
+                event = preserve(rows)
+                self.assertNotRegex(event['description'], r'20\d\d-\d\d-\d\d|10:30am')
+                self.assertNotIn('\n\n', event['description'])
+                self.assertEqual(len(event['session_details']), len(rows))
+
+    def test_text_most_sessions_share_wins(self):
+        # e164161 Weekend Organ Meditations: one date's page adds that week's
+        # program; the other twelve Saturdays share the series text.
+        series = ('Weekend Organ Meditations on The Bicentennial Organ, 4–4:45 pm on '
+                  'Saturdays during the program year. The 2026–2027 season continues '
+                  'through May 29, 2027.')
+        extra = series + ' The 14 November program includes works by Sweelinck.'
+        rows = [row(extra, '2030-11-14')] + [
+            row(series, f'2030-11-{d}', url=f'https://example.org/e/{d}') for d in (21, 28)]
+        self.assertEqual(preserve(rows)['description'], series)
+
+    def test_blank_room_variant_does_not_split_the_room(self):
+        # e123252 Creation Station: the first date names its room and adds a
+        # line; five later dates give neither.
+        short = 'For all ages. Drop by to color, create, or craft.'
+        rows = [row(short + " Children's event for members; free of charge.", '2030-11-14',
+                    sublocation="Children's Library")]
+        rows += [row(short, f'2030-11-{d}') for d in (15, 21, 22)]
         event = preserve(rows)
-        self.assertIn('2026-10-10 10:30am–11:15am\n', event['description'])
-        self.assertIn('Kaushik Viswanath', event['description'])
-        self.assertIn('William Humphrey', event['description'])
-        self.assertEqual(event['description'].count('\n\n'), 2)
+        self.assertEqual(event['description'], short)
+        self.assertNotIn('sublocation', event)
 
-    def test_different_numbers_or_polarity_stay_sections(self):
-        pairs = [('There is a $42 fee for this 8-session class.',
-                  'There is a $32 fee for this 6-session class.'),
-                 ('Adults only.', 'All ages welcome.'),
-                 ('Registration required.', 'No registration required.'),
-                 ('Tonight’s show is sold out.', 'Tickets on sale tonight.')]
-        for a, b in pairs:
-            with self.subTest(a=a):
-                event = preserve([row(a, '2026-10-01'), row(b, '2026-10-08')])
-                self.assertIn(a, event['description'])
-                self.assertIn(b, event['description'])
+    def test_tie_goes_to_next_upcoming_session(self):
+        # A monthly book club: each date its own title, one session apiece.
+        rows = [row('Book club discussion of Munich.', '2030-10-08'),
+                row('Book club discussion of River of Doubt.', '2030-12-10'),
+                row('Book club discussion of Middlemarch.', '2030-11-12')]
+        event = dict(description=rows[0]['description'])
+        preserve_session_details(event, rows)
+        self.assertEqual(event['description'], 'Book club discussion of Munich.')
+        render_session_details(event, event['session_details'], today='2030-10-20')
+        self.assertEqual(event['description'], 'Book club discussion of Middlemarch.')
 
-    def test_same_text_in_different_rooms_keeps_room_headings(self):
-        text = 'Learn to play the trading card game Magic: The Gathering.'
-        event = preserve([row(text, '2026-10-01', sublocation='Room A'),
-                          row(text + ' ', '2026-10-08', sublocation='Room B')])
-        self.assertIn('— Room A', event['description'])
-        self.assertIn('— Room B', event['description'])
-        self.assertEqual(event['sublocation'], 'Varies by session; see description')
-
-    def test_all_stubs_keep_rooms_only_when_rooms_differ(self):
-        stub = 'No description available.'
-        # e74106: two stubs, one per stage, stay as heading-only room sections.
-        event = preserve([row(stub, '2026-11-07', sublocation='Mainstage'),
-                          row(stub, '2026-12-19', sublocation='LAB')])
-        self.assertEqual(event['description'],
-                         '2026-11-07 10:30am–11:15am — Mainstage\n\n'
-                         '2026-12-19 10:30am–11:15am — LAB')
-        self.assertEqual(event['sublocation'], 'Varies by session; see description')
-        for rooms in (('Mainstage', ''), ('', '')):
-            with self.subTest(rooms=rooms):
-                event = preserve([row('', '2026-11-07', sublocation=rooms[0]),
-                                  row(stub, '2026-12-19', sublocation=rooms[1])])
-                self.assertEqual(event['description'], stub)
-                self.assertNotIn('sublocation', event)
-
-    def test_undated_overview_leads_without_a_heading(self):
-        # e248690/e114951: an undated series row used to render as a blank
-        # heading ("\nOverview..." or " — Room\n...") or a leading "; ".
+    def test_undated_overview_wins_over_dated_sessions(self):
         overview = 'Teen poetry workshop series listed Sep 2 - Dec 16.'
-        dated = 'Tonight: Jane Doe leads a workshop on the sonnet.'
         undated = dict(row(overview, ''), start_time='', end_time='')
-        event = preserve([row(dated, '2026-10-21'), undated])
-        self.assertEqual(event['description'],
-                         overview + '\n\n2026-10-21 10:30am–11:15am\n' + dated)
-        roomed = preserve([row(dated, '2026-10-21', sublocation='Studio A'),
-                           dict(undated, sublocation='Media Center')])
-        self.assertEqual(roomed['description'],
-                         'Media Center\n' + overview
-                         + '\n\n2026-10-21 10:30am–11:15am — Studio A\n' + dated)
-        # An undated session inside a dated variant adds no empty label.
-        mixed = preserve([row(dated, '2026-10-21'), dict(undated, description=dated),
-                          row('Different text with Kim Lee.', '2026-10-28')])
-        self.assertTrue(mixed['description'].startswith('2026-10-21 10:30am–11:15am\n'))
+        rows = [row('Tonight: Jane Doe leads a workshop on the sonnet.', '2030-10-21'),
+                row('Tonight: Kim Lee on the ghazal.', '2030-10-28'), undated]
+        self.assertEqual(preserve(rows)['description'], overview)
 
-    def test_folded_sessions_share_one_heading_when_others_differ(self):
-        a = 'Prime Time Comedy featuring special guest comedians.'
-        a2 = 'Prime Time Comedy, featuring special guest comedians!'
-        b = a + " This session's lineup: Corinne Fisher, Tom Zappia."
-        event = preserve([row(b, '2026-10-03'), row(a, '2026-10-24'), row(a2, '2026-10-31')])
-        sections = event['description'].split('\n\n')
-        self.assertEqual(len(sections), 2)
-        self.assertTrue(sections[1].startswith(
-            '2026-10-24 10:30am–11:15am; 2026-10-31 10:30am–11:15am\n'))
+    def test_rooms_that_differ_become_a_room_list(self):
+        text = 'Learn to play the trading card game Magic: The Gathering.'
+        event = preserve([row(text, '2030-10-01', sublocation='Room A'),
+                          row(text, '2030-10-15', sublocation='Room B'),
+                          row(text + ' ', '2030-10-08', sublocation='Room B')])
+        self.assertEqual(event['description'], text)
+        self.assertEqual(event['sublocation'], 'Room B / Room A')
+        many = preserve([row(text, f'2030-10-0{i}', sublocation=f'Room {i}') for i in range(1, 5)])
+        self.assertEqual(many['sublocation'], 'Varies by session')
+
+    def test_typographic_variants_fold(self):
+        a = 'A free drop-in program for kids ages 6–12 on Mondays.'
+        b = 'A free drop-in program for kids ages 6-12 on Mondays.'
+        event = preserve([row(a, '2030-10-01'), row(b, '2030-10-08', url='https://example.org/e/2')])
+        self.assertEqual(event['description'], a)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """Keep date-specific room and eligibility evidence when grouping a series."""
 import json
 import re
+from datetime import date
 
 # Words whose presence flips meaning ("Adults only" vs "All ages", "No
 # registration" vs "Registration required"); texts must agree on them to fold.
@@ -14,12 +15,18 @@ def _placeholder_description(description):
     return normalized in ('', 'no description available.')
 
 
+# Typographic variants an extraction swaps freely ("ages 6–12" / "6-12").
+_TYPOGRAPHY = str.maketrans({'‐': '-', '‑': '-', '–': '-', '—': '-', '’': "'",
+                             '‘': "'", '“': '"', '”': '"'})
+
+
 def _words(text):
     return re.findall(r'\w+', text.casefold())
 
 
 def _specifics(text):
     """Numbers and mid-sentence capitalized words: names, prices, ages, dates."""
+    text = text.translate(_TYPOGRAPHY)
     found = set()
     for sentence in re.split(r'(?<=[.!?;:])\s+|\n+', text):
         for i, word in enumerate(re.findall(r"[\w$][\w'’$.-]*", sentence)):
@@ -133,44 +140,45 @@ def preserve_session_details(event, rows):
     render_session_details(event, details)
 
 
-def _session_labels(variant):
-    labels = []
-    for session in variant['sessions']:
-        if not session['start_date']:
-            continue
-        label = ' '.join(filter(None, [session['start_date'], session['start_time']]))
-        if session['end_date'] and session['end_date'] != session['start_date']:
-            label += ' through ' + session['end_date']
-        if session['end_time']:
-            label += '–' + session['end_time']
-        if label not in labels:
-            labels.append(label)
-    return labels
+# Shown when sessions name more distinct rooms than fit in one label.
+MANY_ROOMS = 'Varies by session'
+_MAX_LISTED_ROOMS = 3
 
 
-def render_session_details(event, details):
-    """Set the event's description (and mixed-room sublocation) from its variants."""
+def _variant_rank(variant, today):
+    """Sort key: the text most sessions share, then the next upcoming session.
+
+    An undated variant is the series overview and leads. A tie in session
+    count goes to the variant whose next date comes first (the one a visitor
+    is about to attend), then to the better text.
+    """
+    dates = sorted(s['start_date'] for s in variant['sessions'] if s['start_date'])
+    upcoming = [d for d in dates if d >= today]
+    first = (upcoming or dates or [''])[0]
+    return (bool(dates), -len(variant['sessions']), not upcoming, first,
+            _cut_off(variant['description']), -len(variant['description']))
+
+
+def render_session_details(event, details, today=None):
+    """Set the event's description (and mixed-room sublocation) from its variants.
+
+    Dates and times live in the occurrences, never in the description: when
+    sessions carry different text, the description is the one text that best
+    stands for the series (`_variant_rank`). Every variant stays in
+    `session_details` for routing and provenance.
+    """
     shown = _display_variants(details)
-    if len(shown) == 1:
-        event['description'] = shown[0]['description']
-        return
-    headed = [(_session_labels(v), v) for v in shown]
-    # Undated text (a series overview) leads; it gets no date heading.
-    headed.sort(key=lambda pair: bool(pair[0]))
-    sections = []
-    for labels, variant in headed:
-        heading = '; '.join(labels)
-        if variant['sublocation']:
-            heading = (heading + ' — ' if heading else '') + variant['sublocation']
-        if _placeholder_description(variant['description']):
-            sections.append(heading)
-        elif heading:
-            sections.append(heading + '\n' + variant['description'])
-        else:
-            sections.append(variant['description'])
-    event['description'] = '\n\n'.join(sections)
-    if len({v['sublocation'] for v in shown}) > 1:
-        event['sublocation'] = 'Varies by session; see description'
+    today = today or date.today().isoformat()
+    substantive = [v for v in shown if not _placeholder_description(v['description'])]
+    event['description'] = min(substantive or shown,
+                                key=lambda v: _variant_rank(v, today))['description']
+    rooms = []
+    for variant in sorted(shown, key=lambda v: -len(v['sessions'])):
+        if variant['sublocation'] and variant['sublocation'] not in rooms:
+            rooms.append(variant['sublocation'])
+    if len(rooms) > 1:
+        event['sublocation'] = (' / '.join(rooms) if len(rooms) <= _MAX_LISTED_ROOMS
+                                else MANY_ROOMS)
 
 
 def refresh_source_session_details(cursor, event_id, crawl_event_id, raw_data):
@@ -201,3 +209,134 @@ def refresh_source_session_details(cursor, event_id, crawl_event_id, raw_data):
     cursor.execute('UPDATE events SET description=%s,sublocation=%s WHERE id=%s',
                    (data['description'], data.get('sublocation') or None, event_id))
     return True
+
+
+# ── Editions (2026-11-11 user ruling) ──────────────────────────────────────
+# Dates whose text disagrees on a price, age band, class count or similar
+# number are separate events, not one series with several descriptions
+# (Painting Lounge $35 vs $40 nights; a fall and a winter class block). Only
+# numbers decide: names and wording vary with every extraction, and a
+# different book, film or lineup is named apart by the extractor instead
+# (SCHEDULE_EXCEPTIONS_RULE "DISTINCT EDITIONS").
+_MONTH_NAMES = ('january|february|march|april|may|june|july|august|september|'
+                'october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|'
+                'oct|nov|dec')
+_SCHEDULE_NOISE = re.compile(
+    r'\b\d{4}-\d{2}-\d{2}\b'                                   # ISO dates
+    r'|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b'                       # 11/14, 11/14/26
+    r'|\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.|noon)(?![a-z])'  # clock times
+    r'|\b\d{1,2}:\d{2}\b'                                      # 18:30
+    # Nov 14, Sept 1st, 15th & 22nd, November 18 and 19, Oct 2-9
+    r'|\b(?:' + _MONTH_NAMES + r')\.?\s+\d{1,2}(?:st|nd|rd|th)?\b'
+    r'(?:\s*(?:,|&|and|-|through|to)\s*\d{1,2}(?:st|nd|rd|th)?\b(?!\s*(?:am|pm|:)))*'
+    # 14 November. "May" only before a year or punctuation: "under 5 may attend".
+    r'|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:'
+    + _MONTH_NAMES.replace('may|', '') + r'|may(?=\s*(?:\d|[,.;]|$)))\b'
+    r'|\b(?:19|20)\d{2}s?\b|(?<![\w$])\'?\d0s\b'                # years, decades ('70s)
+    # A meeting's own place in a series ("Week 2 of 8", "Session 3", "Part 1")
+    # and a bare day ordinal ("on the 14th") differ per date, not per edition;
+    # the "of 8" class count is left to compare.
+    r'|\b(?:week|session|class|part|day|lesson|meeting|module|unit|chapter|night)\s*#?\s*\d+\b'
+    r'|\bthe\s+\d{1,2}(?:st|nd|rd|th)\b'
+    # Volatile or approximate counts: "Spots left: 3", "only 4 seats left",
+    # "Only 2 left!", "over 130 comics".
+    r'|\b(?:spots?|seats?|tickets?|places?)\s+(?:left|remaining|available)\W*\d+'
+    r'|\b\d+\s+(?:spots?|seats?|tickets?|places?)\s+(?:left|remaining|available)\b'
+    r'|\bonly\s+\d+\s+left\b'
+    # Durations and intervals: "1 hour 40 minutes", "every 10 minutes", "2.5-hour".
+    r'|\b\d+(?:\.\d+)?\s*-?\s*(?:minutes?|mins?|hours?|hrs?|hr)\b'
+    # Live sign-up tallies: "3 attendees", "12 going", "(1 remaining session shown)".
+    r'|\b\d+\s+(?:attendees?|going|rsvps?|interested|registered|signed\s+up|waitlisted'
+    r'|remaining\s+sessions?)\b'
+    r'|\b(?:over|more\s+than|nearly|almost)\s*\d+(?:[.,]\d+)*\+?',
+    re.IGNORECASE)
+# A number not glued to letters in front ("studio40", "Q3" are names).
+_NUMBER = re.compile(r'(?<![A-Za-z\d])\d+(?:[.,]\d+)*')
+
+
+def edition_numbers(text):
+    """The numbers a description states, apart from its own dates and times."""
+    if _placeholder_description(text):
+        return frozenset()
+    text = _SCHEDULE_NOISE.sub(' ', (text or '').translate(_TYPOGRAPHY))
+    found = set()
+    for token in _NUMBER.findall(text):
+        token = token.replace(',', '')
+        if '.' in token:
+            token = token.rstrip('0').rstrip('.')
+        found.add(token)
+    return frozenset(found)
+
+
+def _numbers_conflict(a, b):
+    return bool(a - b) and bool(b - a)
+
+
+def split_editions(rows):
+    """[(edition_key, rows)] when the rows' texts are separate editions, else None.
+
+    A text joins the first edition (most dates first) none of whose texts
+    states a conflicting number: each side has a number the other lacks. A
+    text sharing a date with an edition always joins it (two blurbs for one
+    slot are one event), and a text without numbers joins the largest. The key
+    is every number the edition's texts state; the merger compares keys by
+    conflict (`editions_conflict`), not equality, so a later extraction that
+    adds or drops an incidental number (a street address) stays the same edition.
+    """
+    variants = {}
+    for index, row in enumerate(rows):
+        text = (row.get('description') or '').strip()
+        variant = variants.setdefault(text, dict(rows=[], dates=set(), first=index,
+                                                 numbers=edition_numbers(text)))
+        variant['rows'].append(row)
+        if row.get('start_date'):
+            variant['dates'].add(row['start_date'])
+    if len(variants) < 2:
+        return None
+    editions = []
+    for variant in sorted(variants.values(), key=lambda v: (-len(v['dates']), v['first'])):
+        home = next((e for e in editions if e['dates'] & variant['dates']), None)
+        if home is None and not variant['numbers'] and editions:
+            home = editions[0]
+        if home is None:
+            home = next((e for e in editions if not any(
+                _numbers_conflict(variant['numbers'], n) for n in e['numbers'])), None)
+        if home is None:
+            home = dict(rows=[], dates=set(), numbers=[], first=variant['first'])
+            editions.append(home)
+        home['rows'] += variant['rows']
+        home['dates'] |= variant['dates']
+        home['numbers'].append(variant['numbers'])
+        home['first'] = min(home['first'], variant['first'])
+    # A shared date can pull conflicting texts into one edition (two programs
+    # in one slot). Editions whose stated numbers no longer conflict are one.
+    merged = True
+    while merged and len(editions) > 1:
+        merged = False
+        stated = [frozenset().union(*e['numbers']) for e in editions]
+        for i in range(len(editions)):
+            for j in range(i + 1, len(editions)):
+                if not _numbers_conflict(stated[i], stated[j]):
+                    editions[i]['rows'] += editions[j]['rows']
+                    editions[i]['numbers'] += editions[j]['numbers']
+                    editions[i]['first'] = min(editions[i]['first'], editions[j]['first'])
+                    del editions[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    if len(editions) < 2:
+        return None
+    order = {id(row): i for i, row in enumerate(rows)}
+    return [(edition_key(frozenset().union(*e['numbers'])),
+             sorted(e['rows'], key=lambda r: order[id(r)]))
+            for e in sorted(editions, key=lambda e: e['first'])]
+
+
+def edition_key(numbers):
+    return ' '.join(sorted(numbers, key=lambda n: (len(n), n)))
+
+
+def editions_conflict(key_a, key_b):
+    """Two edition keys name different editions: each states a number the other lacks."""
+    return _numbers_conflict(frozenset(key_a.split()), frozenset(key_b.split()))

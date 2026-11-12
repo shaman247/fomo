@@ -69,12 +69,10 @@ class PlaceholderDetailsTests(unittest.TestCase):
                 self.assertNotIn('No description available.', event['description'])
                 self.assertEqual(len(event['session_details']), 2)
                 if 'sublocation' in difference:
-                    # Its room is still worth showing, as a heading-only section.
-                    self.assertTrue(event['description'].startswith(
-                        '2026-10-01 7pm — Balcony\n\n2026-10-01 7pm — Main Room\n'))
-                    self.assertEqual(event['sublocation'], 'Varies by session; see description')
-                else:
-                    self.assertEqual(event['description'], 'Tickets are $20.')
+                    # Its room is still worth showing, in the room label.
+                    self.assertEqual(set(event['sublocation'].split(' / ')),
+                                     {'Balcony', 'Main Room'})
+                self.assertEqual(event['description'], 'Tickets are $20.')
 
     def test_missing_url_date_or_start_time_cannot_prove_duplicate(self):
         for field in ('url', 'start_date', 'start_time'):
@@ -115,9 +113,10 @@ class PlaceholderDetailsTests(unittest.TestCase):
                 self.row('All ages; admission is free.')]
         for ordered in (rows, list(reversed(rows))):
             event = self.preserve(ordered)
-            self.assertNotIn('No description available.', event['description'])
-            self.assertIn('Adults only; tickets $20.', event['description'])
-            self.assertIn('All ages; admission is free.', event['description'])
+            self.assertIn(event['description'], ('Adults only; tickets $20.',
+                                                 'All ages; admission is free.'))
+            self.assertEqual({v['description'] for v in event['session_details']},
+                             {'Adults only; tickets $20.', 'All ages; admission is free.'})
             self.assertEqual(len(event['session_details']), 2)
             self.assertTrue(all(v['sessions'][0]['start_date'] == '2026-10-01'
                                 for v in event['session_details']))

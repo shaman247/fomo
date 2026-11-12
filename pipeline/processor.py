@@ -993,6 +993,10 @@ _NON_EVENT_NAME_PATTERNS = [
     # anywhere is deliberately NOT matched — real events discuss cancel
     # culture, cancelled plans, etc.
     r'^\s*cancell?ed\s*[:\|\-—]',
+    # Temporal-marker prefix: "Canceled today - New Adults Social Group"
+    # (Great Neck LibCal), "Cancelled Today: Mindfulness Meditation". Corpus
+    # audit 2026-11-11: 1 event + 3 crawl_events, all genuine notices.
+    r'^\s*cancell?ed\s+(?:today|tonight|this\s+(?:week|weekend))\b',
     # Emphasis-wrapped prefix: "** CANCELED ** Center for Fiction | ..." (pw.org).
     r'^\s*\*+\s*cancell?ed\s*\*+',
     r'[\(\[\-—|]\s*cancell?ed\s*[\)\]]?\s*$',
@@ -1037,8 +1041,15 @@ _NON_EVENT_NAME_PATTERNS = [
     # Returns Social"); only the bare marker is dropped.
     r'^\s*(primary|general|presidential|municipal|special|run[\s-]?off|local|state|federal|school\s+board|village|town|county|borough)?\s*election\s+day\s*(\d{4})?\s*$',
     r'^\s*(presidential\s+)?primary\s+(election\s+)?day\s*(\d{4})?\s*$',
-    # Donation drop-off notices (a collection, not an attendable event)
-    r'\bdonations?\s+(accepted|drop[\s-]?off)\b',
+    # Donation intake is not an attendable event. A terminal payment note
+    # immediately following an activity ("Yin Yoga (Donation Accepted)")
+    # is different: preserve that class without exempting "Yoga Mat Donations
+    # Accepted" or any donation drop-off notice. Other junk rules still apply.
+    r'\bdonations?\s+drop[\s-]?off\b',
+    r'^(?!.*\b(?:yoga|vinyasa|meditation|classes?|workshops?|concerts?|'
+    r'performances?|lectures?|talks?|tours?|screenings?)'
+    r'\s*[\(\[]?\s*donations?\s+accepted\s*[\)\]]?\s*$)'
+    r'.*\bdonations?\s+accepted\b',
     # Cinema/venue placeholder listing pages
     r'\bshowtimes\b',
     # SEO / spam injected into crawled calendars
@@ -2593,6 +2604,17 @@ _ARCHIVAL_GATHERING_VETO_RE = re.compile(
     r'workshop|class|guided|meet\s+(?:us|at)|performance|screening|'
     r'doors\s+open|refreshments)\b', re.IGNORECASE)
 
+# Recordings of past library programs. BPL republishes a finished program as
+# "Virtual - <title>" whose body opens "Watch a video of this prior event:"; the
+# row is a video link, not something on the calendar. Verified 2026-11-11 over
+# all events: 4 description matches (221173, 229367, 234849, 319251), all
+# "Virtual - " BPL recordings, 0 false positives; 25 other "Virtual - " rows
+# (live online programs) do not carry the phrase.
+_PAST_RECORDING_NAME_RE = re.compile(r'^\s*virtual\s*[-\u2013\u2014:]\s*\S', re.IGNORECASE)
+_PAST_RECORDING_DESC_RE = re.compile(
+    r'\b(?:watch|view)\s+(?:a|the)\s+(?:video|recording)\s+of\s+(?:this|the|a)\s+'
+    r'(?:prior|past|previous)\s+event\b', re.IGNORECASE)
+
 # (3) Academic / registrar calendar milestones. University and community-college
 # feeds publish their whole academic calendar as "events": add/drop deadlines,
 # tuition-refund cutoffs, pass/fail request windows, term start dates, final-exam
@@ -3892,6 +3914,8 @@ _JUNK_RULES = (
     # "On this Day:" archival post narrating a past anniversary, not a gathering.
     _JunkRule('archival_on_this_day', _ARCHIVAL_ON_THIS_DAY_NAME_RE, how='match',
               desc=_ARCHIVAL_HISTORICAL_DESC_RE, vetoes=((_ARCHIVAL_GATHERING_VETO_RE, 'desc'),)),
+    _JunkRule('past_event_recording', _PAST_RECORDING_NAME_RE, how='match',
+              desc=_PAST_RECORDING_DESC_RE),
     _JunkRule('menu_special', _MENU_SPECIAL_NAME_RE, how='match', desc=_MENU_SPECIAL_DESC_RE,
               vetoes=((_MENU_SPECIAL_VETO_RE, 'desc'),)),
     # Take-home / grab-and-go / take-n-make kit distribution — a pickup, not a
@@ -4343,8 +4367,19 @@ def location_addresses_for(locations_map, location_ids):
     return {lid: index[1].get(lid) for lid in location_ids if index[1].get(lid)}
 
 
+def drop_open_ended_copies(occurrences):
+    """Drop [date, start, end_date, ''] when the same (date, start, end_date)
+    also appears with an end time. Untimed rows and lone open-ended slots stay."""
+    timed = {(o[0], o[1], o[2]) for o in occurrences
+             if len(o) > 3 and o[1] and o[3]}
+    if not timed:
+        return occurrences
+    return [o for o in occurrences
+            if not (len(o) > 3 and o[1] and not o[3] and (o[0], o[1], o[2]) in timed)]
+
+
 def group_event_occurrences(rows, source_url=None, location_refs=None,
-                            location_addresses=None):
+                            location_addresses=None, _split_editions=True):
     """Groups event rows by name and consolidates their occurrences.
 
     `location_refs`: {location_id -> [reference strings]} (the resolved venue's
@@ -4780,8 +4815,29 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
                     if len(occ) > 2:
                         occ[2] = ''
 
-    from session_details import preserve_session_details
+    # A listing card that prints only a start ("1pm") beside its detail block
+    # that prints "1pm - 3pm" yields an open-ended copy of the timed slot. The
+    # merger collapses (date, start, end_date) for an existing event, but a new
+    # event takes its occurrence list as-is, so both rows were stored (Art
+    # Studio NY w6356, 2026-11-12). Drop the open-ended copy here.
+    for event in grouped_events.values():
+        event['occurrences'] = drop_open_ended_copies(event.get('occurrences', []))
+
+    from session_details import preserve_session_details, split_editions
+    grouped = []
     for key, event in grouped_events.items():
+        # Dates whose texts disagree on a price, age band or class count are
+        # separate events (user ruling 2026-11-11): regroup each edition on
+        # its own rows and mark it so the merger keeps the editions apart.
+        editions = split_editions(grouped_rows[key]) if _split_editions else None
+        if editions:
+            for edition_key, edition_rows in editions:
+                for edition in group_event_occurrences(
+                        edition_rows, source_url, location_refs, location_addresses,
+                        _split_editions=False):
+                    edition['edition_key'] = edition_key
+                    grouped.append(edition)
+            continue
         preserve_session_details(event, grouped_rows[key])
         # Only a group fused from two or more permalinks needs the map. The
         # run-end cleanup above may have blanked an end_date in the occurrence
@@ -4789,7 +4845,8 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
         url_sessions = {u: s for u, s in group_url_sessions.get(key, {}).items() if s}
         if len(url_sessions) >= 2:
             event['url_sessions'] = url_sessions
-    return list(grouped_events.values())
+        grouped.append(event)
+    return grouped
 
 
 # =============================================================================

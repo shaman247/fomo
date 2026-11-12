@@ -1,0 +1,1754 @@
+{
+ "note": "BL96 replay: The Stand w118 event 308989 before crawl_result 141295 (2026-11-11) merged.",
+ "anchor_date": "2026-11-11",
+ "website_id": 118,
+ "location_id": 892,
+ "listing_urls": [
+  "https://thestandnyc.com/shows"
+ ],
+ "event": {
+  "id": 308989,
+  "name": "The Stand Present",
+  "slots": [
+   [
+    "2026-11-13",
+    "10pm"
+   ],
+   [
+    "2026-11-13",
+    "11pm"
+   ],
+   [
+    "2026-11-13",
+    "7pm"
+   ],
+   [
+    "2026-11-13",
+    "9pm"
+   ],
+   [
+    "2026-11-14",
+    "10pm"
+   ],
+   [
+    "2026-11-14",
+    "11pm"
+   ],
+   [
+    "2026-11-14",
+    "7pm"
+   ],
+   [
+    "2026-11-14",
+    "8pm"
+   ],
+   [
+    "2026-11-14",
+    "9pm"
+   ],
+   [
+    "2026-11-15",
+    "10pm"
+   ],
+   [
+    "2026-11-15",
+    "7pm"
+   ],
+   [
+    "2026-11-15",
+    "9pm"
+   ],
+   [
+    "2026-11-16",
+    "7pm"
+   ],
+   [
+    "2026-11-17",
+    "10pm"
+   ],
+   [
+    "2026-11-17",
+    "7pm"
+   ],
+   [
+    "2026-11-17",
+    "8pm"
+   ],
+   [
+    "2026-11-17",
+    "9pm"
+   ],
+   [
+    "2026-11-18",
+    "10pm"
+   ],
+   [
+    "2026-11-18",
+    "7pm"
+   ],
+   [
+    "2026-11-18",
+    "8pm"
+   ],
+   [
+    "2026-11-19",
+    "10pm"
+   ],
+   [
+    "2026-11-19",
+    "9pm"
+   ],
+   [
+    "2026-11-20",
+    "10pm"
+   ],
+   [
+    "2026-11-20",
+    "11pm"
+   ],
+   [
+    "2026-11-20",
+    "7pm"
+   ],
+   [
+    "2026-11-20",
+    "8pm"
+   ],
+   [
+    "2026-11-20",
+    "9pm"
+   ],
+   [
+    "2026-11-21",
+    "10pm"
+   ],
+   [
+    "2026-11-21",
+    "11pm"
+   ],
+   [
+    "2026-11-21",
+    "7pm"
+   ],
+   [
+    "2026-11-21",
+    "8pm"
+   ],
+   [
+    "2026-11-21",
+    "9pm"
+   ],
+   [
+    "2026-11-22",
+    "7pm"
+   ],
+   [
+    "2026-11-22",
+    "8pm"
+   ],
+   [
+    "2026-11-22",
+    "9pm"
+   ],
+   [
+    "2026-11-23",
+    "7pm"
+   ],
+   [
+    "2026-11-24",
+    "10pm"
+   ],
+   [
+    "2026-11-24",
+    "7pm"
+   ],
+   [
+    "2026-11-24",
+    "8pm"
+   ],
+   [
+    "2026-11-24",
+    "9pm"
+   ],
+   [
+    "2026-11-25",
+    "10pm"
+   ],
+   [
+    "2026-11-25",
+    "7pm"
+   ],
+   [
+    "2026-11-25",
+    "9pm"
+   ],
+   [
+    "2026-11-27",
+    "10pm"
+   ],
+   [
+    "2026-11-27",
+    "11pm"
+   ],
+   [
+    "2026-11-27",
+    "7pm"
+   ],
+   [
+    "2026-11-27",
+    "8pm"
+   ],
+   [
+    "2026-11-27",
+    "9pm"
+   ],
+   [
+    "2026-11-28",
+    "10pm"
+   ],
+   [
+    "2026-11-28",
+    "11pm"
+   ],
+   [
+    "2026-11-28",
+    "7pm"
+   ],
+   [
+    "2026-11-28",
+    "8pm"
+   ],
+   [
+    "2026-11-28",
+    "9pm"
+   ],
+   [
+    "2026-11-29",
+    "7pm"
+   ],
+   [
+    "2026-11-29",
+    "8pm"
+   ],
+   [
+    "2026-11-29",
+    "9pm"
+   ],
+   [
+    "2026-11-30",
+    "7pm"
+   ]
+  ],
+  "urls": [
+   "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+   "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present",
+   "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present",
+   "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14164/2026-11-13-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14165/2026-11-13-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14166/2026-11-13-230000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14167/2026-11-14-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14168/2026-11-14-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14170/2026-11-14-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14206/2026-11-15-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14207/2026-11-15-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14229/2026-11-15-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14208/2026-11-16-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14211/2026-11-17-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14230/2026-11-17-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14212/2026-11-17-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14231/2026-11-17-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14213/2026-11-18-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14232/2026-11-18-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14233/2026-11-18-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14234/2026-11-19-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14214/2026-11-19-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14173/2026-11-20-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14174/2026-11-20-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14175/2026-11-20-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14176/2026-11-20-230000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14178/2026-11-21-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14179/2026-11-21-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14180/2026-11-21-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14181/2026-11-21-230000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14215/2026-11-22-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14235/2026-11-22-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14236/2026-11-22-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14216/2026-11-23-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14219/2026-11-24-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14237/2026-11-24-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14220/2026-11-24-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14238/2026-11-24-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14222/2026-11-25-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14239/2026-11-25-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14240/2026-11-25-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14185/2026-11-27-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14186/2026-11-27-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14187/2026-11-27-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14188/2026-11-27-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14189/2026-11-27-230000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14191/2026-11-28-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14192/2026-11-28-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14193/2026-11-28-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14194/2026-11-28-220000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14195/2026-11-28-230000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14223/2026-11-29-190000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14241/2026-11-29-200000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14242/2026-11-29-210000-the-stand-presents",
+   "https://thestandnyc.com/shows/show/14224/2026-11-30-190000-the-stand-presents"
+  ],
+  "sources": [
+   {
+    "id": 1685343,
+    "name": "The Stand Present",
+    "url": "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "9pm"
+     ],
+     [
+      "2026-11-14",
+      "11pm"
+     ],
+     [
+      "2026-11-21",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+      "https://thestandnyc.com/shows",
+      "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present",
+      "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present"
+     ],
+     "url_sessions": {
+      "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present": [
+       [
+        "2026-11-14",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present": [
+       [
+        "2026-11-14",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present": [
+       [
+        "2026-11-21",
+        "7pm",
+        "",
+        ""
+       ]
+      ]
+     }
+    }
+   },
+   {
+    "id": 1724018,
+    "name": "The Stand Presents",
+    "url": "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-13",
+      "7pm"
+     ],
+     [
+      "2026-11-13",
+      "9pm"
+     ],
+     [
+      "2026-11-13",
+      "10pm"
+     ],
+     [
+      "2026-11-13",
+      "11pm"
+     ],
+     [
+      "2026-11-14",
+      "7pm"
+     ],
+     [
+      "2026-11-14",
+      "8pm"
+     ],
+     [
+      "2026-11-14",
+      "10pm"
+     ],
+     [
+      "2026-11-15",
+      "7pm"
+     ],
+     [
+      "2026-11-15",
+      "9pm"
+     ],
+     [
+      "2026-11-15",
+      "10pm"
+     ],
+     [
+      "2026-11-16",
+      "7pm"
+     ],
+     [
+      "2026-11-17",
+      "7pm"
+     ],
+     [
+      "2026-11-17",
+      "8pm"
+     ],
+     [
+      "2026-11-17",
+      "9pm"
+     ],
+     [
+      "2026-11-17",
+      "10pm"
+     ],
+     [
+      "2026-11-18",
+      "7pm"
+     ],
+     [
+      "2026-11-18",
+      "8pm"
+     ],
+     [
+      "2026-11-18",
+      "10pm"
+     ],
+     [
+      "2026-11-19",
+      "9pm"
+     ],
+     [
+      "2026-11-19",
+      "10pm"
+     ],
+     [
+      "2026-11-20",
+      "7pm"
+     ],
+     [
+      "2026-11-20",
+      "8pm"
+     ],
+     [
+      "2026-11-20",
+      "9pm"
+     ],
+     [
+      "2026-11-20",
+      "10pm"
+     ],
+     [
+      "2026-11-20",
+      "11pm"
+     ],
+     [
+      "2026-11-21",
+      "8pm"
+     ],
+     [
+      "2026-11-21",
+      "9pm"
+     ],
+     [
+      "2026-11-21",
+      "10pm"
+     ],
+     [
+      "2026-11-21",
+      "11pm"
+     ],
+     [
+      "2026-11-22",
+      "7pm"
+     ],
+     [
+      "2026-11-22",
+      "8pm"
+     ],
+     [
+      "2026-11-22",
+      "9pm"
+     ],
+     [
+      "2026-11-23",
+      "7pm"
+     ],
+     [
+      "2026-11-24",
+      "7pm"
+     ],
+     [
+      "2026-11-24",
+      "8pm"
+     ],
+     [
+      "2026-11-24",
+      "9pm"
+     ],
+     [
+      "2026-11-24",
+      "10pm"
+     ],
+     [
+      "2026-11-25",
+      "7pm"
+     ],
+     [
+      "2026-11-25",
+      "9pm"
+     ],
+     [
+      "2026-11-25",
+      "10pm"
+     ],
+     [
+      "2026-11-27",
+      "7pm"
+     ],
+     [
+      "2026-11-27",
+      "8pm"
+     ],
+     [
+      "2026-11-27",
+      "9pm"
+     ],
+     [
+      "2026-11-27",
+      "10pm"
+     ],
+     [
+      "2026-11-27",
+      "11pm"
+     ],
+     [
+      "2026-11-28",
+      "7pm"
+     ],
+     [
+      "2026-11-28",
+      "8pm"
+     ],
+     [
+      "2026-11-28",
+      "9pm"
+     ],
+     [
+      "2026-11-28",
+      "10pm"
+     ],
+     [
+      "2026-11-28",
+      "11pm"
+     ],
+     [
+      "2026-11-29",
+      "7pm"
+     ],
+     [
+      "2026-11-29",
+      "8pm"
+     ],
+     [
+      "2026-11-29",
+      "9pm"
+     ],
+     [
+      "2026-11-30",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents",
+      "https://thestandnyc.com/shows",
+      "https://thestandnyc.com/shows/show/14164/2026-11-13-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14165/2026-11-13-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14166/2026-11-13-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14167/2026-11-14-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14168/2026-11-14-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14170/2026-11-14-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14206/2026-11-15-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14207/2026-11-15-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14229/2026-11-15-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14208/2026-11-16-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14211/2026-11-17-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14230/2026-11-17-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14212/2026-11-17-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14231/2026-11-17-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14213/2026-11-18-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14232/2026-11-18-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14233/2026-11-18-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14234/2026-11-19-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14214/2026-11-19-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14173/2026-11-20-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14174/2026-11-20-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14175/2026-11-20-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14176/2026-11-20-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14178/2026-11-21-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14179/2026-11-21-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14180/2026-11-21-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14181/2026-11-21-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14215/2026-11-22-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14235/2026-11-22-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14236/2026-11-22-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14216/2026-11-23-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14219/2026-11-24-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14237/2026-11-24-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14220/2026-11-24-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14238/2026-11-24-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14222/2026-11-25-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14239/2026-11-25-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14240/2026-11-25-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14185/2026-11-27-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14186/2026-11-27-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14187/2026-11-27-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14188/2026-11-27-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14189/2026-11-27-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14191/2026-11-28-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14192/2026-11-28-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14193/2026-11-28-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14194/2026-11-28-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14195/2026-11-28-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14223/2026-11-29-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14241/2026-11-29-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14242/2026-11-29-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14224/2026-11-30-190000-the-stand-presents"
+     ],
+     "url_sessions": {
+      "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents": [
+       [
+        "2026-11-13",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14164/2026-11-13-210000-the-stand-presents": [
+       [
+        "2026-11-13",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14165/2026-11-13-220000-the-stand-presents": [
+       [
+        "2026-11-13",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14166/2026-11-13-230000-the-stand-presents": [
+       [
+        "2026-11-13",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14167/2026-11-14-190000-the-stand-presents": [
+       [
+        "2026-11-14",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14168/2026-11-14-200000-the-stand-presents": [
+       [
+        "2026-11-14",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14170/2026-11-14-220000-the-stand-presents": [
+       [
+        "2026-11-14",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14206/2026-11-15-190000-the-stand-presents": [
+       [
+        "2026-11-15",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14207/2026-11-15-210000-the-stand-presents": [
+       [
+        "2026-11-15",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14229/2026-11-15-220000-the-stand-presents": [
+       [
+        "2026-11-15",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14208/2026-11-16-190000-the-stand-presents": [
+       [
+        "2026-11-16",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14211/2026-11-17-190000-the-stand-presents": [
+       [
+        "2026-11-17",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14230/2026-11-17-200000-the-stand-presents": [
+       [
+        "2026-11-17",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14212/2026-11-17-210000-the-stand-presents": [
+       [
+        "2026-11-17",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14231/2026-11-17-220000-the-stand-presents": [
+       [
+        "2026-11-17",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14213/2026-11-18-190000-the-stand-presents": [
+       [
+        "2026-11-18",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14232/2026-11-18-200000-the-stand-presents": [
+       [
+        "2026-11-18",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14233/2026-11-18-220000-the-stand-presents": [
+       [
+        "2026-11-18",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14234/2026-11-19-210000-the-stand-presents": [
+       [
+        "2026-11-19",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14214/2026-11-19-220000-the-stand-presents": [
+       [
+        "2026-11-19",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14173/2026-11-20-200000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14174/2026-11-20-210000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14175/2026-11-20-220000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14176/2026-11-20-230000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14178/2026-11-21-200000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14179/2026-11-21-210000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14180/2026-11-21-220000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14181/2026-11-21-230000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14215/2026-11-22-190000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14235/2026-11-22-200000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14236/2026-11-22-210000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14216/2026-11-23-190000-the-stand-presents": [
+       [
+        "2026-11-23",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14219/2026-11-24-190000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14237/2026-11-24-200000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14220/2026-11-24-210000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14238/2026-11-24-220000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14222/2026-11-25-190000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14239/2026-11-25-210000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14240/2026-11-25-220000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14185/2026-11-27-190000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14186/2026-11-27-200000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14187/2026-11-27-210000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14188/2026-11-27-220000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14189/2026-11-27-230000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14191/2026-11-28-190000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14192/2026-11-28-200000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14193/2026-11-28-210000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14194/2026-11-28-220000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14195/2026-11-28-230000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14223/2026-11-29-190000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14241/2026-11-29-200000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14242/2026-11-29-210000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14224/2026-11-30-190000-the-stand-presents": [
+       [
+        "2026-11-30",
+        "7pm",
+        "",
+        ""
+       ]
+      ]
+     }
+    }
+   },
+   {
+    "id": 1724024,
+    "name": "The Stand Present",
+    "url": "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "9pm"
+     ],
+     [
+      "2026-11-14",
+      "11pm"
+     ],
+     [
+      "2026-11-21",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+      "https://thestandnyc.com/shows",
+      "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present",
+      "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present"
+     ],
+     "url_sessions": {
+      "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present": [
+       [
+        "2026-11-14",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present": [
+       [
+        "2026-11-14",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present": [
+       [
+        "2026-11-21",
+        "7pm",
+        "",
+        ""
+       ]
+      ]
+     }
+    }
+   }
+  ],
+  "sublocation": "Upstairs / Main room"
+ },
+ "capture": {
+  "crawl_result_id": 141295,
+  "listings": [
+   {
+    "id": 1751932,
+    "name": "The Stand Presents: Erica Nicole Clark, Max Manticof, Judah Friedlander, & More!",
+    "url": "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-13",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14163/2026-11-13-190000-the-stand-presents",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   },
+   {
+    "id": 1751937,
+    "name": "The Stand Presents: Lukas McCrary, Aldo Campana, Tatiana Frank, & More!",
+    "url": "https://thestandnyc.com/shows/show/14166/2026-11-13-230000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-13",
+      "11pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14166/2026-11-13-230000-the-stand-presents",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   },
+   {
+    "id": 1751941,
+    "name": "The Stand Presents: Olivia Carter, Marito Lopez, Erica Nicole Clark, & More!",
+    "url": "https://thestandnyc.com/shows/show/14167/2026-11-14-190000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14167/2026-11-14-190000-the-stand-presents",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   },
+   {
+    "id": 1751943,
+    "name": "The Stand Present: Jourdain Fisher, Olivia Carter, Josh Ocean Thomas, & More!",
+    "url": "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "9pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14169/2026-11-14-210000-the-stand-present",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   },
+   {
+    "id": 1751945,
+    "name": "The Stand Presents: Josh Ocean Thomas, Olivia Carter, Sherrod Small, & More!",
+    "url": "https://thestandnyc.com/shows/show/14170/2026-11-14-220000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "10pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14170/2026-11-14-220000-the-stand-presents",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Main room"
+   },
+   {
+    "id": 1751946,
+    "name": "The Stand Present: Aldo Campana, Tatiana Frank, Jon Rudnitsky, & More!",
+    "url": "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present",
+    "occurrences": [
+     [
+      "2026-11-14",
+      "11pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14171/2026-11-14-230000-the-stand-present",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   },
+   {
+    "id": 1751974,
+    "name": "The Stand Presents",
+    "url": "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents",
+    "occurrences": [
+     [
+      "2026-11-20",
+      "7pm"
+     ],
+     [
+      "2026-11-20",
+      "8pm"
+     ],
+     [
+      "2026-11-20",
+      "9pm"
+     ],
+     [
+      "2026-11-20",
+      "10pm"
+     ],
+     [
+      "2026-11-20",
+      "11pm"
+     ],
+     [
+      "2026-11-21",
+      "8pm"
+     ],
+     [
+      "2026-11-21",
+      "9pm"
+     ],
+     [
+      "2026-11-21",
+      "10pm"
+     ],
+     [
+      "2026-11-21",
+      "11pm"
+     ],
+     [
+      "2026-11-22",
+      "7pm"
+     ],
+     [
+      "2026-11-22",
+      "8pm"
+     ],
+     [
+      "2026-11-22",
+      "9pm"
+     ],
+     [
+      "2026-11-23",
+      "7pm"
+     ],
+     [
+      "2026-11-24",
+      "7pm"
+     ],
+     [
+      "2026-11-24",
+      "8pm"
+     ],
+     [
+      "2026-11-24",
+      "9pm"
+     ],
+     [
+      "2026-11-24",
+      "10pm"
+     ],
+     [
+      "2026-11-25",
+      "7pm"
+     ],
+     [
+      "2026-11-25",
+      "9pm"
+     ],
+     [
+      "2026-11-25",
+      "10pm"
+     ],
+     [
+      "2026-11-27",
+      "7pm"
+     ],
+     [
+      "2026-11-27",
+      "8pm"
+     ],
+     [
+      "2026-11-27",
+      "9pm"
+     ],
+     [
+      "2026-11-27",
+      "10pm"
+     ],
+     [
+      "2026-11-27",
+      "11pm"
+     ],
+     [
+      "2026-11-28",
+      "7pm"
+     ],
+     [
+      "2026-11-28",
+      "8pm"
+     ],
+     [
+      "2026-11-28",
+      "9pm"
+     ],
+     [
+      "2026-11-28",
+      "10pm"
+     ],
+     [
+      "2026-11-28",
+      "11pm"
+     ],
+     [
+      "2026-11-29",
+      "7pm"
+     ],
+     [
+      "2026-11-29",
+      "8pm"
+     ],
+     [
+      "2026-11-29",
+      "9pm"
+     ],
+     [
+      "2026-11-30",
+      "7pm"
+     ],
+     [
+      "2026-12-05",
+      "8pm"
+     ],
+     [
+      "2026-12-05",
+      "9pm"
+     ],
+     [
+      "2026-12-17",
+      "10pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents",
+      "https://thestandnyc.com/shows",
+      "https://thestandnyc.com/shows/show/14173/2026-11-20-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14174/2026-11-20-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14175/2026-11-20-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14176/2026-11-20-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14178/2026-11-21-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14179/2026-11-21-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14180/2026-11-21-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14181/2026-11-21-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14215/2026-11-22-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14235/2026-11-22-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14236/2026-11-22-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14216/2026-11-23-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14219/2026-11-24-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14237/2026-11-24-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14220/2026-11-24-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14238/2026-11-24-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14222/2026-11-25-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14239/2026-11-25-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14240/2026-11-25-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14185/2026-11-27-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14186/2026-11-27-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14187/2026-11-27-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14188/2026-11-27-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14189/2026-11-27-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14191/2026-11-28-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14192/2026-11-28-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14193/2026-11-28-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14194/2026-11-28-220000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14195/2026-11-28-230000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14223/2026-11-29-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14241/2026-11-29-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14242/2026-11-29-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14224/2026-11-30-190000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14284/2026-12-05-200000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14285/2026-12-05-210000-the-stand-presents",
+      "https://thestandnyc.com/shows/show/14295/2026-12-17-220000-the-stand-presents"
+     ],
+     "url_sessions": {
+      "https://thestandnyc.com/shows/show/14172/2026-11-20-190000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14173/2026-11-20-200000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14174/2026-11-20-210000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14175/2026-11-20-220000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14176/2026-11-20-230000-the-stand-presents": [
+       [
+        "2026-11-20",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14178/2026-11-21-200000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14179/2026-11-21-210000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14180/2026-11-21-220000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14181/2026-11-21-230000-the-stand-presents": [
+       [
+        "2026-11-21",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14215/2026-11-22-190000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14235/2026-11-22-200000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14236/2026-11-22-210000-the-stand-presents": [
+       [
+        "2026-11-22",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14216/2026-11-23-190000-the-stand-presents": [
+       [
+        "2026-11-23",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14219/2026-11-24-190000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14237/2026-11-24-200000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14220/2026-11-24-210000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14238/2026-11-24-220000-the-stand-presents": [
+       [
+        "2026-11-24",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14222/2026-11-25-190000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14239/2026-11-25-210000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14240/2026-11-25-220000-the-stand-presents": [
+       [
+        "2026-11-25",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14185/2026-11-27-190000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14186/2026-11-27-200000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14187/2026-11-27-210000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14188/2026-11-27-220000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14189/2026-11-27-230000-the-stand-presents": [
+       [
+        "2026-11-27",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14191/2026-11-28-190000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14192/2026-11-28-200000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14193/2026-11-28-210000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14194/2026-11-28-220000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "10pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14195/2026-11-28-230000-the-stand-presents": [
+       [
+        "2026-11-28",
+        "11pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14223/2026-11-29-190000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14241/2026-11-29-200000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14242/2026-11-29-210000-the-stand-presents": [
+       [
+        "2026-11-29",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14224/2026-11-30-190000-the-stand-presents": [
+       [
+        "2026-11-30",
+        "7pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14284/2026-12-05-200000-the-stand-presents": [
+       [
+        "2026-12-05",
+        "8pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14285/2026-12-05-210000-the-stand-presents": [
+       [
+        "2026-12-05",
+        "9pm",
+        "",
+        ""
+       ]
+      ],
+      "https://thestandnyc.com/shows/show/14295/2026-12-17-220000-the-stand-presents": [
+       [
+        "2026-12-17",
+        "10pm",
+        "",
+        ""
+       ]
+      ]
+     }
+    },
+    "sublocation": "Upstairs / Main room"
+   },
+   {
+    "id": 1751980,
+    "name": "The Stand Present",
+    "url": "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present",
+    "occurrences": [
+     [
+      "2026-11-21",
+      "7pm"
+     ]
+    ],
+    "raw_data": {
+     "urls": [
+      "https://thestandnyc.com/shows/show/14177/2026-11-21-190000-the-stand-present",
+      "https://thestandnyc.com/shows"
+     ]
+    },
+    "sublocation": "Upstairs"
+   }
+  ]
+ }
+}

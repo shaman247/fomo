@@ -37,7 +37,7 @@ from remaining_name_identity import (remaining_name_identity_mismatch,
 from festival_member_identity import (explicit_festival_member_mismatch,
                                       festival_sibling_program_mismatch)
 from event_name_guards import conversation_subject_mismatch, game_program_variant_mismatch, library_program_variant_mismatch, named_sub_event_mismatch, participatory_program_variant_mismatch
-from session_details import refresh_source_session_details
+from session_details import editions_conflict, refresh_source_session_details
 from source_metadata import refresh_source_metadata, tag_vote_survives
 from delivery import canonical_location_label
 from schedule_envelopes import SESSION_TYPES, envelope, occurrence, reconcile_envelopes
@@ -671,17 +671,29 @@ def same_place(loc_a, loc_b, containment):
             or containment.contains(loc_b, loc_a))
 
 
-def should_repin_location(current_loc_id, incoming_loc_id, linked_location_ids, containment):
+def should_repin_location(current_loc_id, incoming_loc_id, linked_location_ids, containment,
+                          *, incoming_is_fallback=False):
     """Whether a merged source's location replaces the event's current pin.
 
     Refine a campus/park/complex to a venue inside it. Otherwise the website's
     linked location wins (corrects stale fuzzy matches from earlier crawls)
     unless it is an umbrella containing the current, more specific venue.
+
+    BL93 (2026-11-08): a pinned event never moves TO an organizer fallback
+    (`incoming_is_fallback`, see is_organizer_fallback_location). A listing
+    whose venue is "TBD" / "TBA" / "Online" is pinned to the publisher's own
+    office by the processor; that says who publishes it, not where it is, so
+    NYC-DSA w591 canvasses at the Financial District (306734), North Brooklyn
+    (317476, 312064) and Flatbush (317491) were dragged onto the Midtown
+    office 11582. Only the URL-relaxed path checked it before. An unpinned
+    event still takes the fallback (better than no pin).
     """
     if not incoming_loc_id or incoming_loc_id == current_loc_id:
         return False
     if not current_loc_id:
         return True
+    if incoming_is_fallback:
+        return False
     if containment.contains(current_loc_id, incoming_loc_id):
         return True
     return (incoming_loc_id in linked_location_ids
@@ -1000,6 +1012,102 @@ def _explicit_numbered_level(name):
         return int(match[1])
     number = _ordinal_number(match[1].lower())
     return int(number) if number else None
+
+
+# ── Graded skill programs (2026-11-08) ────────────────────────────────────────
+# A court/studio calendar publishes one listing per skill tier, rating floor
+# and format, all concurrent at one venue: "Intermediate Level 2 DUPR-Logged
+# Open Play 3.25+", "Intermediate Level 1 DUPR-Logged Open Play 3.0+", "High
+# Intermediate DUPR-Logged Open Play 3.5+", "Intermediate Open Play with Prizes
+# 3.25+", "Developing Intermediate Open Play 2.75+", "Intermediate / Advanced
+# Open Play". Every name tier and same_capture_names_related read them as one
+# event: a rating floor normalizes to "3 25" and both halves are dropped as
+# short tokens, `_level_variant_mismatch` lets a SUBSET of level words through
+# ({intermediate} vs {intermediate, advanced}), and "Level N" is the only
+# numbered level. The w5278 rows fused eight such series; the 11-08 repair
+# split them (decisions.md "Velto series splits 2026-11-08"). Price tiers of
+# one session ("$5 / $15 / $20 Beginner / Advanced Beginner Open Play") carry
+# none of these marks and still fold.
+_SKILL_RATING_RE = re.compile(r'(?<![\d.$])(\d\.\d{1,2})\s*\+')
+_SKILL_TIER_RE = re.compile(
+    r'\b(?:(developing|high|low|upper|lower|advanced)[\s-]+)?'
+    r'(beginners?|beginning|intermediate|advanced|novice)\b')
+# Grade modifiers that name another tier of the same base word. "Advanced
+# Beginner" is deliberately not one: "Advanced Beginner Ballet" vs "Beginner
+# Ballet" is one listing described twice (test_merger level cases).
+_SKILL_GRADE_MODIFIERS = frozenset({'developing', 'high', 'low', 'upper', 'lower'})
+# Session formats of a graded program: a rated (DUPR-logged) session, a prize
+# night, a clinic, a coached session and a social are different sign-ups.
+_SKILL_FORMAT_MARKERS = (
+    ('prizes', re.compile(r'\bprizes?\b')),
+    ('dupr', re.compile(r'\bdupr\b')),
+    ('clinic', re.compile(r'\bclinics?\b')),
+    ('coach', re.compile(r'\bcoach(?:ed|es|ing)?\b')),
+    ('social', re.compile(r'\bsocials?\b')),
+)
+_SKILL_PERIOD_RE = re.compile(
+    r'\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b'
+    r'|\b(weekend|weekday|late[\s-]night)s?\b')
+
+
+def _skill_profile(name):
+    """(tiers {(grade modifier or '', base)}, ratings, formats, periods) of a name."""
+    low = (name or '').lower()
+    tiers = set()
+    for modifier, base in _SKILL_TIER_RE.findall(low):
+        base = 'beginner' if base.startswith('beginn') else base
+        tiers.add((modifier if modifier in _SKILL_GRADE_MODIFIERS else '', base))
+    ratings = {float(r) for r in _SKILL_RATING_RE.findall(low)}
+    formats = {key for key, pattern in _SKILL_FORMAT_MARKERS if pattern.search(low)}
+    periods = {(day or span).replace('-', ' ').replace('  ', ' ')
+               for day, span in _SKILL_PERIOD_RE.findall(low)}
+    return tiers, ratings, formats, periods
+
+
+def _skill_tiers_differ(name1, name2, _norm1=None, _norm2=None):
+    """Two listings of a graded skill program that name different sessions.
+
+    Fires only when both names are graded (a skill tier or a decimal rating floor
+    such as "3.25+" on each side, or the same session formats on both), and then when:
+    - both carry a rating floor and the floors differ (3.0+ vs 3.25+);
+    - their tier bases are disjoint-ish, compound-aware ("Beginner / Advanced
+      Beginner" is a beginner listing, not an "advanced" one; neither base set
+      contains the other);
+    - a base both share is graded differently ("Developing Intermediate" /
+      "High Intermediate" vs plain "Intermediate");
+    - a session format (DUPR-logged, prizes, clinic, coached, social) is on
+      one side only or they differ;
+    - both name a weekday/weekend/late-night slot and the slots differ
+      ("Weekend Social …" vs "Friday Night Social …").
+    A slot or rating on ONE side only is a fuller title and stays a match.
+    """
+    tiers1, ratings1, formats1, periods1 = _skill_profile(name1)
+    tiers2, ratings2, formats2, periods2 = _skill_profile(name2)
+    # A format word makes a pair graded only when both sides carry the same
+    # formats ("Weekend Social …" vs "Friday Night Social …" then split on
+    # the slot). Otherwise "Youth Basketball Clinic" vs "… Clinic with Coach
+    # Dan" or "Social Security Clinic" vs "… Info Session" would be vetoed.
+    if not (((tiers1 or ratings1) and (tiers2 or ratings2))
+            or (formats1 and formats1 == formats2)):
+        return False
+    if ratings1 and ratings2 and ratings1 != ratings2:
+        return True
+    bases1 = {base for _m, base in tiers1}
+    bases2 = {base for _m, base in tiers2}
+    if bases1 and bases2:
+        if not (bases1 <= bases2 or bases2 <= bases1):
+            return True
+        # A rated single-tier session is not the mixed-tier one around it:
+        # "Advanced Open Play 4.0+" vs "Intermediate / Advanced Open Play".
+        if bases1 != bases2 and ((bases1 < bases2 and ratings1)
+                                 or (bases2 < bases1 and ratings2)):
+            return True
+        for base in bases1 & bases2:
+            if ({m for m, b in tiers1 if b == base} != {m for m, b in tiers2 if b == base}):
+                return True
+    if formats1 != formats2:
+        return True
+    return bool(periods1) and bool(periods2) and periods1 != periods2
 
 
 def _numbered_levels_differ(name1, name2):
@@ -1522,6 +1630,8 @@ _PAIR_DISCRIMINATORS = (
     _team_names_differ,
     # Different headliners + one shared "Special Guests TBA". BL43b.
     _placeholder_lineup_differs,
+    # Graded skill sessions: tier, rating floor, format or slot (2026-11-08).
+    _skill_tiers_differ,
 )
 
 
@@ -2526,23 +2636,46 @@ def redirect_route_target(duplicate_id, redirect_survivors, survivor_state, dism
 
     `survivor_state(id)` returns {'suppressed', 'archived', 'location_id',
     'in_window'} or None. Returns the survivor id, or None.
+
+    A SUPPRESSED survivor (the whole family is hidden, e.g. SoHarlem's shop
+    hours 314478 with redirected 286367-286370) takes the source too since
+    2026-11-08: the source is hidden either way, and on the survivor it stops
+    re-feeding a merged-away row every crawl. See `redirect_route_decision`.
+    """
+    return redirect_route_decision(
+        duplicate_id, redirect_survivors, survivor_state, dismissed_pairs,
+        reviewed_owner_ids, location_id, same_place_fn, dateless=dateless,
+        dates_overlap=dates_overlap, website_id=website_id, name=name,
+        location_bridges=location_bridges)[0]
+
+
+def redirect_route_decision(duplicate_id, redirect_survivors, survivor_state, dismissed_pairs,
+                            reviewed_owner_ids, location_id, same_place_fn,
+                            *, dateless=False, dates_overlap=None,
+                            website_id=None, name=None, location_bridges=None):
+    """(survivor_id, None) or (None, reason) for `redirect_route_target`'s rules.
+
+    `reason` names the rule that declined: 'reviewed_owner', 'no_chain',
+    'dismissed', 'missing', 'archived' or 'cross_venue'. The caller keeps the
+    source on the duplicate for all of them (2026-11-08: see
+    `release_redirect_loser` for the one decline that does not).
     """
     if duplicate_id in reviewed_owner_ids:
-        return None
+        return None, 'reviewed_owner'
     survivor, hops = resolve_redirect_survivor(duplicate_id, redirect_survivors)
     if survivor is None:
-        return None
+        return None, 'no_chain'
     chain = [duplicate_id] + hops
     for a, b in zip(chain, chain[1:]):
         if (min(a, b), max(a, b)) in dismissed_pairs:
-            return None
+            return None, 'dismissed'
     state = survivor_state(survivor)
-    if not state or state.get('suppressed'):
-        return None
+    if not state:
+        return None, 'missing'
     if state.get('archived'):
         if dateless or not state.get('in_window') or dates_overlap is None \
                 or not dates_overlap(survivor):
-            return None
+            return None, 'archived'
     survivor_loc = state.get('location_id')
     if (location_id is not None and survivor_loc is not None
             and not same_place_fn(survivor_loc, location_id)):
@@ -2552,8 +2685,90 @@ def redirect_route_target(duplicate_id, redirect_survivors, survivor_state, dism
         if not (duplicate_state and duplicate_state.get('location_id') == location_id
                 and (website_id in scope[0]
                      or reviewed_event_identity.name_key(name) in scope[1])):
-            return None
-    return survivor
+            return None, 'cross_venue'
+    return survivor, None
+
+
+# ── Same-capture veto on a redirect survivor (2026-11-08) ─────────────────────
+# The 11-08 merge left 7 fresh sources on 6 merged-away rows because the BL14
+# handoff above was refused by the same-capture veto (_same_capture_conflict):
+# a sibling listing of the same capture, under another title, already holds
+# the survivor. The source then stayed on the HIDDEN duplicate, where nobody
+# sees it and the next dedupe pass has to merge it again. Two shapes:
+#
+# - The survivor already runs every slot of the listing (w463 Sunday Skate
+#   Club 200548 and its per-night DICE listings 304078/304094/309227; Recess
+#   Grove "Jazz and Draw: featuring the Sohei Narita Band" -> 255543; the
+#   Mehanata Y2K Thanksgiving Saturday -> Saturdays series 276875). The
+#   reviewed merge and the schedule agree, so the listing follows the redirect
+#   (BL25: listings a reviewed dedupe merge sends to an event are exempt from
+#   the veto). Nothing new is shown; the source and URL join the survivor.
+# - The survivor lacks a slot the listing brings (NYC Parks "Interval Walking
+#   Sessions" at Torsney 311855 -> "Cardio Sculpt" 97638, which had stopped
+#   running). Then the veto stands and the duplicate is RELEASED: the source is
+#   matched as if the hidden row were not there, i.e. it creates (or is handed
+#   to) a visible event, instead of hiding on a row merged away.
+def redirect_survivor_covers(incoming_slots, survivor_slots):
+    """Every incoming (date, clock) is a date the survivor lists at that clock.
+
+    An unknown clock on either side does not disagree. Exact dates only (no
+    weekday inference): this waives a veto, so it needs the survivor to show
+    the very occurrence already.
+    """
+    if not incoming_slots or not survivor_slots:
+        return False
+    clocks_by_day = {}
+    for day, clock in survivor_slots:
+        clocks_by_day.setdefault(str(day), set()).add(_standardize_time(clock) or '')
+    for day, clock in incoming_slots:
+        clocks = clocks_by_day.get(str(day))
+        clock = _standardize_time(clock) or ''
+        if not clocks or not (not clock or '' in clocks or clock in clocks):
+            return False
+    return True
+
+
+# The covers waiver is for a listing of the survivor's OWN program: one night
+# of its series (Sunday Skate Club per-night pages, the Y2K Thanksgiving
+# Saturday) or a title that starts like the survivor's ("Safaera Saturdays" ->
+# "Safaera Saturdays @ The Delancey's Lower Level", "Loco Carnaval: TBA" ->
+# "Loco Carnaval Sundays", "Jazz and Draw: featuring …" -> "Jazz & Draw with
+# …"). A multi-date listing under another title that merely runs in the same
+# weekly slot is another program (BL96, 2026-11-12: Brooklyn Museum "Manga
+# Mornings", 6 Saturdays 10am, followed the redirect 240848 -> 219048 "Member
+# Mornings: Art of Manga" although its sibling listing of that title held
+# 219048; hand-split to 326781). Then the same-capture veto stands and the
+# hidden duplicate is released as for a survivor that lacks a slot. The five
+# waived routes in 30 days of run logs (.scratch/bl96/shapes/) were the four
+# own-program cases above plus Manga Mornings.
+def redirect_cover_is_own_program(name, survivor_name, incoming_slots):
+    """Whether the covers waiver may apply to this listing (see above)."""
+    if len({str(day) for day, _clock in incoming_slots or ()}) <= 1:
+        return True
+
+    def _head_words(title):
+        parts = _subtitle_cut(_strip_status_marks(title or ''))
+        return _ordered_significant_words(parts[0] if parts else title or '')
+
+    mine = _ordered_significant_words(name or '')
+    theirs = _ordered_significant_words(survivor_name or '')
+    my_head, their_head = _head_words(name), _head_words(survivor_name)
+    return bool((my_head and theirs[:len(my_head)] == my_head)
+                or (their_head and mine[:len(their_head)] == their_head))
+
+
+def release_redirect_loser(decline_reason, *, dateless, reviewed_match, vetoed_hidden_homes):
+    """True when a source left on a redirected duplicate must not stay there.
+
+    Only the same-capture decline (`decline_reason == 'same_capture'`, see the
+    block comment above) releases: the capture itself shows the listing is not
+    the survivor, so the duplicate's redirect claim does not cover it. Every
+    other decline keeps the BL14 behaviour. A dateless listing never creates an
+    event; a reviewed identity match and a dismissed-pair home handoff
+    (`vetoed_hidden_homes`) keep their own paths.
+    """
+    return (decline_reason == 'same_capture' and not dateless
+            and not reviewed_match and not vetoed_hidden_homes)
 
 
 # ── Dismissed-pair source-home veto ───────────────────────────────────────────
@@ -2736,6 +2951,37 @@ def _dismissed_home_veto(candidate_id, partners, group_sources, url_key, norm_na
     return tuple(homes)
 
 
+# BL75 (2026-11-05). The identity above is name-bound, so a bare-titled listing
+# reads a DORMANT catalog row's old same-name sources as its home even when the
+# candidate it vetoes already holds the listing's own event page. Clay Space
+# w5293: the studio's semester catalog rows (240669-240674, undated once the
+# semester span lapsed) and one Sawyer section row per weekly slot (274511-
+# 274526, each holding its `/schedules/activity-set/<id>` page) are dismissed
+# pairs. On 10-25 and 11-02 the extraction titled sections with the bare course
+# name ("Handbuilding Tableware"); the veto skipped section 274518, which holds
+# that crawl_event's page, and the dormant handoff un-archived catalog row
+# 240673 with the section's dates and URL (hand-repaired both times).
+#
+# A dormant home is reachable only through this handoff, and its evidence here
+# is a title at the venue, never the page. So the permalink holder keeps the
+# listing when EVERY home is dormant and NONE of the home's sources carried the
+# page. A home in the dedup window (a live listing the repair placed) keeps the
+# ordinary veto, and a candidate without the page is vetoed as before.
+def permalink_holder_keeps_listing(candidate_id, homes, url_key, candidate_url_keys,
+                                   group_sources, is_dormant):
+    """True when the dismissed-pair veto of `candidate_id` in favour of `homes`
+    must not stand (BL75). `url_key` is the crawl_event's event-specific page
+    key ('' for a listing URL), `candidate_url_keys` the candidate's own event
+    URL keys, `group_sources` {event_id: [(url_key, norm_name, location_id)]}
+    as for `_dismissed_home_veto`, `is_dormant(event_id)` whether a home is
+    outside the dedup window."""
+    if not url_key or not homes or url_key not in candidate_url_keys:
+        return False
+    return all(is_dormant(home)
+               and not any(s_url == url_key for s_url, _n, _l in group_sources.get(home, ()))
+               for home in homes)
+
+
 # BL25/BL85 (2026-11-04). The source identity above is NAME-bound, so it cannot
 # see a dismissed partner that owns a listing under ANOTHER title. Pratt w536
 # lists the 11/17 online GCPE session twice: "Grad Center for Planning and the
@@ -2872,6 +3118,47 @@ def route_dismissed_sessions(target_id, url_dates, owners, owner_dates):
             votes.setdefault(start, set()).add(home)
     return {start: homes.pop() for start, homes in votes.items()
             if len(homes) == 1 and target_id not in homes}
+
+
+def source_url_slots(raw_data, is_listing_key):
+    """{url_key: {(start_date, start_time)}} from a fused source's `url_sessions`
+    (event-specific pages only; {} unless two or more pages carry slots)."""
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except (ValueError, TypeError):
+            return {}
+    if not isinstance(raw_data, dict) or not isinstance(raw_data.get('url_sessions'), dict):
+        return {}
+    slots = {}
+    for page, occurrences in raw_data['url_sessions'].items():
+        key = normalize_url_for_identity(page) if isinstance(page, str) else ''
+        if not key or is_listing_key(key):
+            continue
+        for occ in occurrences if isinstance(occurrences, list) else ():
+            if isinstance(occ, (list, tuple)) and occ and occ[0]:
+                slots.setdefault(key, set()).add(
+                    (str(occ[0]), (occ[1] if len(occ) > 1 and occ[1] else '')))
+    return slots if len(slots) >= 2 else {}
+
+
+def route_sessions_by_slot(target_id, url_slots, owners):
+    """{(start_date, start_time): home_id} for slots one page lists and one
+    other event owns (BL75 only). `route_dismissed_sessions` votes by date, so
+    two sections meeting the same day (Clay Space's Saturday 10am and 2pm
+    Center & Throw) stay ambiguous there; their start times tell them apart."""
+    listed = {}
+    for key, slots in url_slots.items():
+        for slot in slots:
+            listed.setdefault(slot, set()).add(key)
+    routed = {}
+    for slot, keys in listed.items():
+        if len(keys) != 1:
+            continue
+        holders = owners.get(next(iter(keys)), set())
+        if len(holders) == 1 and target_id not in holders:
+            routed[slot] = next(iter(holders))
+    return routed
 
 
 def _dormant_dismissed_home_ok(cursor, home_id, location_id):
@@ -3446,6 +3733,10 @@ def same_capture_names_related(name_a, name_b, head='', *, program_affixes=True)
         return True
     if _ordinal_sibling_names_differ(name_a, name_b):
         return False
+    # Concurrent graded sessions (tier / rating floor / format / slot) are
+    # separate listings however much of the title they share (2026-11-08).
+    if _skill_tiers_differ(name_a, name_b):
+        return False
     # Two headliners sharing only "+ Special Guests TBA" (BL43b): the shared
     # tail alone lifts the ratio past the threshold.
     if _placeholder_lineup_differs(name_a, name_b):
@@ -3555,6 +3846,30 @@ def same_capture_reserving(name, head, listings, own_names=frozenset()):
     return reserving
 
 
+def edition_key_of(raw_data):
+    """The `edition_key` processor.group_event_occurrences stamped, or None."""
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except (ValueError, TypeError):
+            return None
+    if isinstance(raw_data, dict) and isinstance(raw_data.get('edition_key'), str):
+        return raw_data['edition_key']
+    return None
+
+
+def edition_conflict(incoming_key, held_keys):
+    """An edition must not join an event the same site's sources hold for
+    other editions only (user ruling 2026-11-11: texts that disagree on a
+    price, age band or class count are separate events). Keys match by
+    conflict, not equality (`session_details.editions_conflict`): "47 329"
+    and "47" are one edition, "47" and "52" are two. Events whose sources
+    carry no edition key are open to any edition, so the first edition of a
+    previously fused event keeps it and the others split off."""
+    return (incoming_key is not None and bool(held_keys)
+            and all(editions_conflict(incoming_key, held) for held in held_keys))
+
+
 def _same_capture_conflict(name, url_key, website_id, head, siblings,
                            listing_url_keys, url_key_name_counts):
     """The first sibling listing that rules `name` off the event named `head`.
@@ -3602,14 +3917,28 @@ def _same_capture_conflict(name, url_key, website_id, head, siblings,
 _SERIES_DASH_RE = re.compile(r'\s+[-–—]\s+')
 
 
-def series_subtitle_parts(name):
-    """(series, subtitle) of "<series> - <subtitle>" / "<series>: <subtitle>", else None.
+def _presents_colon(name):
+    """(head, subtitle) at a top-level colon right after "presents"/"present"
+    ("The Stand Presents: Erica Nicole Clark, …"), else None.
+    `_split_on_subtitle_colon` skips that colon on purpose: there the title is
+    what follows "presents", here the head is the venue's TBA slot title."""
+    depth = 0
+    for i, ch in enumerate(name):
+        depth = max(0, depth + _BRACKET_DEPTH.get(ch, 0))
+        if ch == ':' and depth == 0:
+            head, subtitle = name[:i].strip(), name[i + 1:].strip()
+            words = head.split()
+            if (head and subtitle and words
+                    and re.sub(r'[^a-z]', '', words[-1].lower()) in ('presents', 'present')):
+                return head, subtitle
+    return None
 
-    Splits at the first top-level spaced dash or subtitle colon
-    (`_split_on_subtitle_colon`: never a clock or "ft:" colon). Only a
-    member-title shape counts; see the block comment above.
-    """
-    name = _strip_status_marks(name or '')
+
+def _subtitle_cut(name, *, presents_colon=False):
+    """(head, subtitle) at the first top-level spaced dash or subtitle colon
+    (`_split_on_subtitle_colon`: never a clock or "ft:" colon), else None.
+    `presents_colon` also accepts a colon right after "presents" (BL96)."""
+    name = name or ''
     cut = None
     depth = 0
     pos = 0
@@ -3621,17 +3950,31 @@ def series_subtitle_parts(name):
                 break
         depth = max(0, depth + _BRACKET_DEPTH.get(name[pos], 0))
         pos += 1
-    colon = _split_on_subtitle_colon(name)
-    if colon is not None:
+    for colon in (_split_on_subtitle_colon(name),
+                  _presents_colon(name) if presents_colon else None):
+        if colon is None:
+            continue
         colon_pos = next((i for i, ch in enumerate(name)
                           if ch == ':' and name[:i].strip() == colon[0]), None)
         if colon_pos is not None and (cut is None or colon_pos < cut[0]):
             cut = (colon_pos, colon_pos + 1)
     if cut is None:
         return None
-    series, subtitle = name[:cut[0]].strip(), name[cut[1]:].strip()
-    if not series or not subtitle:
+    head, subtitle = name[:cut[0]].strip(), name[cut[1]:].strip()
+    return (head, subtitle) if head and subtitle else None
+
+
+def series_subtitle_parts(name):
+    """(series, subtitle) of "<series> - <subtitle>" / "<series>: <subtitle>", else None.
+
+    Splits at the first top-level spaced dash or subtitle colon
+    (`_split_on_subtitle_colon`: never a clock or "ft:" colon). Only a
+    member-title shape counts; see the block comment above.
+    """
+    parts = _subtitle_cut(_strip_status_marks(name or ''))
+    if parts is None:
         return None
+    series, subtitle = parts
     if len(_ordered_significant_words(series)) < SAME_CAPTURE_MIN_SERIES_WORDS:
         return None
     if _session_label_subtitle(subtitle):
@@ -3806,6 +4149,292 @@ def redirect_program_mismatch(name, duplicate_name, survivor_name):
         return False
     return not (are_names_similar(parts[1], survivor_name)
                 or are_names_similar(name, survivor_name))
+
+
+# ── Per-slot groups and their titled slots (BL96) ─────────────────────────────
+# A venue lists slots before their lineups are posted ("The Stand Presents",
+# The Stand w118). The extractor groups the untitled slots into ONE crawl_event
+# whose `url_sessions` map every slot's own show page to its date and clock, and
+# that source makes one row holding every slot and every page (308989). When a
+# slot's lineup is posted, its titled listing "The Stand Presents: Erica Nicole
+# Clark, …" at that slot's page is name-similar to the row and shares its slot,
+# so every name tier put it on the catch-all, and no veto fired: a lineup is
+# not a BL88 series member, the shared slot satisfies `_sibling_listing_veto`,
+# and the row's TBA title is still printed by the capture. Six lineups were
+# absorbed by 2026-11-12 and dedupe then merged two correct lineup rows into it.
+#
+# The row's own sources are the evidence. When they list the incoming page as
+# one slot of a group of pages, and the incoming title is the row's title plus
+# a performer lineup, the publisher has posted that slot's lineup: the listing
+# does not join the row ('titled-slot'), and once it lands elsewhere the row
+# gives up that slot and page (`release_grouped_slot`). The same night's other
+# lineups must not fuse either ('lineup-sibling': "The Stand Present: Jourdain
+# Fisher, …" 9pm Upstairs and "The Stand Presents: Josh Ocean Thomas, …" 10pm
+# Main room at two show pages fused into 322108): two lineups of one head, on
+# one site, at two pages, on one date at different hours, in two different
+# known rooms. The room is required: a title names only the top three comics
+# and their order rotates, so an early and a late show of one bill carry two
+# different title lineups ("The Stand West Presents: Jamie Wolf, Jourdain
+# Fisher, Adrienne Iapalucci, & More!" 7pm / "…: Jourdain Fisher, Adrienne
+# Iapalucci, Nataly Aukar, & More!" 9pm list the same four comics; 314214 is
+# rightly one row, and a 2026-11-12 split of it and 314213 was reverted).
+#
+# Only lineups. A 30-day scan of live rows (.scratch/bl96/impact_scan*.py)
+# found the wider shapes are mostly one program under two titles: a host or
+# tagline ("The Gong Show - Hosted by …", "Ink & Drink: a weekly writing meet
+# up"), a branch ("New York Philosophy Club: Williamsburg"), a placeholder
+# ("[Tuesday] Discussion: TBD"); and lineup-like taglines on weekly per-date
+# pages ("Glizzy Sundays NYC Bar - Hotdogs & Happy Hour & DJ"), hence the
+# same-date rule. The reverse shape, an untitled group joining a row titled
+# "<group>: <subtitle>" (Harlem Pilates w6438 "Signature (Mat/Tower/Reformer)"
+# onto "…: Piper O."), reads the same as those taglines by title; it is
+# handled by `session_host_veto` from the group's per-session host text.
+# A one-slot row retitled with its lineup, a page the row's group does not
+# list, and a lineup re-spelled at the same page or slot still merge.
+GROUPED_SLOT_SOURCES_SQL = (
+    "SELECT ce.raw_data FROM event_sources es "
+    "JOIN crawl_events ce ON ce.id = es.crawl_event_id "
+    "WHERE es.event_id = %s AND ce.raw_data LIKE %s")
+GROUPED_SLOT_OCCURRENCES_SQL = (
+    "SELECT id, start_date, start_time, end_date FROM event_occurrences WHERE event_id = %s")
+GROUPED_SLOT_URLS_SQL = "SELECT id, url FROM event_urls WHERE event_id = %s"
+GROUPED_SLOT_ROOM_SQL = "SELECT sublocation FROM events WHERE id = %s"
+
+
+def grouped_slot_subtitle(name, generic_name):
+    """The subtitle `name` adds to `generic_name` ("<generic>: <subtitle>",
+    "<generic> - <subtitle>"), or None.
+
+    The head must carry the generic title's significant words (stemmed:
+    "The Stand Present" is "The Stand Presents"), and the subtitle must name
+    something: a session, clock, date, performance or room label
+    (`_session_label_subtitle`) labels a slot of the same program.
+    """
+    parts = _subtitle_cut(_strip_status_marks(name or ''), presents_colon=True)
+    if parts is None:
+        return None
+    head, subtitle = parts
+    head_words = get_significant_words(head, stem=True)
+    if not head_words or head_words != get_significant_words(generic_name or '', stem=True):
+        return None
+    if _session_label_subtitle(subtitle) or not get_significant_words(subtitle):
+        return None
+    return subtitle
+
+
+_LINEUP_ITEM_SPLIT_RE = re.compile(r',|&|\+|\band\b', re.IGNORECASE)
+_LINEUP_MORE_RE = re.compile(r'(?:,|&|\+|\band)\s*more\W*$', re.IGNORECASE)
+
+
+def performer_lineup(subtitle):
+    """frozenset of normalized performers when `subtitle` is a performer list
+    ("Erica Nicole Clark, Max Manticof, Judah Friedlander, & More!"), else None.
+
+    `_lineup_only_title` plus a performer tell: an "& More" tail, or two items
+    that read as names (two to four words). "Create, Explore, Express!"
+    (Saturday Arts Lab w2439) is a tagline, not a lineup.
+    """
+    if not subtitle or not _lineup_only_title(subtitle):
+        return None
+    items = [normalize_name_for_dedup(item) for item in _LINEUP_ITEM_SPLIT_RE.split(subtitle)]
+    items = [item for item in items if item and item != 'more']
+    named = sum(1 for item in items if 2 <= len(item.split()) <= 4)
+    if not items or not (_LINEUP_MORE_RE.search(subtitle.strip()) or named >= 2):
+        return None
+    return frozenset(items)
+
+
+def _lineup_subtitle(name):
+    """(stemmed head words, performers) of "<head>: <performer list>", else None."""
+    parts = _subtitle_cut(_strip_status_marks(name or ''), presents_colon=True)
+    performers = performer_lineup(parts[1]) if parts else None
+    if not performers:
+        return None
+    head_words = get_significant_words(parts[0], stem=True)
+    return (frozenset(head_words), performers) if head_words else None
+
+
+def _lineups_differ(mine, theirs):
+    """True when each lineup names a performer the other lacks. An item counts
+    as shared when one spelling contains the other ("98dots" / "Jek b2b
+    98dots"), so a re-ordered or extended lineup is the same bill."""
+    def unmatched(a, b):
+        return {x for x in a if not any(x in y or y in x for y in b)}
+    return bool(unmatched(mine, theirs)) and bool(unmatched(theirs, mine))
+
+
+def _clock_slots(slots):
+    return {(str(d), normalize_time_for_dedup(t)) for d, t in slots}
+
+
+def _url_host(url_key):
+    return (url_key or '').split('/', 1)[0].split('?', 1)[0]
+
+
+def _rooms_differ(incoming_room, candidate_room):
+    """Both rooms known and neither names the other ("Upstairs" vs "Main room";
+    "Upstairs / Main room" contains "Upstairs")."""
+    mine = ' '.join(str(incoming_room or '').lower().split())
+    theirs = ' '.join(str(candidate_room or '').lower().split())
+    return bool(mine and theirs and mine not in theirs and theirs not in mine)
+
+
+def grouped_slot_veto(name, url_key, candidate_name, candidate_pages, candidate_url_keys, *,
+                      incoming_slots=(), candidate_slots=(), incoming_room=None,
+                      candidate_room=None):
+    """Why this listing must not join the candidate row (BL96), or None.
+
+    `candidate_pages` = {page key: {(date, clock)}} the row's grouped sources
+    list (`source_url_slots` over its sources), `candidate_url_keys` the row's
+    event-specific page keys; `url_key` is this listing's event-specific page
+    key (or ''). See the block comment above for the two shapes.
+    """
+    subtitle = grouped_slot_subtitle(name, candidate_name)
+    if (subtitle and performer_lineup(subtitle)
+            and url_key and url_key in candidate_pages and len(candidate_pages) >= 2):
+        return 'titled-slot'
+    mine, theirs = _lineup_subtitle(name), _lineup_subtitle(candidate_name)
+    if not (mine and theirs and mine[0] == theirs[0] and url_key
+            and _lineups_differ(mine[1], theirs[1])):
+        return None
+    same_site = {key for key in candidate_url_keys or ()
+                 if _url_host(key) == _url_host(url_key)}
+    mine_slots, their_slots = _clock_slots(incoming_slots), _clock_slots(candidate_slots)
+    if (same_site and url_key not in same_site
+            and {d for d, _ in mine_slots} & {d for d, _ in their_slots}
+            and not (mine_slots & their_slots)):
+        if callable(candidate_room):
+            candidate_room = candidate_room()
+        if _rooms_differ(incoming_room, candidate_room):
+            return 'lineup-sibling'
+    return None
+
+
+def plan_grouped_slot_release(url_key, incoming_dates, candidate_pages):
+    """({(date, normalized clock)} the group row gives up, whether its page goes too).
+
+    The titled listing's page lists these slots in the row's group. A slot is
+    released only on a date the titled listing runs, and only when no other
+    page of the group lists it (two rooms at 7pm keep the TBA room's slot).
+    The page goes when all of its slots go.
+    """
+    page_slots = _clock_slots(candidate_pages.get(url_key, ()))
+    others = set()
+    for key, slots in candidate_pages.items():
+        if key != url_key:
+            others |= _clock_slots(slots)
+    drop = {slot for slot in page_slots if slot[0] in incoming_dates} - others
+    return drop, bool(drop) and drop == page_slots
+
+
+def release_grouped_slot(cursor, event_id, url_key, incoming_dates, candidate_pages,
+                         current_date):
+    """Take a titled slot (and its page) off the group row it was listed in.
+
+    Returns the row's remaining occurrences as (start_date, start_time,
+    end_date) rows and whether the page went, or None when nothing was
+    released. Only single-day rows are removed, and the last current or
+    future date never is: a row whose every slot got a title is left for the
+    archival tail to judge.
+    """
+    drop, whole_page = plan_grouped_slot_release(url_key, incoming_dates, candidate_pages)
+    if not drop:
+        return None
+    cursor.execute(GROUPED_SLOT_OCCURRENCES_SQL, (event_id,))
+    rows = cursor.fetchall()
+    doomed = [r for r in rows
+              if (str(r[1]), normalize_time_for_dedup(r[2])) in drop
+              and (r[3] is None or r[3] == r[1])]
+    kept = [r for r in rows if r not in doomed]
+    if not doomed or not any((r[1] and r[1] >= current_date) or (r[3] and r[3] >= current_date)
+                             for r in kept):
+        return None
+    ids = [r[0] for r in doomed]
+    cursor.execute("DELETE FROM event_occurrences WHERE id IN (%s)" % ','.join(['%s'] * len(ids)),
+                   tuple(ids))
+    page_gone = False
+    if whole_page:
+        cursor.execute(GROUPED_SLOT_URLS_SQL, (event_id,))
+        url_ids = [row_id for row_id, url in cursor.fetchall()
+                   if normalize_url_for_identity(url) == url_key]
+        if url_ids:
+            cursor.execute("DELETE FROM event_urls WHERE id IN (%s)"
+                           % ','.join(['%s'] * len(url_ids)), tuple(url_ids))
+            page_gone = True
+    return [(r[1], r[2], r[3]) for r in kept], page_gone
+
+
+# ── An untitled multi-host group and a one-host row (BL96 reverse shape) ──────
+# Harlem Pilates (w6438, cr 141700) lists every class per instructor
+# ("Signature (Mat/Tower/Reformer): Piper O.") and, further out, the same class
+# with mixed instructors, which the extractor groups into ONE untitled
+# crawl_event whose `session_details` variants each name their instructor
+# ("… Instructor: Skylar S.; $40 …"). The untitled group is name-similar to
+# every per-instructor row (its title is their head) and shares a date with
+# some, so it joined Piper O.'s row 325273 (ce 1756441) and, at 129th, a row
+# already holding "…: Adia E." (ce 1756447 -> 325242). Both were split by hand
+# on 2026-11-12 (326778, 326782).
+#
+# The veto needs the group's own record of who leads which session: at least
+# two variant descriptions name a host after a host cue ("Instructor:", "with",
+# "led by", "hosted by", …), and the row's title suffix appears as such a host
+# in SOME variants but not all, so the group is several hosts' sessions and the
+# row is one of them. The suffix must be a short Title-Case name, not a session
+# label; the incoming title has no subtitle of its own. Without per-variant
+# host text nothing changes: taglines, branches and "Discussion: TBD" rows read
+# the same as a host suffix by title alone (see the BL96 scan above), and a
+# title suffix that is a book, film or talk topic ("Afternoon Book Discussion:
+# The Marriage Portrait", "Recreational Mathematics: Tiling Problems") is not
+# introduced by a host cue. Scope (.scratch/bl96/shapes/session_host_scan.py,
+# 7,867 grouped sources merged in 30 days): the two Harlem Pilates groups and
+# Saturday Night Swings (w1248, "with George Gee Swing All Stars" vs "with live
+# swing bands (December band TBA)").
+_HOST_SUFFIX_WORD_RE = re.compile(r"^[A-Z][\w'’.-]*$")
+_HOST_CUE = (r"(?i:\b(?:instructors?|teachers?|coach(?:es)?|hosts?|hosted\s+by|led\s+by|"
+             r"taught\s+by|presented\s+by|with|featuring|feat\.|ft\.|dj)\b)\s*:?\s*")
+_HOST_NAME = r"[A-Z][\w'’.-]*(?:\s+[A-Z][\w'’.-]*){0,3}"
+_HOST_CUED_RE = re.compile(_HOST_CUE + r"[A-Z]")
+
+
+def _host_suffix(candidate_name):
+    """The row's title suffix when it reads like a person's name, else None."""
+    parts = _subtitle_cut(_strip_status_marks(candidate_name or ''))
+    if parts is None:
+        return None
+    suffix = ' '.join(parts[1].split())
+    words = suffix.split()
+    if (not 1 <= len(words) <= 4 or _session_label_subtitle(suffix)
+            or not all(_HOST_SUFFIX_WORD_RE.match(w) for w in words)):
+        return None
+    return suffix
+
+
+def session_host_veto(name, candidate_name, raw_data):
+    """'session-host' when an untitled group whose sessions several hosts lead
+    would join a row titled for one of them (see the block comment), else None."""
+    if _subtitle_cut(_strip_status_marks(name or '')) is not None:
+        return None
+    suffix = _host_suffix(candidate_name)
+    if not suffix or suffix.lower() in (name or '').lower():
+        return None
+    if isinstance(raw_data, (str, bytes)):
+        try:
+            raw_data = json.loads(raw_data)
+        except (ValueError, TypeError):
+            return None
+    variants = raw_data.get('session_details') if isinstance(raw_data, dict) else None
+    if not isinstance(variants, list):
+        return None
+    texts = [' '.join(str(v.get('description') or '').split())
+             for v in variants if isinstance(v, dict)]
+    texts = [t for t in texts if t]
+    if len(set(texts)) < 2 or sum(1 for t in texts if _HOST_CUED_RE.search(t)) < 2:
+        return None
+    # The suffix as a cued host, possibly after co-hosts ("Instructors: Ana B., Piper O.").
+    pattern = re.compile(_HOST_CUE + r"(?:" + _HOST_NAME + r"\s*(?:,|&|\band\b)\s*){0,4}"
+                         + re.escape(suffix) + r"(?!\w)")
+    hits = sum(1 for t in texts if pattern.search(t))
+    return 'session-host' if 0 < hits < len(texts) else None
 
 
 # ── Suppressed title holders (BL88) ───────────────────────────────────────────
@@ -4000,7 +4629,7 @@ def _norm_location_label(name):
 
 
 def resolve_stale_location_name(stored_name, current_location_id, location_names_by_id,
-                                source_location_ids, source_raw_names):
+                                source_location_ids, source_raw_names, sources=None):
     """Return the canonical name `events.location_name` should be rewritten to, or None.
 
     THE BUG: `location_name` is set to `locations.name` of the then-current
@@ -4028,6 +4657,23 @@ def resolve_stale_location_name(stored_name, current_location_id, location_names
          the SAPO block parties.
     Measured on live data: 3874 rows pass the naive test, 39 live rows pass this
     one, and hand-inspection of all 39 found no correct label rewritten.
+
+    BL72 (b), CONDITION 1 (2026-11-05): rule 1 froze a label a source wrote at a
+    venue the event has since LEFT. Middle Country PL w6058 Selden rows kept
+    "Middle Country Public Library Centereach" because their first source
+    resolved to Centereach; the label followed the old pin, not a string about
+    this event. So when `sources` — (location_id, raw label) per crawl_event,
+    the incoming one included — is given, the label's writers are set aside
+    when EVERY writer resolved to a location other than the pin (none unmapped,
+    none at the pin) and at least one source resolved to the pin itself. A pin
+    no source supports (Ciao Evento → 75 Murray, Nuyorican → La Marqueta on
+    10-23) keeps its label: the pin, not the label, is the suspect there.
+    Measured 2026-11-05 (`.scratch/backlog-1105/merger/`): 30-day population 7
+    → 103 rewrites, live 4 → 75. Condition 2 (a writer newer than the newest
+    pin source logs LOCNAME-PIN-DISPUTE instead) was measured and NOT adopted:
+    it held back 7 rewrites, all umbrella/organizer/chain labels over a more
+    specific pin (Carnegie Hall → Weill Recital Hall, Prospect Park →
+    Boathouse, Emmy Squared → its Midtown West branch), and caught no wrong one.
     """
     if not current_location_id:
         return None
@@ -4039,7 +4685,14 @@ def resolve_stale_location_name(stored_name, current_location_id, location_names
         return None
     if stored == _norm_location_label(canonical):
         return None  # already in sync
-    if any(stored == _norm_location_label(raw) for raw in source_raw_names):
+    if sources is not None:
+        writers = [loc for loc, raw in sources if stored == _norm_location_label(raw)]
+        if writers and not (all(loc is not None and loc != current_location_id
+                                for loc in writers)
+                            and any(loc == current_location_id for loc, _raw in sources)):
+            return None  # a source at the pin, or an unmapped one, wrote it
+        source_location_ids = [loc for loc, _raw in sources]
+    elif any(stored == _norm_location_label(raw) for raw in source_raw_names):
         return None  # a source wrote this exact string — it is not our copy
     if any(stored == _norm_location_label(location_names_by_id.get(lid))
            for lid in source_location_ids if lid):
@@ -4524,6 +5177,70 @@ def _span_horizon_sources(cursor, event_id, crawl_event_id, sd, ed):
     return owners
 
 
+# Crawls processed before this date carry no endpoint markers; their as-of
+# starts are recognised by arithmetic (start = crawl or processing date), as
+# exporter.ENDPOINT_MARKERS_SINCE does. A marked crawl is never guessed at: a
+# published opening can fall on the crawl date.
+ENDPOINT_MARKERS_SINCE = date_type(2026, 10, 8)
+
+
+def _same_end_as_of_owners(cursor, event_id, crawl_event_id, ed):
+    """{start_iso: [(crawl_event_id, synthesized_start)]} for untimed spans ending ``ed``.
+
+    Sources are the event's linked crawl_events plus ``crawl_event_id`` (not
+    linked yet). A source's start is synthesized when its sidecar marks the
+    slot START_AS_OF_CRAWL (an end-only run "Through Apr 18" got the crawl
+    date as its start) or, for an unmarked pre-marker crawl, when the start is
+    its crawl or processing date. BL12 nested same-end spans.
+    """
+    # Fetch the source ids first: an `OR ce.id IN (SELECT …)` here made
+    # MariaDB 10.4 full-scan crawl_event_occurrences (2.4M rows) per call.
+    cursor.execute("SELECT crawl_event_id FROM event_sources WHERE event_id = %s", (event_id,))
+    source_ids = sorted({row[0] for row in cursor.fetchall()} | {crawl_event_id})
+    placeholders = ','.join(['%s'] * len(source_ids))
+    cursor.execute(
+        "SELECT ce.id, co.start_date, ce.raw_data, DATE(cr.crawled_at), DATE(cr.processed_at) "
+        "FROM crawl_event_occurrences co "
+        "JOIN crawl_events ce ON ce.id = co.crawl_event_id "
+        "JOIN crawl_results cr ON cr.id = ce.crawl_result_id "
+        f"WHERE co.crawl_event_id IN ({placeholders}) "
+        "  AND co.end_date = %s AND co.start_date < co.end_date "
+        "  AND COALESCE(co.start_time, '') = '' AND COALESCE(co.end_time, '') = ''",
+        (*source_ids, ed))
+    owners = {}
+    for ce_id, sd, raw, crawled, processed in cursor.fetchall():
+        key = (str(sd), str(ed))
+        synthesized = key in occurrence_provenance.endpoint_slots(
+            occurrence_provenance.sidecar_from_raw(raw), occurrence_provenance.START_AS_OF_CRAWL)
+        stamp = processed or crawled
+        if not synthesized and stamp and stamp < ENDPOINT_MARKERS_SINCE:
+            synthesized = sd in (crawled, processed)
+        owners.setdefault(str(sd), []).append((ce_id, synthesized))
+    return owners
+
+
+def plan_same_end_as_of_collapse(incoming_sd, stored_sds, owners, incoming_ce_id):
+    """BL12: which nested same-end untimed spans are as-of copies of an earlier one.
+
+    `stored_sds` are the starts of the event's stored untimed spans sharing the
+    incoming span's end (the incoming start excluded); `owners` is
+    `_same_end_as_of_owners`. The earliest start (the anchor) always stays, so
+    the covered dates never change. A later span goes only when it has at least
+    one source and every source synthesized its start: "as of <crawl date>,
+    running through <end>" adds nothing to an earlier span with that end. A
+    span any source published a start for is a separate run and stays, and so
+    does one no source carries any more. Returns (skip_incoming, drop_starts).
+    """
+    def as_of(sd, only_ce=None):
+        marks = [s for ce, s in owners.get(str(sd), ()) if only_ce is None or ce == only_ce]
+        return bool(marks) and all(marks)
+
+    anchor = min([incoming_sd] + list(stored_sds))
+    skip_incoming = incoming_sd != anchor and as_of(incoming_sd, incoming_ce_id)
+    drop = [sd for sd in stored_sds if sd != anchor and as_of(sd)]
+    return skip_incoming, drop
+
+
 # BL23 R2 (2026-10-23): an untimed span this long is a season / series
 # envelope, never one attendable slot. schedule_envelopes.envelope() stops at
 # 30 days and its SESSION_TYPES lacks Sports, so the w3524 NYC Tourism Knicks
@@ -4861,6 +5578,29 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
                     )
                     existing_by_key.pop((old_sd, old_st, old_ed), None)
                     starts_by_date[(old_sd, old_ed)].discard(old_st)
+            elif crawl_event_id is not None:
+                # BL12 (2026-11-05): any other type collapses only as-of
+                # copies -- spans whose every source synthesized the start
+                # from its crawl date -- into the earliest same-end span.
+                # Published starts are separate runs and stay.
+                skip_incoming, drop = plan_same_end_as_of_collapse(
+                    sd, [k[0] for k in same_end_spans],
+                    _same_end_as_of_owners(cursor, event_id, crawl_event_id, ed),
+                    crawl_event_id)
+                for old_sd in drop:
+                    cursor.execute(
+                        "DELETE FROM event_occurrences WHERE event_id = %s "
+                        "AND start_date = %s AND (start_time IS NULL OR start_time = '') "
+                        "AND end_date = %s AND (end_time IS NULL OR end_time = '')",
+                        (event_id, old_sd, ed),
+                    )
+                    existing_by_key.pop((old_sd, '', ed), None)
+                    starts_by_date.get((old_sd, ed), set()).discard('')
+                if drop:
+                    print(f"    AS-OF-SPAN e{event_id} through {ed}: dropped {len(drop)} "
+                          f"nested as-of span(s) (crawl_event {crawl_event_id})")
+                if skip_incoming:
+                    continue
 
         date_key = (sd, ed)
         existing_starts = starts_by_date.get(date_key, set())
@@ -6175,16 +6915,33 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     # Get crawl_events that haven't been linked to any final event yet.
     # Only fetch CEs that have at least one future occurrence — skips historical
     # backlog CEs with only past dates that can never match future events.
-    merge_query = """
+    #
+    # BL22 (2026-11-05): the unlinked set is found first, on covering indexes
+    # only (crawl_results.idx_status -> crawl_events.idx_crawl_result ->
+    # event_sources.idx_crawl_event), and materialized (DISTINCT keeps the
+    # derived table from being merged back). The date test below used to be
+    # pushed down onto crawl_events AHEAD of the anti-join, so all ~1.55M
+    # processed crawl_events were read in full and tested (ANALYZE: 5.4 s on
+    # crawl_events + 1.9 s of NOT EXISTS probes) to keep ~52k unlinked rows.
+    # Same rows in the same order; unscoped 21.1 s cold / 8.6 s warm -> 3.4 s.
+    scope_sql = ''
+    if website_ids:
+        scope_sql = f" AND cr0.website_id IN ({','.join(['%s'] * len(website_ids))})"
+    merge_query = f"""
         SELECT ce.id, ce.name, ce.short_name, ce.description, ce.emoji,
                ce.location_name, ce.sublocation, ce.location_id, ce.url,
                cr.website_id, l.lat, l.lng, ce.crawl_result_id
-        FROM crawl_events ce
-        JOIN crawl_results cr ON ce.crawl_result_id = cr.id
-        LEFT JOIN event_sources es ON ce.id = es.crawl_event_id
+        FROM (
+            SELECT DISTINCT ce0.id
+            FROM crawl_results cr0
+            JOIN crawl_events ce0 ON ce0.crawl_result_id = cr0.id
+            LEFT JOIN event_sources es ON es.crawl_event_id = ce0.id
+            WHERE cr0.status = 'processed' AND es.id IS NULL{scope_sql}
+        ) unlinked
+        STRAIGHT_JOIN crawl_events ce ON ce.id = unlinked.id
+        STRAIGHT_JOIN crawl_results cr ON ce.crawl_result_id = cr.id
         LEFT JOIN locations l ON ce.location_id = l.id
         WHERE cr.status = 'processed'
-          AND es.id IS NULL
           AND (
               EXISTS (
                   SELECT 1 FROM crawl_event_occurrences ceo
@@ -6220,13 +6977,13 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                   )
               )
           )
+        -- The order the old single join produced: by crawl_result when
+        -- unscoped (idx_status), by website first when scoped (idx_website).
+        ORDER BY {'cr.website_id, ' if website_ids else ''}ce.crawl_result_id, ce.id
     """
     dateless_cutoff = datetime.now() - timedelta(days=DATELESS_MERGE_WINDOW_DAYS)
-    merge_params = [current_date, current_date, future_limit_date, dateless_cutoff]
-    if website_ids:
-        placeholders = ','.join(['%s'] * len(website_ids))
-        merge_query += f" AND cr.website_id IN ({placeholders})"
-        merge_params.extend(website_ids)
+    merge_params = list(website_ids or []) + [
+        current_date, current_date, future_limit_date, dateless_cutoff]
     cursor.execute(merge_query, merge_params)
 
     new_crawl_events = cursor.fetchall()
@@ -6292,6 +7049,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     website_names = {row[0]: row[1] for row in cursor.fetchall()}
     url_relaxed_matches = 0
     url_venue_moves = 0
+    stale_labels_followed = 0  # BL72 (b), see resolve_stale_location_name
 
     # Read per call (this merge may un-archive a row or link a source); only a
     # BL72 venue-move candidate that passed every in-memory test asks.
@@ -6441,6 +7199,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         dismissed_neighbors.setdefault(b, set()).add(a)
     dismissed_home_sources = {}  # (event_id, website_id) -> [(url_key, norm_name, loc_id)]
     dismissed_home_skips = 0
+    permalink_holder_keeps = 0  # BL75 (see permalink_holder_keeps_listing)
     dismissed_home_handoffs = 0
     redirect_routes = 0
     redirect_survivor_states = {}  # survivor id -> state dict (lazy, see redirect_route_target)
@@ -6616,6 +7375,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
 
     series_member_skips = [0]
     redirect_program_skips = 0
+    redirect_loser_releases = 0  # 2026-11-08, see release_redirect_loser
+    grouped_slot_skips = 0  # BL96, see grouped_slot_veto
+    grouped_slot_releases = 0  # BL96, see release_grouped_slot
     title_holder_routes = 0
     weekday_split_report = []  # (suppressed id, ce id, holder ids)
     title_holder_names = {}  # event id -> {normalized source names}
@@ -6803,11 +7565,12 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         identity_url_key = (ce_url_key if ce_url_key and website_id is not None
                             and (website_id, ce_url_key) not in listing_url_keys else '')
         dismissed_home_verdicts = {}  # candidate id -> veto verdict (or None)
+        permalink_spared = {}  # BL75: candidate id -> the dormant homes it was kept from
         url_owner_homes = set()  # homes named by _dismissed_url_owner (hidden-row handoffs)
 
         def _dismissed_home(existing_id):
             """Veto verdict for attaching this crawl_event to `existing_id`."""
-            nonlocal dismissed_home_skips
+            nonlocal dismissed_home_skips, permalink_holder_keeps
             if existing_id in dismissed_home_verdicts:
                 return dismissed_home_verdicts[existing_id]
             partners = dismissed_neighbors.get(existing_id)
@@ -6826,12 +7589,28 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                         dismissed_home_sources[(eid, website_id)].append(
                             (normalize_url_for_identity(s_url),
                              normalize_name_for_dedup(s_name or ''), s_loc))
+                group_sources = {eid: dismissed_home_sources[(eid, website_id)]
+                                 for eid in group}
                 verdict = _dismissed_home_veto(
-                    existing_id, partners,
-                    {eid: dismissed_home_sources[(eid, website_id)] for eid in group},
+                    existing_id, partners, group_sources,
                     identity_url_key, norm_name, location_id, _receiving_event_name,
                     venue_norm=(normalize_name_for_dedup(location_names_by_id[location_id])
                                 if location_id in location_names_by_id else None))
+                # BL75: a dated listing stays on the event holding its own
+                # page rather than reviving a dormant same-name home.
+                if (verdict and not dateless
+                        and _url_key_is_event_specific(website_id, identity_url_key,
+                                                       listing_url_keys, url_key_name_counts)
+                        and permalink_holder_keeps_listing(
+                            existing_id, verdict, identity_url_key,
+                            merge_event_url_keys.get(existing_id, ()), group_sources,
+                            is_dormant=lambda eid: eid not in event_ids_with_future)):
+                    permalink_holder_keeps += 1
+                    permalink_spared[existing_id] = verdict
+                    print(f"  BL75 permalink holder: source {ce_id} ({name}) stays on "
+                          f"{existing_id}, which holds its page; dormant home "
+                          f"{list(verdict)} has only its title")
+                    verdict = None
                 if verdict:
                     dismissed_home_skips += 1
                     print(f"  Dismissed-pair veto: source {ce_id} ({name}) skips "
@@ -6857,6 +7636,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             return verdict
 
         same_capture_verdicts = {}  # candidate id -> conflicting sibling name (or None)
+        incoming_edition = edition_key_of(raw_data_by_ce.get(ce_id))
 
         def _same_capture(existing_id):
             """Veto attaching this listing to an event a sibling listing of the
@@ -6864,6 +7644,26 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             nonlocal same_capture_skips
             if existing_id in same_capture_verdicts:
                 return same_capture_verdicts[existing_id]
+            # Editions (session_details.split_editions): another edition of
+            # this title, from this capture or an earlier crawl of the same
+            # site, already holds the event.
+            if incoming_edition is not None:
+                cursor.execute(
+                    "SELECT ce.raw_data FROM event_sources es "
+                    "JOIN crawl_events ce ON ce.id = es.crawl_event_id "
+                    "JOIN crawl_results cr ON cr.id = ce.crawl_result_id "
+                    "WHERE es.event_id = %s AND cr.website_id = %s AND ce.id <> %s "
+                    "AND ce.raw_data LIKE %s",
+                    (existing_id, website_id, ce_id, '%"edition_key"%'))
+                held = {edition_key_of(raw) for (raw,) in cursor.fetchall()} - {None}
+                if edition_conflict(incoming_edition, held):
+                    same_capture_skips += 1
+                    verdict = f'{name} (edition {sorted(held)[0]!r})'
+                    print(f"  Edition veto: source {ce_id} ({name}, edition "
+                          f"{incoming_edition!r}) skips {existing_id}; it holds "
+                          f"edition(s) {sorted(held)}")
+                    same_capture_verdicts[existing_id] = verdict
+                    return verdict
             head = _receiving_event_name(existing_id)
             siblings = [s for s in capture_claims.get((crawl_result_id, existing_id), ())
                         if s[0] != ce_id]
@@ -6881,6 +7681,64 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 print(f"  Same-capture veto: source {ce_id} ({name}) skips {existing_id}; "
                       f"sibling listing '{verdict}' holds it")
             same_capture_verdicts[existing_id] = verdict
+            return verdict
+
+        grouped_slot_verdicts = {}  # candidate id -> BL96 verdict (or None)
+        grouped_slot_pages = {}  # 'titled-slot' candidate id -> its group's pages
+        grouped_slot_reported = set()
+
+        def _is_listing_key(key):
+            return (website_id, key) in listing_url_keys
+
+        def _grouped_slot_verdict(existing_id):
+            """BL96 verdict for this listing joining `existing_id` (see grouped_slot_veto)."""
+            if existing_id in grouped_slot_verdicts:
+                return grouped_slot_verdicts[existing_id]
+            verdict = None
+            if (not dateless and website_id is not None
+                    and existing_id not in suppressed_event_ids):
+                candidate_name = _receiving_event_name(existing_id)
+                own_key = (ce_url_key if _url_key_is_event_specific(
+                    website_id, ce_url_key, listing_url_keys, url_key_name_counts) else '')
+                candidate_keys = {
+                    key for key in merge_event_url_keys.get(existing_id, ())
+                    if _url_key_is_event_specific(website_id, key, listing_url_keys,
+                                                  url_key_name_counts)}
+                pages = {}
+                if own_key and performer_lineup(grouped_slot_subtitle(name, candidate_name)):
+                    # Read the row's grouped sources only for this title shape.
+                    cursor.execute(GROUPED_SLOT_SOURCES_SQL,
+                                   (existing_id, '%"url_sessions"%'))
+                    for (raw,) in cursor.fetchall():
+                        for key, slots in source_url_slots(raw, _is_listing_key).items():
+                            pages.setdefault(key, set()).update(slots)
+                def _candidate_room(event_id=existing_id):
+                    cursor.execute(GROUPED_SLOT_ROOM_SQL, (event_id,))
+                    row = cursor.fetchone()
+                    return row[0] if row else None
+
+                verdict = grouped_slot_veto(
+                    name, own_key, candidate_name, pages, candidate_keys,
+                    incoming_slots=crawl_event_slots,
+                    candidate_slots=event_slots.get(existing_id, ()),
+                    incoming_room=sublocation, candidate_room=_candidate_room)
+                if verdict == 'titled-slot':
+                    grouped_slot_pages[existing_id] = pages
+                if verdict is None:
+                    verdict = session_host_veto(name, candidate_name,
+                                                raw_data_by_ce.get(ce_id))
+            grouped_slot_verdicts[existing_id] = verdict
+            return verdict
+
+        def _grouped_slot(existing_id):
+            """The BL96 veto as a matching tier sees it (counted and logged once)."""
+            nonlocal grouped_slot_skips
+            verdict = _grouped_slot_verdict(existing_id)
+            if verdict and existing_id not in grouped_slot_reported:
+                grouped_slot_reported.add(existing_id)
+                grouped_slot_skips += 1
+                print(f"  Grouped-slot veto ({verdict}): source {ce_id} ({name}) "
+                      f"skips {existing_id} ({_receiving_event_name(existing_id)})")
             return verdict
 
         def _dates_overlap(existing_id):
@@ -7023,7 +7881,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 pool = (candidates if not excluded
                         else [c for c in candidates if c['id'] not in excluded])
                 found = matcher(pool, **kwargs)
-                if found is None or not (_dismissed_home(found) or _same_capture(found)):
+                if found is None or not (_dismissed_home(found) or _same_capture(found)
+                                         or _grouped_slot(found)):
                     return found
                 excluded.add(found)
 
@@ -7199,7 +8058,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     count_free_name_counts=url_count_free_counts,
                 )
                 if relaxed_id is not None and not (_dismissed_home(relaxed_id)
-                                                   or _same_capture(relaxed_id)):
+                                                   or _same_capture(relaxed_id)
+                                                   or _grouped_slot(relaxed_id)):
                     matched_event_id = relaxed_id
                     url_relaxed_match = True
                     url_relaxed_matches += 1
@@ -7310,21 +8170,48 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 if vetoed:
                     vetoed_hidden_homes = vetoed
                     survivor_id = None
+            redirect_decline = None
             if (survivor_id is not None
                     and not _program_veto({'id': survivor_id,
-                                           'name': _receiving_event_name(survivor_id)})
-                    and not _same_capture(survivor_id)):
-                print(f"  Redirected duplicate {matched_event_id} -> survivor {survivor_id}: "
-                      f"source {ce_id} ({name})")
-                matched_event_id = survivor_id
-                redirect_handoff = True
-                redirect_routes += 1
+                                           'name': _receiving_event_name(survivor_id)})):
+                # 2026-11-08: the same-capture veto does not bind a listing the
+                # survivor already runs slot for slot (see
+                # redirect_survivor_covers); otherwise it stands and the hidden
+                # duplicate is released below instead of keeping the source.
+                if (redirect_survivor_covers(crawl_event_slots,
+                                             event_slots.get(survivor_id, ()))
+                        and redirect_cover_is_own_program(
+                            name, _receiving_event_name(survivor_id), crawl_event_slots)):
+                    capture_conflict = None
+                else:
+                    capture_conflict = _same_capture(survivor_id)
+                if capture_conflict:
+                    survivor_state = _survivor_state(survivor_id) or {}
+                    redirect_decline = (None if survivor_state.get('suppressed')
+                                        else 'same_capture')
+                else:
+                    print(f"  Redirected duplicate {matched_event_id} -> survivor "
+                          f"{survivor_id}: source {ce_id} ({name})")
+                    matched_event_id = survivor_id
+                    redirect_handoff = True
+                    redirect_routes += 1
+                    current_loc_id = None
+                    if location_id is not None:
+                        cursor.execute("SELECT location_id FROM events WHERE id = %s",
+                                       (matched_event_id,))
+                        _m = cursor.fetchone()
+                        current_loc_id = _m[0] if _m else None
+            if (matched_event_id is not None and not redirect_handoff
+                    and release_redirect_loser(
+                        redirect_decline, dateless=dateless,
+                        reviewed_match=matched_event_id == reviewed_match_id,
+                        vetoed_hidden_homes=vetoed_hidden_homes)):
+                print(f"  REDIRECT-LOSER-RELEASED e{matched_event_id}: source {ce_id} "
+                      f"({name}) is not survivor {survivor_id} (same-capture veto, survivor "
+                      "lacks its slots); matched as if the hidden row were absent")
+                redirect_loser_releases += 1
+                matched_event_id = None
                 current_loc_id = None
-                if location_id is not None:
-                    cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                                   (matched_event_id,))
-                    _m = cursor.fetchone()
-                    current_loc_id = _m[0] if _m else None
 
         # Suppressed title-holder handoff (BL88): a source still on a hidden
         # row with no redirect goes to the visible row(s) at its venue that
@@ -7470,8 +8357,17 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 raw_data_by_ce.get(ce_id),
                 lambda key: (website_id, key) in listing_url_keys)
             moved = {}
+            slot_moved = {}
+            url_slots = {}
+            # BL75: a source kept on its page's holder instead of a dormant
+            # catalog home is routed among that home's partners too (the
+            # catalog's sections), never to the dormant home itself.
+            spared_homes = set(permalink_spared.get(matched_event_id, ()))
             if url_dates:
-                group = sorted({matched_event_id} | dismissed_neighbors[matched_event_id])
+                group = {matched_event_id} | dismissed_neighbors[matched_event_id]
+                for spared in spared_homes:
+                    group |= dismissed_neighbors.get(spared, set())
+                group = sorted(group - (spared_homes - {matched_event_id}))
                 cursor.execute(DISMISSED_SESSION_OWNERS_SQL.format(
                     placeholders=','.join(['%s'] * len(group))), tuple(group))
                 owners = {}
@@ -7489,12 +8385,20 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                         owner_dates.setdefault(owner_id, set()).add(str(start))
                     moved = route_dismissed_sessions(
                         matched_event_id, url_dates, owners, owner_dates)
+                    if spared_homes:
+                        url_slots = source_url_slots(
+                            raw_data_by_ce.get(ce_id),
+                            lambda key: (website_id, key) in listing_url_keys)
+                        slot_moved = route_sessions_by_slot(matched_event_id, url_slots, owners)
             for occ in valid_occurrences:
                 home = moved.get(str(occ[0]))
+                if home is None:
+                    home = slot_moved.get((str(occ[0]), occ[1] or ''))
                 if home is not None:
                     session_homes.setdefault(home, []).append(occ)
             if session_homes:
-                kept = [o for o in valid_occurrences if str(o[0]) not in moved]
+                routed_ids = {id(o) for occs in session_homes.values() for o in occs}
+                kept = [o for o in valid_occurrences if id(o) not in routed_ids]
                 if not kept:
                     # Every current session belongs elsewhere: the partner
                     # holding the source's own permalink takes the source
@@ -7521,6 +8425,11 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     if (all(moved.get(d) not in (None, matched_event_id) for d in dates)
                         if dates else
                         (owners.get(key) and matched_event_id not in owners[key]))}
+                # BL75: a page whose every slot went to a section by time.
+                withheld_url_keys |= {
+                    key for key, slots in url_slots.items()
+                    if slots and all((moved.get(d) or slot_moved.get((d, t)))
+                                     not in (None, matched_event_id) for d, t in slots)}
                 valid_occurrences = kept
             for home_id, home_occurrences in session_homes.items():
                 home_occurrences = _apply_single_occasion_guard(
@@ -7713,11 +8622,11 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 if not current_location_id or (
                     not suppressed_handoff and not dismissed_home_handoff and
                     not redirect_handoff and not title_holder_handoff and
-                    not (url_relaxed_match and incoming_is_fallback) and
                     not (reviewed_bridge and matched_event_id == reviewed_match_id) and
                     should_repin_location(current_location_id, location_id,
                                           website_location_ids.get(website_id, ()),
-                                          location_containment)
+                                          location_containment,
+                                          incoming_is_fallback=incoming_is_fallback)
                 ):
                     cursor.execute("UPDATE events SET location_id = %s WHERE id = %s", (location_id, matched_event_id))
                     effective_location_id = location_id
@@ -7747,7 +8656,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             # A BL72 move carries its label along: a label that is exactly the
             # old venue's canonical name described the old venue, whoever
             # wrote it, so it follows the pin. Any other label is left to the
-            # stale-label rule below (BL72 (b) is still open).
+            # stale-label rule below (BL72 (b), Condition 1).
             if (url_venue_move and current_loc and effective_location_id == url_venue_move[2]
                     and location_names_by_id.get(effective_location_id)
                     and _norm_location_label(current_loc)
@@ -7788,18 +8697,23 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     WHERE es.event_id = %s
                 """, (matched_event_id,))
                 src_rows = cursor.fetchall()
-                src_loc_ids = [r[0] for r in src_rows]
-                src_raw_names = [r[1] for r in src_rows]
-                src_raw_names.append(location_name)  # this crawl_event's raw string
+                # This crawl_event is not linked yet: add its own (venue, string).
+                label_sources = [(r[0], r[1]) for r in src_rows] + [(location_id, location_name)]
                 refreshed = resolve_stale_location_name(
                     current_loc, effective_location_id, location_names_by_id,
-                    src_loc_ids, src_raw_names,
+                    None, None, sources=label_sources,
                 )
                 if refreshed:
                     cursor.execute(
                         "UPDATE events SET location_name = %s WHERE id = %s",
                         (refreshed[:255], matched_event_id),
                     )
+                    if any(_norm_location_label(raw) == _norm_location_label(current_loc)
+                           for _loc, raw in label_sources):
+                        stale_labels_followed += 1
+                        print(f"  LOCNAME-FOLLOWS-PIN e{matched_event_id} "
+                              f"l{effective_location_id} '{current_loc}' → '{refreshed}' "
+                              "(its sources wrote it at another venue)")
 
             # Backfill placeholder description/emoji from this source. The two
             # are handled INDEPENDENTLY: an event can have a real description but
@@ -7901,6 +8815,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             # BL13 dead-keeper tripwire: a hidden row with no redirect decision
             # took this source; report_dead_keepers checks it after the loop.
             if (matched_event_id in suppressed_event_ids
+                    and not redirect_handoff  # a hidden survivor (redirect_route_target)
                     and matched_event_id not in url_twin_redirect_survivors
                     and matched_event_id != reviewed_match_id
                     and matched_event_id not in url_twin_reviewed_owners):
@@ -8023,6 +8938,37 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             new_events_count += 1
             new_event_format_hints[new_event_id] = set(tags)
 
+        # BL96: a titled slot that landed off its group row takes its slot and
+        # page with it (see release_grouped_slot).
+        # Every row holding this listing's page is asked, not only a vetoed
+        # candidate: a re-listed lineup goes straight to its own row by exact
+        # name while the group row still holds its slot.
+        linked_event_id = matched_event_id if matched_event_id else new_event_id
+        page_holders = ({e['id'] for e in existing_events_by_url.get((website_id, ce_url_key), ())}
+                        if ce_url_key and website_id is not None else set())
+        for group_id in sorted(page_holders | set(grouped_slot_pages)):
+            if (group_id == linked_event_id
+                    or _grouped_slot_verdict(group_id) != 'titled-slot'):
+                continue
+            released = release_grouped_slot(cursor, group_id, ce_url_key, crawl_event_dates,
+                                             grouped_slot_pages[group_id], current_date)
+            if released is None:
+                continue
+            kept_rows, page_gone = released
+            _refresh_occurrence_indexes(group_id, kept_rows, event_dates, event_date_ranges,
+                                        event_slots, current_date, future_limit_date)
+            program_profile_cache.pop(group_id, None)
+            if page_gone:
+                merge_event_url_keys.get(group_id, set()).discard(ce_url_key)
+                index_key = (website_id, ce_url_key)
+                if index_key in existing_events_by_url:
+                    existing_events_by_url[index_key] = [
+                        e for e in existing_events_by_url[index_key] if e['id'] != group_id]
+            grouped_slot_releases += 1
+            print(f"  BL96 grouped-slot release: {group_id} gives up {ce_url_key}"
+                  f"{'' if page_gone else ' (slots only)'} to {linked_event_id} "
+                  f"(source {ce_id}, {name})")
+
     _retry_on_deadlock(connection.commit)
     print(f"  Added {new_events_count} new events, merged {merged_count} duplicates")
     if redirect_routes:
@@ -8039,9 +8985,16 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     if series_member_skips[0]:
         print(f"  Series-subtitle veto: {series_member_skips[0]} candidate(s) skipped "
               "(titled series member vs the series / another member, BL88)")
+    if grouped_slot_skips or grouped_slot_releases:
+        print(f"  Grouped-slot veto: {grouped_slot_skips} candidate(s) skipped, "
+              f"{grouped_slot_releases} titled slot(s) released from their group row (BL96)")
     if redirect_program_skips:
         print(f"  Redirect program veto: {redirect_program_skips} source(s) named another "
               "program than the redirect survivor (BL88)")
+    if redirect_loser_releases:
+        print(f"  Redirected duplicates released: {redirect_loser_releases} source(s) the "
+              "same-capture veto kept off a survivor lacking their slots no longer stay on "
+              "the hidden duplicate (REDIRECT-LOSER-RELEASED)")
     if title_holder_routes or weekday_split_report:
         print(f"  Title-holder handoff: {title_holder_routes} source(s) moved off hidden rows "
               f"to the visible row(s) holding their title; {len(weekday_split_report)} "
@@ -8049,6 +9002,12 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     if dismissed_home_skips or dismissed_home_handoffs:
         print(f"  Dismissed-pair veto: {dismissed_home_skips} candidate(s) skipped, "
               f"{dismissed_home_handoffs} source(s) handed to their listing's home")
+    if stale_labels_followed:
+        print(f"  Stale location labels: {stale_labels_followed} label(s) a source wrote at "
+              "another venue now follow the pin (LOCNAME-FOLLOWS-PIN, BL72 (b))")
+    if permalink_holder_keeps:
+        print(f"  Dismissed-pair veto: {permalink_holder_keeps} source(s) kept on the event "
+              "holding their page instead of a dormant same-name home (BL75)")
     if dismissed_session_routes:
         print(f"  Dismissed-pair session routing: {dismissed_session_routes} fused source "
               "session group(s) sent to the partner owning their permalink (BL52)")

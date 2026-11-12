@@ -28,6 +28,25 @@ from processor import (  # noqa: E402
 )
 
 
+class TestCancelledTemporalPrefix(unittest.TestCase):
+    """"Canceled today - <Program>" / "Cancelled Today: <Program>".
+
+    Corpus audit 2026-11-11: 1 event (141138) + 3 crawl_events, all notices.
+    """
+
+    def test_drops_temporal_prefix_notices(self):
+        self.assertTrue(is_obvious_non_event('Canceled today - New Adults Social Group',
+                                             'The group will not meet today.'))
+        self.assertTrue(is_obvious_non_event('Cancelled Today: Mindfulness Meditation', ''))
+        self.assertTrue(is_obvious_non_event('Cancelled tonight - Board Game Night', 'x'))
+
+    def test_real_titles_survive(self):
+        self.assertFalse(is_obvious_non_event('Cancelled Plans: A Comedy Night',
+                                              'Stand-up about flaky friends.'))
+        self.assertFalse(is_obvious_non_event('Cancel Culture Today: A Panel',
+                                              'A discussion on public accountability.'))
+
+
 class TestNoPrefixCancellation(unittest.TestCase):
     """LibNet/LibCal branches announce a skipped session by prefixing the
     program's own title with a capitalised "NO". The pre-existing

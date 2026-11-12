@@ -68,6 +68,17 @@ class FilmForumTnewTests(unittest.TestCase):
         self.assertIn('>DANTON</a></h3><div>View Event Details</div><div>Showtimes:</div>'
                       '<div>2026-10-07: 6:10PM</div>', self.html)
 
+    def test_public_title_containing_the_ticketing_title_is_adopted(self):
+        # Double bill: TNEW drops the second film (2026-11-05).
+        self.assertIn('>FROM THESE ROOTS and BLACK POWER IN AMERICA: MYTH… OR REALITY?</a></h3>', self.html)
+        self.assertNotIn('>FROM THESE ROOTS</a></h3>', self.html)
+        # Accent-only difference folds to the same words.
+        self.assertIn('>KATYŃ</a></h3>', self.html)
+
+    def test_public_title_that_does_not_contain_it_is_ignored(self):
+        self.assertIn('>SYMBIOPSYCHOTAXIPLASM: TAKE 1</a></h3>', self.html)
+        self.assertNotIn('TAKE ONE', self.html)
+
 
 if __name__ == '__main__':
     unittest.main()

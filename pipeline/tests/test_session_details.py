@@ -8,18 +8,21 @@ class DetailsTests(unittest.TestCase):
   return dict(name='Tai Chi',location='Library',location_id=1,sublocation=room,description=desc,start_date=day,start_time='10am',end_time='11am',url='https://example.org/event/'+url)
  def test_rooms_remain_tied_to_their_own_dates(self):
   e,=group_event_occurrences([self.row(),self.row('2026-10-14','Leroy Room',url='2')])
-  self.assertIn('2026-10-01 10am–11am — Heron Room',e['description']);self.assertIn('2026-10-14 10am–11am — Leroy Room',e['description'])
-  self.assertEqual(len(e['occurrences']),2);self.assertIn('Varies',e['sublocation'])
+  self.assertEqual(e['description'],'Practice tai chi.');self.assertEqual(e['sublocation'],'Heron Room / Leroy Room')
+  self.assertEqual(len(e['occurrences']),2);self.assertEqual({v['sublocation'] for v in e['session_details']},{'Heron Room','Leroy Room'})
  def test_same_time_roles_keep_both_eligibility_descriptions_and_links(self):
   e,=group_event_occurrences([self.row(desc='Grades K–2: make slime.'),self.row(desc='Teen volunteers earn service credit.',url='2')])
-  self.assertIn('Grades K–2',e['description']);self.assertIn('Teen volunteers',e['description']);self.assertEqual(len(e['urls']),2)
+  self.assertIn(e['description'],('Grades K–2: make slime.','Teen volunteers earn service credit.'));self.assertNotIn('2026',e['description'])
+  self.assertEqual({v['description'] for v in e['session_details']},{'Grades K–2: make slime.','Teen volunteers earn service credit.'});self.assertEqual(len(e['urls']),2)
  def test_later_restriction_and_monthly_topic_survive(self):
   e,=group_event_occurrences([self.row(desc='Book discussion: Title A.'),self.row('2026-12-12',desc='Title B. Not open to patrons registered for Baby & Me.',url='2')])
-  self.assertIn('Title A',e['description']);self.assertIn('2026-12-12',e['description']);self.assertIn('Not open',e['description'])
+  self.assertNotIn('2026-',e['description']);self.assertTrue(any('Not open' in v['description'] for v in e['session_details']))
+  self.assertTrue(any('Title A' in v['description'] for v in e['session_details']))
  def test_identical_program_keeps_simple_description(self):
   e,=group_event_occurrences([self.row(),self.row('2026-10-02',url='2')]);self.assertEqual(e['description'],'Practice tai chi.');self.assertNotIn('session_details',e)
  def test_unknown_room_does_not_assign_another_dates_room(self):
-  e,=group_event_occurrences([self.row(room=''),self.row('2026-10-02',room='Outside Gregorys Coffee',url='2')]);self.assertIn('Varies',e['sublocation']);self.assertIn('Outside Gregorys Coffee',e['description'])
+  e,=group_event_occurrences([self.row(room=''),self.row('2026-10-02',room='Outside Gregorys Coffee',url='2')]);self.assertFalse(e.get('sublocation'));self.assertNotIn('Gregorys',e['description'])
+  self.assertIn('Outside Gregorys Coffee',{v['sublocation'] for v in e['session_details']})
 class Cursor:
  def __init__(self,c):self.c=c.cursor()
  def execute(self,q,p=()):return self.c.execute(q.replace('%s','?'),p)

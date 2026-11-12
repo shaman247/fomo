@@ -170,8 +170,11 @@ class RedirectRoutingMergeTests(unittest.TestCase):
     def test_reviewed_identity_match_is_never_overridden(self):
         self.assertStaysOnDuplicate(reviewed_match=DUP)
 
-    def test_suppressed_survivor_declines(self):
-        self.assertStaysOnDuplicate(survivor_state={SURVIVOR: (1, 0, VENUE, SURVIVOR_NAME)})
+    def test_suppressed_survivor_takes_the_source_hidden(self):
+        """2026-11-08: the hidden survivor takes it (SoHarlem 286367-286370 -> 314478);
+        the source is hidden either way and stops feeding the merged-away row."""
+        links, _, _ = self.run_merge(survivor_state={SURVIVOR: (1, 0, VENUE, SURVIVOR_NAME)})
+        self.assertEqual(links, [(SURVIVOR, CE)])
 
     def test_archived_survivor_without_overlapping_dates_declines(self):
         # "Giants v Cardinals Watch Party" must not take next week's NFL Sunday listing.

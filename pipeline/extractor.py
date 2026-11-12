@@ -805,10 +805,20 @@ SCHEDULE_EXCEPTIONS_RULE = WEEKLY_SCHEDULE_RULE + '\n\n' + (
     'or "except December 27". Do not paraphrase these notices away. Exclude '
     'the explicitly skipped sessions from occurrences; never refill them from '
     'the surrounding recurrence rule. Preserve literal rescheduling notices, including '
-    'old and replacement dates, even when printed only in the title. For grouped '
-    'sessions retain the date-owned heading beside each notice. Preserve a publisher\'s '
+    'old and replacement dates, even when printed only in the title. Preserve a publisher\'s '
     'explicit complete revised schedule with its stated window and full date list; '
     'never describe an ordinary rolling listing or omitted date as a complete replacement.'
+    '\n\n'
+    'DISTINCT EDITIONS: one recurring title whose dates differ in content is several '
+    'events. When the source gives a date or block of dates its own book, film, topic, '
+    'speaker, lineup or featured performer, age group, level, price or registration block '
+    '(a fall and a winter session), emit each as its own event named "<title>: <what sets '
+    'it apart>" in the source\'s own words ("Open for Discussion: Dodge City", "Friday '
+    'Afternoon Movie: Michael", "Hands Only CPR (Ages 13-17)", "Afternoon Yoga (Winter '
+    'Session)"), with only its own dates and its own description. Never use a date or time '
+    'as the distinguishing part. Dates that share the same content are one event: give '
+    'them one identical name and copy one identical description to each, never a '
+    'reworded one.'
 )
 
 
@@ -2023,6 +2033,13 @@ FAR_FUTURE_BUFFER_DAYS = 30
 FAR_FUTURE_MIN_DATES = 3
 _HTTP_LINK_RE = re.compile(r'\]\(https?://')
 _TIME_TOKEN_RE = re.compile(r'\b(?:[01]?\d|2[0-3])(?::[0-5]\d)?\s*(?:am|pm|a\.m\.|p\.m\.)\b', re.IGNORECASE)
+# A plain schedule row can start with an ISO datetime, including in a
+# continuation chunk without its title. The date-token word boundary does not
+# match before T, and its bare session URL need not be a Markdown link. Match
+# line-leading schedule text only, leaving JSON bookkeeping stamps excluded.
+_ISO_SCHEDULE_LINE_RE = re.compile(
+    r'^[ \t>*_-]*\d{4}-\d{2}-\d{2}T\d{2}:\d{2}',
+    re.MULTILINE | re.IGNORECASE)
 # Machine dates in JSON feeds: a scheduling key ("startDate", "start", "endDate",
 # "date", "start_time", "starts_at", ...) holding an epoch (13-digit ms or
 # 10-digit s, optionally quoted) or an ISO-8601 datetime ("2026-10-01T18:30").
@@ -2236,7 +2253,8 @@ def chunk_is_chrome_only(chunk):
         return True
     if _DETAIL_URL_MARKER_RE.search(chunk) or _HTTP_LINK_RE.search(chunk):
         return False
-    if count_date_tokens(chunk) or _TIME_TOKEN_RE.search(chunk):
+    if (count_date_tokens(chunk) or _TIME_TOKEN_RE.search(chunk)
+            or _ISO_SCHEDULE_LINE_RE.search(chunk)):
         return False
     if _json_dates(chunk):
         return False
