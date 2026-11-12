@@ -71,11 +71,57 @@ def get_db_config():
     return DB_CONFIG[env]
 
 
-def create_connection():
-    """Create database connection."""
+# Per-statement server-side time limit (seconds) applied to every connection.
+# MariaDB keeps executing a statement after its client dies (it only notices on
+# the next write to the socket), so a killed/timed-out script's query can burn a
+# core for hours: 2026-11-05, an orphaned scratch-replay SELECT ran 2h09m. The
+# limit aborts any single statement past N seconds ("Query execution was
+# interrupted (max_statement_time exceeded)"); InnoDB rolls back only that
+# statement. `FOMO_MAX_STATEMENT_TIME` overrides (0 = no limit); main.py raises
+# its own default to PIPELINE_MAX_STATEMENT_TIME. Advisory-lock waits are exempt
+# (`dblock.LOCK_WAIT_PREFIX`), so GET_LOCK can still block its full timeout.
+DEFAULT_MAX_STATEMENT_TIME = 900
+PIPELINE_MAX_STATEMENT_TIME = 3600
+MAX_STATEMENT_TIME_ENV = 'FOMO_MAX_STATEMENT_TIME'
+
+
+def resolve_max_statement_time(value=None):
+    """Seconds for `max_statement_time`: explicit value > env > default; 0 = off."""
+    if value is None:
+        raw = os.environ.get(MAX_STATEMENT_TIME_ENV, '').strip()
+        if not raw:
+            return DEFAULT_MAX_STATEMENT_TIME
+        try:
+            value = float(raw)
+        except ValueError:
+            print(f"Warning: ignoring non-numeric {MAX_STATEMENT_TIME_ENV}={raw!r}; "
+                  f"using {DEFAULT_MAX_STATEMENT_TIME}s")
+            return DEFAULT_MAX_STATEMENT_TIME
+    value = float(value)
+    return 0 if value <= 0 else value
+
+
+def apply_max_statement_time(conn, value=None):
+    """Set the session statement limit on `conn`; never fails the connection."""
+    seconds = resolve_max_statement_time(value)
+    try:
+        cur = conn.cursor()
+        cur.execute("SET SESSION max_statement_time = %s", (seconds,))
+        cur.close()
+    except Error as e:
+        print(f"Warning: could not set max_statement_time ({e}); continuing without a limit")
+    return seconds
+
+
+def create_connection(max_statement_time=None):
+    """Create database connection.
+
+    Every session gets a per-statement time limit (see
+    DEFAULT_MAX_STATEMENT_TIME); pass `max_statement_time=0` for none.
+    """
     config = get_db_config()
     try:
-        return mysql.connector.connect(
+        conn = mysql.connector.connect(
             host=config['host'],
             database=config['database'],
             user=config['user'],
@@ -87,6 +133,8 @@ def create_connection():
     except Error as e:
         print(f"Error connecting to database: {e}")
         return None
+    apply_max_statement_time(conn, max_statement_time)
+    return conn
 
 
 @contextlib.contextmanager

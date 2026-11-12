@@ -32,6 +32,9 @@ import socket
 
 LOCK_NAME = "fomo_write"
 DEFAULT_TIMEOUT = 600  # seconds to wait for the lock before giving up
+# GET_LOCK waits may legitimately exceed the session's max_statement_time
+# (db.create_connection), so every lock wait runs with the limit lifted.
+LOCK_WAIT_PREFIX = 'SET STATEMENT max_statement_time=0 FOR '
 
 
 def _holder_tag():
@@ -50,7 +53,8 @@ def write_lock(conn, timeout=DEFAULT_TIMEOUT, name=LOCK_NAME, label=None):
     """
     cur = conn.cursor()
     who = label or _holder_tag()
-    cur.execute("SELECT GET_LOCK(%s, %s)", (name, timeout))
+    # Exempt the wait from the session's max_statement_time (db.create_connection).
+    cur.execute(LOCK_WAIT_PREFIX + "SELECT GET_LOCK(%s, %s)", (name, timeout))
     got = cur.fetchone()[0]
     if got != 1:
         holder = acquired_by(conn, name)

@@ -35,6 +35,9 @@ import logging_utils
 logging_utils.install()  # Prefix every log line with a timestamp for profiling
 
 import db
+# Pipeline sessions (and the helpers/subprocesses they spawn) get a looser
+# per-statement limit than ad-hoc scripts; an explicit env value still wins.
+os.environ.setdefault(db.MAX_STATEMENT_TIME_ENV, str(db.PIPELINE_MAX_STATEMENT_TIME))
 import crawler
 import site_profiles
 from crawler import get_browser_key
@@ -113,7 +116,8 @@ def acquire_publish_lock(connection, attempts=PUBLISH_LOCK_ATTEMPTS,
     """
     lock_cur = connection.cursor()
     for attempt in range(1, attempts + 1):
-        lock_cur.execute("SELECT GET_LOCK(%s, %s)", (dblock.LOCK_NAME, timeout))
+        lock_cur.execute(dblock.LOCK_WAIT_PREFIX + "SELECT GET_LOCK(%s, %s)",
+                         (dblock.LOCK_NAME, timeout))
         if (lock_cur.fetchone() or [0])[0] == 1:
             try:
                 dblock._set_holder(connection, dblock.LOCK_NAME, "run_pipeline")
