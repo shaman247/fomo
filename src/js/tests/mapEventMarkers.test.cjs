@@ -6,7 +6,7 @@ const path = require('node:path');
 function harness({ reducedMotion = true } = {}) {
     const images = new Map(), layouts = new Map(), requests = [], hoverRequests = [];
     const layers = new Map(), filters = new Map(), filterCalls = [], featureStates = new Map();
-    const dataUpdates = [];
+    const dataUpdates = [], styleErrors = [];
     const handlers = new Map(), timers = new Map();
     let nextTimer = 0;
     const animationFrames = new Map();
@@ -17,7 +17,12 @@ function harness({ reducedMotion = true } = {}) {
     const map = {
         on: (name, fn) => handlers.set(name, [...(handlers.get(name) || []), fn]), isStyleLoaded: () => true, getSource: () => source, addSource() {},
         off: (name, fn) => handlers.set(name, (handlers.get(name) || []).filter(other => other !== fn)),
-        queryRenderedFeatures: () => renderedMarkers,
+        // Like MapLibre, a query naming a layer the style lacks reports an error and returns nothing.
+        queryRenderedFeatures: (...args) => {
+            const missing = (args.at(-1)?.layers || []).filter(id => !layers.has(id));
+            if (missing.length) { styleErrors.push(`The layer '${missing[0]}' does not exist in the map's style`); return []; }
+            return renderedMarkers;
+        },
         addLayer: layer => layers.set(layer.id, layer), getLayer: id => layers.get(id),
         setPaintProperty() {}, getCanvas: () => ({ getBoundingClientRect: () => rect }),
         getBounds: () => ({ contains: () => true }), project: () => ({ x: projectX, y: 350 }),
@@ -70,7 +75,7 @@ function harness({ reducedMotion = true } = {}) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../map/mapManager.js'), 'utf8'), context);
     const manager = vm.runInContext('MapManager', context); manager.init(map);
     const key = '40.7,-74', locations = { [key]: { name: 'Venue', emoji: '🏛️' } };
-    return { manager, images, requests, hoverRequests, layouts, layers, filters, filterCalls, featureStates, dataUpdates, key, locations, data: () => data,
+    return { manager, images, requests, hoverRequests, layouts, layers, filters, filterCalls, featureStates, dataUpdates, styleErrors, key, locations, data: () => data,
         setTheme: value => { theme = value; },
         setProjectX: value => { projectX = value; },
         setRenderedMarkers: value => { renderedMarkers = value; },
@@ -401,4 +406,22 @@ test('a lost style makes resize, settle, idle, frame and decode callbacks no-ops
     const requests = h.requests.length;
     h.fire('resize');
     assert.ok(h.requests.length > requests, 'resize promotes again and decodes the interrupted artwork');
+});
+test('a click before the marker layers return from a theme swap queries only what exists (BL89)', () => {
+    const h = harness();
+    h.render([{ id: 1, name: 'Jazz night', icon_id: 'jazz' }]);
+    h.manager.setupMarkerInteractions();
+    const click = { point: { x: 500, y: 350 }, lngLat: { lng: -74, lat: 40.7 } };
+    assert.ok(h.layers.has('marker-hit-targets'), 'rendering adds the marker layers');
+    // setStyle() drops every custom layer until _ensureLayers() runs on the next idle.
+    h.layers.clear();
+    assert.doesNotThrow(() => h.fire('click', click));
+    assert.deepEqual(h.styleErrors, []);
+    // A partially restored style queries the layers it has.
+    h.layers.set('marker-symbols', { id: 'marker-symbols' });
+    h.fire('click', click);
+    assert.deepEqual(h.styleErrors, []);
+    // A lost style (context loss) is a no-op too.
+    h.setStyle(false);
+    assert.doesNotThrow(() => h.fire('click', click));
 });

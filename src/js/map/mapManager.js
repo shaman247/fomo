@@ -1047,6 +1047,17 @@ const MapManager = (() => {
         return best;
     }
 
+    // A theme setStyle() drops the marker layers until _ensureLayers() re-adds
+    // them on the next idle, and querying a missing layer makes MapLibre report
+    // an error (BL89), so a click in that window queries only what exists.
+    const CLICKABLE_LAYERS = ['marker-hit-targets', 'marker-symbols', 'marker-symbols-hover'];
+
+    function _clickableFeaturesAt(map, point) {
+        if (!_styleReady(map)) return [];
+        const layers = CLICKABLE_LAYERS.filter(id => map.getLayer(id));
+        return layers.length ? map.queryRenderedFeatures(point, { layers }) : [];
+    }
+
     function setupMarkerInteractions() {
         const map = state.mapInstance;
         if (!map) return;
@@ -1076,8 +1087,7 @@ const MapManager = (() => {
         // Click: open popup for the closest marker to the click point
         map.on('click', (e) => {
             // Labels and promoted emoji remain clickable; dots have no hit targets.
-            const features = map.queryRenderedFeatures(e.point,
-                { layers: ['marker-hit-targets', 'marker-symbols', 'marker-symbols-hover'] });
+            const features = _clickableFeaturesAt(map, e.point);
             const feature = _closestFeature({ ...e, features });
             if (feature) {
                 const locationKey = feature.properties.locationKey;
@@ -1092,8 +1102,7 @@ const MapManager = (() => {
         map.on('click', (e) => {
             const sheetActive = typeof Sheet !== 'undefined' && (Sheet.isOpen() || Sheet.isDetailMode());
             if (!sheetActive) return;
-            const features = map.queryRenderedFeatures(e.point,
-                { layers: ['marker-hit-targets', 'marker-symbols', 'marker-symbols-hover'] });
+            const features = _clickableFeaturesAt(map, e.point);
             if (features.length > 0) return; // clicked a marker, not empty space
             // If a popup is open, this click only closes the popup (handled by the
             // popup's own closeOnClick) — leave the sheet open. The next empty
