@@ -11323,6 +11323,16 @@
       "sha256": "e3efb6ce663b370a8f175df830a1a685c6b2649c967baddee863b76bd8695db2"
     },
     {
+      "id": "noto-1f7ea",
+      "emoji": "🟪",
+      "label": "LARGE PURPLE SQUARE",
+      "source": "noto/emoji_u1f7ea.svg",
+      "provider": "noto",
+      "upstream_path": "svg/emoji_u1f7ea.svg",
+      "upstream_revision": "8998f5dd683424a73e2314a8c1f1e359c19e8742",
+      "sha256": "73f5c2db0f16d5056be75019840a010d814baa0f6e2a83b1686b52d5ce31a841"
+    },
+    {
       "id": "noto-1f7eb",
       "emoji": "🟫",
       "label": "LARGE BROWN SQUARE",

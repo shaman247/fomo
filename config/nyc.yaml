@@ -520,6 +520,16 @@ geotags:
   - "Lake Ronkonkoma"
   - "Lincroft"
   - "Williston Park"
+  - "Aquebogue"
+  - "Baiting Hollow"
+  - "Congers"
+  - "East Newark"
+  - "Farmingville"
+  - "Flanders, NY"
+  - "Hartsdale"
+  - "Wilton, CT"
+  - "Woodbury, NY"
+  - "Berkeley Township"
   - "Allerton"
   - "Alley Pond Park"
   - "Annadale"
@@ -1355,6 +1365,7 @@ geographic_hierarchy:
     - Union City
     - Weehawken
     - West New York
+    - East Newark
     Essex County:
     - Bloomfield
     - Maplewood
@@ -1430,6 +1441,7 @@ geographic_hierarchy:
     - Toms River
     - Point Pleasant
     - Plumsted
+    - Berkeley Township
     Sussex County:
     - Vernon
     Nassau County:
@@ -1473,6 +1485,7 @@ geographic_hierarchy:
     - Williston Park
     - Cedarhurst
     - Bayville, NY
+    - Woodbury, NY
     Suffolk County:
     - Brookhaven
     - Babylon
@@ -1512,6 +1525,7 @@ geographic_hierarchy:
     - Amityville
     - Centereach
     - Lake Ronkonkoma
+    - Farmingville
     Dutchess County:
     - Beacon
     - Hyde Park
@@ -1539,6 +1553,8 @@ geographic_hierarchy:
     - Tuxedo Park
     - Walden
     - Warwick
+    Westchester:
+    - Hartsdale
     Rockland County:
     - Nanuet
     - New City
@@ -1551,6 +1567,7 @@ geographic_hierarchy:
     - Stony Point
     - Suffern
     - West Nyack
+    - Congers
     Ulster County:
     - Highland
     - Kingston
@@ -1581,6 +1598,7 @@ geographic_hierarchy:
     - Stamford
     - Westport
     - Bridgeport
+    - Wilton, CT
     Greenwich:
     - Old Greenwich
     Sullivan County:
@@ -1590,6 +1608,7 @@ geographic_hierarchy:
     - North Fork
     - Shelter Island
     - Riverhead
+    - Flanders, NY
     Hamptons:
     - Amagansett
     - Bridgehampton
@@ -1606,6 +1625,8 @@ geographic_hierarchy:
     - Greenport
     - Mattituck
     - Southold
+    - Aquebogue
+    - Baiting Hollow
     Staten Island:
     - Grasmere
   promote:
@@ -1617,6 +1638,14 @@ geographic_hierarchy:
   - Patterson, NY
   - Plumsted
   - Mercer County
+  # 2026-11-07: Census-verified CDP/town; qualified names avoid homonyms
+  # (Flanders NJ, Wilton NY, Woodbury NJ).
+  - Flanders, NY
+  - Wilton, CT
+  - Woodbury, NY
+  # 2026-11-08: Census-verified township. Bayville NJ (08721) is an unincorporated
+  # postal community, not a Census place, so its venues get the township node instead.
+  - Berkeley Township
   location_tags:
   - location_id: 1211
     expected_name: Weeksville Heritage Center
@@ -1657,6 +1686,26 @@ geographic_hierarchy:
   - location_id: 9462
     expected_name: Michael Ciaiola Conservation Area
     tag: Patterson, NY
+  # 2026-11-07: qualified town/CDP nodes; each venue verified by Census geocoder.
+  - location_id: 12265
+    expected_name: Spinney Road Trailhead (Flanders Hill)
+    tag: Flanders, NY
+  - location_id: 12516
+    expected_name: Wilton Library
+    tag: Wilton, CT
+  - location_id: 12544
+    expected_name: Stillwell Woods Preserve
+    tag: Woodbury, NY
+  # 2026-11-08: Bayville NJ 08721 venues; Census geocoder places each in Berkeley township.
+  - location_id: 11849
+    expected_name: Veterans Park (Berkeley Township)
+    tag: Berkeley Township
+  - location_id: 9029
+    expected_name: Double Trouble State Park
+    tag: Berkeley Township
+  - location_id: 9997
+    expected_name: Berkeley Branch Library
+    tag: Berkeley Township
 
 # Reviewed venue taxonomy repair policy; scripts/audit_venue_taxonomy.py previews/applies it.
 # A name can be curated independently for events and venues. These existing
@@ -4388,6 +4437,43 @@ venue_taxonomy:
       remove: []
       source: https://www.atly.com/location/SoHoProjectSpace
       reason: Reviewed 2026-11-04; basement gallery at 127 Prince St Unit B (the former Leslie-Lohman Prince Street Project Space, per Time Out) listed as an art gallery, hosting rotating exhibitions and brand pop-ups such as the tthew launch (Partiful). Art Gallery; occasional pop-up hire does not make it an Event Hall.
+    - location_id: 845
+      expected_name: 45 S 3rd St (former Freehold)
+      add:
+      - attraction
+      remove: []
+      source: https://www.bps.community/event-details/tuning-in-psychedelic-neuroscience-embodied-vibration
+      reason: Reviewed 2026-11-11; Freehold closed in 2024 and no new trading name, tenant or rental listing for 45 S 3rd St was found (decisions.md 2026-11-08). Its only recent event (BPS 291067, Nov 8) was crawled as "45 South 3rd St." but the BPS page now gives 247 S 1st St, so even that reuse is unconfirmed. Not an Event Hall on this evidence; it stays a reviewed Other building fallback.
+    - location_id: 12511
+      expected_name: Cabinet
+      add:
+      - Arts Venue
+      remove: []
+      source: https://www.cabinetmagazine.org/events/
+      reason: Reviewed 2026-11-11; Cabinet magazine's own space at 300 Nevins St, where it presents book launches, panels, screenings, performances and exhibitions (e.g. "Harry Smith - String Figures"). Arts Venue; renting the room out does not make it an Event Hall.
+    - location_id: 12525
+      expected_name: WSA
+      add:
+      - Arts Venue
+      - Office
+      remove: []
+      source: https://downtownny.com/news/wsa-building-open-free-art/
+      reason: Reviewed 2026-11-11; 161 Water St is a converted office tower of creative offices (Curbed) whose nonprofit arm Water Street Projects runs free exhibition and community space on floors 5-6 (Downtown Alliance); Swiss Institute's film series uses the 7th floor. Arts Venue + Office; no single rental tenant identified.
+    - location_id: 12571
+      expected_name: Above The Market
+      add:
+      - Event Hall
+      remove: []
+      source: https://www.peerspace.com/pages/listings/6a2776db363da5d90bf392c0
+      reason: Reviewed 2026-11-11; a second-floor loft above a natural-foods grocer listed on Peerspace and Tagvenue as an hourly rental (about 1,000 sq ft, 60 standing) for dinners, pop-ups, workshops and tastings. Dedicated rental use, so Event Hall. (Listings give 410 6th Ave; stored address says 408 -- not changed here.)
+    - location_id: 12609
+      expected_name: Lightning Society (SoHo)
+      add:
+      - Community Space
+      - Event Hall
+      remove: []
+      source: https://commercialobserver.com/?p=524139
+      reason: Reviewed 2026-11-11; Lightning Society's members' clubhouse on the top floors of 45 Howard St (Commercial Observer lease; launch release lists lounges, listening room, private event salons and a rentable grand ballroom, also listed on Tagvenue). Community Space for the social club, Event Hall for the separately rented ballroom.
     - location_id: 5058
       expected_name: ErF World
       add:
@@ -4621,7 +4707,11 @@ venue_taxonomy:
           localwineevents listings name only a "Private Event Loft" with no floor, and the building holds several
           separate rental lofts (e.g. Sixth Floor Loft, Home Studios), so the tenant is still unknown. Rechecked
           2026-11-04 for active event 309396 (Yalla Fest 2026, Partiful) — the listing names only "ETGMT" and the bare
-          address with no floor, and no venue of that name at 873 Broadway could be found; retained.
+          address with no floor, and no venue of that name at 873 Broadway could be found; retained. Rechecked
+          2026-11-11 for active event 311022 (Underground Overground comedy taping, comedyuo.com) — it names "Union
+          Square Loft 873 Broadway, suite 201", but listings put Union Square Loft at suite 408 and Union Square Kitchen at suite 201,
+          and both are separate rental tenants with no location row ("Union Square Loft" is an alias on this fallback);
+          retained pending a dedicated tenant location.
       - location_id: 2709
         expected_name: Grand Prospect Hall
         reason: Demolished historical venue with no active events; do not label it as an operating rental hall.
@@ -4669,3 +4759,8 @@ venue_taxonomy:
         reason: Reviewed 2026-10-28; a seasonal haunted attraction with escape rooms at 105 W Dewey Ave, Wharton NJ
           (https://www.thescarefactor.com/13th-hour-haunted-house-review-2018). A rare venue type with no suitable
           existing category, so Other is the precise classification.
+      - location_id: 845
+        expected_name: 45 S 3rd St (former Freehold)
+        reason: Reviewed 2026-11-11; Freehold closed in 2024 and no new tenant, trading name or rental listing for the
+          building was found; the only recent event's source (BPS, Nov 8) now gives 247 S 1st St, so the reuse is
+          unconfirmed. Kept as an address fallback.
