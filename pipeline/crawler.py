@@ -665,6 +665,13 @@ async def _refetch_past_challenge(url, url_config, user_agent, attempts=2, backo
                 results = await asyncio.wait_for(
                     retry_crawler.arun(url=url, config=_fresh_run_config(url_config)), timeout=timeout
                 )
+                # A returned retry is progress for Step 2's stall watchdog. A
+                # site in its challenge-retry loop finishes no site and no
+                # shared-browser fetch for minutes (w363 CUNY, 11 x 403 pages
+                # at ~30-50s each, killed at "285/290 done" on 2026-11-13).
+                # A timed-out or wedged retry never gets here, so a real hang
+                # still stops the clock.
+                note_crawl_progress()
                 for result in results:
                     if result and detail_identity_url:
                         identity_error = detail_identity.detail_rejection_reason(
@@ -733,7 +740,8 @@ def custom_fetches_in_flight():
 # main.py's Step 2 watchdog counts it as progress alongside finished sites: a
 # site with many URLs (AMC: 24 URLs x 6-15s) can run past STALL_TIMEOUT while
 # every fetch returns promptly, and was aborted at "0/7 done" on 2026-10-08.
-# A wedged browser returns nothing, so this clock stops with it.
+# A wedged browser returns nothing, so this clock stops with it. Challenge
+# retries (_refetch_past_challenge) stamp it too, once per returned re-fetch.
 _last_crawl_progress = 0.0
 
 

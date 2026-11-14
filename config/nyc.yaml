@@ -1738,6 +1738,16 @@ tag_hierarchy:
       21+: [Age]
       Beginner Friendly: [Education]
       Halloween: [Occasion]
+      # 2026-11-13 user rulings: Sports means physical athletic activity, so
+      # esports/video-game events carry Games only; a sacred-music concert must
+      # not inherit Spirituality -> Wellness (decisions.md).
+      Esports: [Games]
+      Sacred Music: [Music]
+      # Tournament is a format, not a sport: chess/MTG/pool/esports tournaments
+      # must not inherit Sports (real sports keep it via their sport tag).
+      Tournament: [Games]
+      Spiritual Music: [Music]
+      Jazz Vespers: [Jazz]
     venue:
       Observation Deck: [Outdoor Venue]
       Indoor Skydiving: [Fitness & Recreation]

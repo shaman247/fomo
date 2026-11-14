@@ -164,5 +164,52 @@ class TestWatchdogCountsPerFetchProgress(unittest.TestCase):
             self.assertEqual(main.crawl_idle_seconds(now - 310, now=now), 310)
 
 
+
+class _RetryBrowser:
+    """Stands in for the fresh AsyncWebCrawler _refetch_past_challenge opens."""
+
+    def __init__(self, arun):
+        self.arun = arun
+        self.crawler_strategy = SimpleNamespace()
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class TestWatchdogCountsChallengeRetryProgress(unittest.TestCase):
+    """2026-11-13: w363 CUNY spent ~6 min clearing 11 x 403 pages one retry at
+    a time; no site finished and the shared browser was idle, so the watchdog
+    killed the batch at 285/290 mid-retry."""
+
+    def _refetch(self, arun, timeout=5):
+        with patch.object(crawler, 'AsyncWebCrawler', lambda config: _RetryBrowser(arun)), \
+             patch.object(crawler, 'install_safe_iframe_processing', lambda c: None):
+            return asyncio.run(crawler._refetch_past_challenge(
+                'https://cuny.example/events?page=7', MagicMock(), None,
+                attempts=2, backoff=0, timeout=timeout))
+
+    def test_returned_retry_advances_the_progress_clock(self):
+        challenge = SimpleNamespace(
+            success=True, error_message=None, status_code=200, html='',
+            markdown=SimpleNamespace(fit_markdown='Just a moment...', raw_markdown='Just a moment...'))
+
+        async def arun(**kwargs):
+            return [challenge]
+        with patch.object(crawler, '_last_crawl_progress', 0.0):
+            before = time.monotonic()
+            self.assertIsNone(self._refetch(arun))  # still challenged both times
+            self.assertGreaterEqual(crawler.last_crawl_progress(), before)
+
+    def test_hung_retry_does_not_advance_the_clock(self):
+        async def arun(**kwargs):
+            await asyncio.sleep(3600)  # wedged: wait_for times it out
+        with patch.object(crawler, '_last_crawl_progress', 0.0):
+            self.assertIsNone(self._refetch(arun, timeout=0.05))
+            self.assertEqual(crawler.last_crawl_progress(), 0.0)
+
+
 if __name__ == '__main__':
     unittest.main()
