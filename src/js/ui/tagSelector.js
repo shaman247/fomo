@@ -260,7 +260,7 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
             button.setAttribute('aria-expanded', String(event.newState === 'open'));
             if (event.newState === 'open') { refresh(); position(); }
         });
-        window.addEventListener('resize', () => { if (panel.matches(':popover-open')) position(); });
+        window.addEventListener('resize', () => { if (PopoverSupport.isOpen(panel)) position(); });
     }
     return { init, configure, updateCounts, count, setSearch, visibleNames, groupState, setTagSelection, clear, label, refresh };
 }

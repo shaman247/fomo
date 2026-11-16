@@ -812,3 +812,7 @@ span.flatpickr-weekday {
 @media (max-width: 768px) {
     .selector-controls { display: grid; grid-column: 1 / 4; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 }
+
+/* BL97: browsers without the Popover API (iOS 16 WebKit) — PopoverSupport toggles this class. */
+html.no-popover [popover]:not(.popover-fallback-open) { display: none; }
+html.no-popover [popover].popover-fallback-open { display: block; z-index: 10000; }

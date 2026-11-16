@@ -27,7 +27,7 @@ const FormatSelector = (() => {
         totalCount = seen.size;
         if (changed && panel) {
             render();
-            if (panel.matches(':popover-open')) position();
+            if (PopoverSupport.isOpen(panel)) position();
         }
     }
 
@@ -217,7 +217,7 @@ const FormatSelector = (() => {
             if (event.newState === 'open') position();
         });
         window.addEventListener('resize', () => {
-            if (panel.matches(':popover-open')) position();
+            if (PopoverSupport.isOpen(panel)) position();
         });
     }
     return { init, configure, updateCounts, count, categoryCount, visibleTypes, fromLegacyTags, selection, setSelection, groupState, setGroupSelection, matches, isSoleSelection, toggleSole, label };

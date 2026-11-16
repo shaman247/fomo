@@ -53,13 +53,16 @@ def build_cases():
     # Real views, Oct 2026: DPR 3 ~60% (iPhones), 2 ~18%, 1 ~9%. Integer ratios share
     # one sprite path; 1.25 is the fractional one that broke it (78 px x 1.25 = 97.5).
     # tz-london also carries DPR 2: its sprite check covers the Retina desktop.
-    def case(name, dpr, tz=REFERENCE_TZ, viewport=DESKTOP, mobile=False, probes=False):
+    def case(name, dpr, tz=REFERENCE_TZ, viewport=DESKTOP, mobile=False, probes=False, legacy=False):
         return {'name': name, 'dpr': dpr, 'tz': tz, 'viewport': viewport, 'mobile': mobile,
-                'tz_probe': probes or tz != REFERENCE_TZ, 'reporter_probe': probes}
+                'tz_probe': probes or tz != REFERENCE_TZ, 'reporter_probe': probes,
+                'legacy_webkit': legacy}
     return [
         case('dpr-1', 1, probes=True),  # the New York reference for the timezone cases
         case('dpr-1.25', 1.25),
         case('iphone', 3, viewport=IPHONE, mobile=True),
+        # iOS 16 WebKit (BL97): no Popover API, and ':popover-open' is an invalid selector.
+        case('no-popover', 3, viewport=IPHONE, mobile=True, legacy=True),
         case('tz-la', 1, tz='America/Los_Angeles'),
         case('tz-london', 2, tz='Europe/London'),
     ]
@@ -121,6 +124,38 @@ POPUP_TIMES_JS = """
     ])
 """
 
+# Emulates pre-Safari-17 WebKit: no Popover API, and matches(':popover-open') throws.
+LEGACY_WEBKIT_SCRIPT = """
+(() => {
+    for (const name of ['popover', 'showPopover', 'hidePopover', 'togglePopover']) delete HTMLElement.prototype[name];
+    const matches = Element.prototype.matches;
+    Element.prototype.matches = function (selector) {
+        if (String(selector).includes(':popover-open'))
+            throw new DOMException(`'${selector}' is not a valid selector.`, 'SyntaxError');
+        return matches.call(this, selector);
+    };
+})();
+"""
+
+# Under the legacy script: panels start hidden, the button opens one, an outside tap closes it.
+POPOVER_FALLBACK_JS = """
+async () => {
+    const button = document.getElementById('format-selector-button');
+    const panel = document.getElementById('format-selector-panel');
+    if (!button || !panel) return 'selector missing';
+    const shown = () => getComputedStyle(panel).display !== 'none';
+    if (shown()) return 'panel visible before opening';
+    button.click();
+    await new Promise(r => setTimeout(r, 100));
+    if (!shown()) return 'button did not open the panel';
+    if (button.getAttribute('aria-expanded') !== 'true') return 'aria-expanded not set';
+    document.body.click();
+    await new Promise(r => setTimeout(r, 100));
+    if (shown()) return 'outside click did not close the panel';
+    return 'ok';
+}
+"""
+
 REPORTER_PROBE_MESSAGE = 'frontend-smoke reporter probe'
 
 
@@ -164,6 +199,8 @@ async def run_case(browser, base_url, case, timeout):
         viewport=case['viewport'], device_scale_factor=case['dpr'], timezone_id=case['tz'],
         is_mobile=case['mobile'], has_touch=case['mobile'], locale='en-US')
     await context.add_init_script(INIT_SCRIPT)
+    if case['legacy_webkit']:
+        await context.add_init_script(LEGACY_WEBKIT_SCRIPT)
 
     async def capture_beacon(route):
         try:
@@ -203,6 +240,11 @@ async def run_case(browser, base_url, case, timeout):
 
         if case['tz_probe'] and not result['failures']:
             await probe_times(page, result)
+
+        if case['legacy_webkit'] and not result['failures']:
+            verdict = await page.evaluate(POPOVER_FALLBACK_JS)
+            if verdict != 'ok':
+                result['failures'].append(f'popover fallback: {verdict}')
 
         if case['reporter_probe']:
             await page.evaluate(f"setTimeout(() => {{ throw new Error('{REPORTER_PROBE_MESSAGE}'); }})")

@@ -257,7 +257,7 @@ const NeighborhoodSelector = (() => {
             button.setAttribute('aria-expanded', String(event.newState === 'open'));
             if (event.newState === 'open') position();
         });
-        window.addEventListener('resize', () => { if (panel.matches(':popover-open')) position(); });
+        window.addEventListener('resize', () => { if (PopoverSupport.isOpen(panel)) position(); });
     }
     return { init, configure, updateCounts, count, setSearch, visibleNames, isEmpty, selection, setSelection, fromLegacyTags, matches, groupState, setGroupSelection, label };
 })();
