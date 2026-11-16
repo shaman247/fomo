@@ -170,11 +170,25 @@ def game_program_variant_mismatch(left, right):
 
     head1, separator1, subject1 = left.partition('|')
     head2, separator2, subject2 = right.partition('|')
-    if not (separator1 or separator2) or normalize(head1) != normalize(head2):
+    if not (separator1 or separator2):
         return False
-    if not re.search(r'\b(?:rpg|role[ -]?playing|mtg|magic the gathering|game night)\b', head1, re.I):
+    # A one- or two-word billing qualifier on the head ("RPG SideQuest
+    # Spotlight | Mindpaths") is still the same series head: Twenty Sided
+    # w1030 (cr 142785) lists the generic "RPG SideQuest" and its named
+    # Spotlight sessions on one product URL, and the substring branch folded
+    # "Spotlight | Mindpaths" into the generic card (event 260934 archived).
+    words1, words2 = normalize(head1).split(), normalize(head2).split()
+    short_head, long_head = sorted((words1, words2), key=len)
+    if (long_head[:len(short_head)] != short_head
+            or len(long_head) - len(short_head) > 2):
         return False
-    return normalize(subject1) != normalize(subject2)
+    if not re.search(r'\b(?:rpg|role[ -]?playing|mtg|magic the gathering|game night)\b',
+                     ' '.join(short_head), re.I):
+        return False
+    # A GM credit ("Mindpaths w/ Smitha Nagar") does not rename the game.
+    def game(subject):
+        return normalize(re.sub(r'\s+(?:w/|with\s)\s*.*$', '', subject, flags=re.I))
+    return game(subject1) != game(subject2)
 
 
 def participatory_program_variant_mismatch(left, right):

@@ -78,6 +78,7 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 - School schedule notices (flex days, PD days, snow days — the schedule entry itself, not programming during that time)
 - Commercial drop-in recreation (a bowling alley "Open for Bowling!", "Open Bowling", "Public Bowling" — walk-in lanes, not a programmed event)
 - TBA/TBD placeholder events with no actual content
+- Recipient-side giveaways and distributions (food pantry hours, food/produce distributions, turkey giveaways, soup-kitchen meal service, period pantries, co-op pickups): a service window, not something to do. Volunteer shifts at them stay KEPT, as does a distribution billed with real programming (music, art, a hosted community dinner). Restaurant Week: keep ONE citywide/townwide row from the official organizer; suppress per-restaurant "Restaurant Week at <X>" menu rows and duplicate copies (decisions.md, 2026-11-14)
 - Service office hours (benefits assistance, card pickup, literacy help — scheduled services, not events). **One-on-one appointment desks only** — see the "Office Hours" tiebreaker above; group programs, named-guest sessions and elected-official mobile office hours are KEPT.
 - Municipal service notices (alternate-side parking suspended/in effect, street cleaning, garbage/recycling pickup schedules, sanitation holiday schedules) — these are city operational notices that community-board calendars republish, not events
 - Cancelled or postponed notices (the notice itself is not an event)
@@ -93,6 +94,7 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 - Themed event (Lunar New Year, book discussion, trivia, bingo, karaoke)
 - Open mic, comedy show, or any performance element
 - Volunteer opportunities (food rescue, community service, garden workdays)
+- One official row per citywide/townwide food occasion (NYC Restaurant Week, Hoboken Restaurant Week); per-restaurant participation rows are suppressed (decisions.md, 2026-11-14)
 - Members-only at museums/gardens/art centers/cultural institutions (membership is publicly available for a fee)
 - Special programming during school recess (art camps, family workshops — the programming is an event even if the recess itself is not)
 - Sold-out events (they were public events, just no more tickets)

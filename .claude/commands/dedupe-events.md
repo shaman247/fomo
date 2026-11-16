@@ -24,6 +24,8 @@ This shows:
 - **Summary** of same-source same-time pairs and similar-name pairs (use `--review` to see them)
 
 **Cross-location tier — merge convention & known false positives.** When a cross-location pair IS a dup, merge toward the row at the **more specific** location and drop the generic/wrong one: `merge_pair(cursor, keep=<specific-loc row>, delete=<generic-loc row>)` (e.g. keep the SummerStage row, delete the generic Central Park row). Recurring offenders that are **NOT** dups (dismiss them with `record_dismissal`, they won't resurface):
+
+**Multi-branch guard (2026-11-16):** a same-website pair at two of the publisher's own linked branches, each with its own session page and no shared session, is filtered out of the tier as multi-branch, not a duplicate, and `merge_pair` refuses it (`multi_branch_conflict`). If one row is really mis-pinned, re-pin it (address workflow) instead of merging; pass `allow_multi_branch=True` only after checking the live source.
 - **Same film at different cinema branches** sharing a film-info URL — "Obsession (2026)" at Regal Times Square vs Regal New Roc, "Flow" at Alamo Brooklyn vs Staten Island. The film genuinely plays at both; the shared URL is a film page, not a showtime.
 - **A recurring series that visits multiple venues** — "Queens Jazz Trail Concert: …" at Kupferberg vs a different park, a wellness-walk series at two adjacent park entrances.
 - **Umbrella vs specific** — "BRIC Celebrate Brooklyn!" (the festival) vs "Benefit Show: Royel Otis" (one night of it) share a URL but are an umbrella/child relationship, not a dup — handle per the umbrella rules, don't blind-merge.

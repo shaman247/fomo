@@ -1169,13 +1169,17 @@ PATTERNS = [
         # Measured over all events: catches all 11 Service suppressions of the
         # 10-09 pass and none of its 184 keeps; reviewed history 141 suppressed
         # vs 42 kept.
+        # 2026-11-16: "study hall" joined the name arm. A library Study Hall
+        # (bare, Teen/Adult, "Study Hall and Homework Help") is a room held for
+        # self-directed study, so it is suppressed; a title that pairs it with
+        # programming ("Info Session and Study Hall", a club night) is kept.
         'id': 40,
         'name': 'One-on-one service desk (homework/tech/job/benefits help)',
         'query': r"""
             SELECT DISTINCT e.id FROM events e
             WHERE e.archived = 0 AND e.reviewed = 0
               AND (
-                e.name REGEXP '\\b(homework (help|club|center|assistance)|(tech(nology)?|computer|device|digital) (help|assistance|support|drop[- ]?in|clinic|q ?& ?a|appointments?)|(job|career|employment) coach(ing)?|resume (help|review|clinic|assistance)|(health )?insurance enrollment|(medicare|medicaid|ship|hiicap|snap|benefits?) (counsel[a-z]*|assistance|enrollment)|enrollment (assistance|drop[- ]?in|hours)|peer (mentor|support project)|one[- ]on[- ]one|1[- ]on[- ]1|drop[- ]in (hours|help))\\b'
+                e.name REGEXP '\\b(homework (help|club|center|assistance)|study hall|(tech(nology)?|computer|device|digital) (help|assistance|support|drop[- ]?in|clinic|q ?& ?a|appointments?)|(job|career|employment) coach(ing)?|resume (help|review|clinic|assistance)|(health )?insurance enrollment|(medicare|medicaid|ship|hiicap|snap|benefits?) (counsel[a-z]*|assistance|enrollment)|enrollment (assistance|drop[- ]?in|hours)|peer (mentor|support project)|one[- ]on[- ]one|1[- ]on[- ]1|drop[- ]in (hours|help))\\b'
                 OR (
                   e.description REGEXP '\\b(one[- ]on[- ]one|1[- ]on[- ]1|one[- ]to[- ]one|personali[sz]ed (assistance|help)|individual(ized)? (assistance|help|appointments?)|first[- ]come,? first[- ]serve|appointments? (are )?(preferred|required|recommended)|no appointment (is )?(required|needed|necessary)|drop[- ]in hours|stop by to (get|speak|talk))\\b'
                   AND e.name REGEXP '\\b(help|assistance|support|hours|coach(ing)?|tutoring|counsel[a-z]*|enrollment|navigat[a-z]*|tech(nology)? (time|tuesdays?))\\b'

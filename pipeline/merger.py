@@ -1608,6 +1608,44 @@ def copied_card_differs(name1, name2, dates1, dates2):
     return bool(starts1) and bool(starts2) and not (starts1 & starts2)
 
 
+# ── Weekday-sibling series (2026-11-16) ──────────────────────────────────────
+# Promoters run one party per night under weekday-named titles. "Friday Nights
+# @ PETITE NYC" vs "Saturday Nights @ PETITE NYC" and "Loosie's Saturday NYC"
+# vs "Loosie's Sunday Service NYC" (mtsproductions w4947) were similar enough
+# to fuse once the sibling row was archived (ce 1759711 -> 326506, ce 1784600
+# -> 330064). Two names that BOTH spell out weekdays, with no weekday in
+# common, are different events. Full day names only ("Sat Nam" yoga, "Sun
+# Ra"), a spelled-out range ("Thursday-Saturday") counts every day in it, and
+# a name listing several days ("Friday & Saturday Nights") keeps matching each
+# of them. Replay 2026-11-16 over 60 days of links (33,976 source titles that
+# differ from their event's name): 10 pairs refused, all distinct series
+# (Cafe Wha? Friday vs Saturday Set 2, Bartel-Pritchard Sunday vs Wednesday
+# Greenmarket, Beer Garage Tuesday vs Thursday Trivia, w4947 party nights).
+_WEEKDAY_NAMES = ('monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
+                  'sunday')
+_WEEKDAY_WORD = r'(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?'
+_WEEKDAY_WORD_RE = re.compile(r'\b' + _WEEKDAY_WORD + r'\b')
+_WEEKDAY_RANGE_RE = re.compile(r'\b' + _WEEKDAY_WORD + r'\s*(?:-|–|—|to|through|thru|till|until)\s*'
+                               + _WEEKDAY_WORD + r'\b')
+
+
+def _named_weekdays(name):
+    """Weekdays a title spells out, ranges expanded ("Thursday-Saturday")."""
+    low = (name or '').lower()
+    days = set(_WEEKDAY_WORD_RE.findall(low))
+    for first, last in _WEEKDAY_RANGE_RE.findall(low):
+        i, j = _WEEKDAY_NAMES.index(first), _WEEKDAY_NAMES.index(last)
+        for step in range((j - i) % 7 + 1):
+            days.add(_WEEKDAY_NAMES[(i + step) % 7])
+    return days
+
+
+def _weekday_series_differ(name1, name2, _norm1=None, _norm2=None):
+    """Both titles name weekdays and share none (see the block comment above)."""
+    days1, days2 = _named_weekdays(name1), _named_weekdays(name2)
+    return bool(days1) and bool(days2) and not (days1 & days2)
+
+
 _PAIR_DISCRIMINATORS = (
     _attendance_modes_differ,
     _trailing_dates_differ,
@@ -1632,6 +1670,8 @@ _PAIR_DISCRIMINATORS = (
     _placeholder_lineup_differs,
     # Graded skill sessions: tier, rating floor, format or slot (2026-11-08).
     _skill_tiers_differ,
+    # Weekday-sibling series: "Friday Nights @ X" vs "Saturday Nights @ X".
+    _weekday_series_differ,
 )
 
 
@@ -2769,6 +2809,87 @@ def release_redirect_loser(decline_reason, *, dateless, reviewed_match, vetoed_h
     """
     return (decline_reason == 'same_capture' and not dateless
             and not reviewed_match and not vetoed_hidden_homes)
+
+
+# ── Reviewed-title redirect fallback (2026-11-16) ─────────────────────────────
+# A dedupe decision records the exact titles it reviewed (`source_identities`
+# scopes: publisher, normalized title, venue, slots), but the redirect is only
+# followed once a source has MATCHED the hidden duplicate. Posh re-slugs
+# recurring instances and the same-capture veto releases a listing whose
+# survivor runs another title (REDIRECT-LOSER-RELEASED), so a listing the
+# reviewer already merged came back as a new visible row: Ritmos 60 w4462
+# "Colombian Latin Party at the Famous Ritmos 60 Bar Astoria" / "Cocktails &
+# Dance: …" -> 330014/330015 on 11-16, a re-run of 307097/307098 -> 255087
+# (10-27). Before creating an event, a source whose publisher + exact
+# normalized title + venue equal an ordinary reviewed scope of a still-hidden
+# duplicate goes to that redirect's survivor, when the survivor still runs one
+# of the incoming (date, clock) slots. The survivor-slot overlap keeps BL94's
+# release for a survivor that stopped running ("Interval Walking Sessions" vs
+# "Cardio Sculpt"), and exact-title equality keeps BL96's Manga Mornings out
+# (its hidden row was "Free Member Mornings: Art of Manga"). Measured over the
+# events created 2026-09-23..11-16 (.scratch/fix1116/code/bug1/): 21 rows the
+# fallback would have folded, 20 of them later merged into that same survivor
+# by dedupe; the 21st (w5005 "Ready To Play" 329086) was dismissed against its
+# survivor on 11-15 although 11-11 had merged the same title into it.
+def reviewed_title_redirect_index(redirect_rows):
+    """(website_id, name_key, location_id) -> {duplicate_id} from ordinary scopes.
+
+    `redirect_rows` = [(duplicate_id, source_identities JSON)]. Policy scopes
+    (location bridges, reviewed unmapped umbrellas) and scopes without a venue
+    are skipped: they have their own rules.
+    """
+    index = {}
+    for duplicate_id, payload in redirect_rows:
+        try:
+            scopes = json.loads(payload or '[]')
+        except (TypeError, ValueError):
+            continue
+        for scope in scopes if isinstance(scopes, list) else ():
+            if (not isinstance(scope, dict) or scope.get('policy')
+                    or scope.get('website_id') is None or scope.get('location_id') is None
+                    or not scope.get('name')):
+                continue
+            key = (scope['website_id'], reviewed_event_identity.name_key(scope['name']),
+                   scope['location_id'])
+            index.setdefault(key, set()).add(duplicate_id)
+    return index
+
+
+def slots_overlap(incoming_slots, survivor_slots):
+    """Some incoming (date, clock) is a date the survivor lists at a compatible clock."""
+    clocks_by_day = {}
+    for day, clock in survivor_slots or ():
+        clocks_by_day.setdefault(str(day), set()).add(_standardize_time(clock) or '')
+    for day, clock in incoming_slots or ():
+        clocks = clocks_by_day.get(str(day))
+        clock = _standardize_time(clock) or ''
+        if clocks and (not clock or '' in clocks or clock in clocks):
+            return True
+    return False
+
+
+def reviewed_title_redirect_target(website_id, name, location_id, incoming_slots, title_index,
+                                   route_fn, is_hidden_fn, survivor_slots_fn):
+    """The survivor a not-yet-matched source should join instead of creating an event.
+
+    `route_fn(duplicate_id)` applies the BL14 redirect rules
+    (`redirect_route_decision`) and returns the survivor or None;
+    `is_hidden_fn(duplicate_id)` says whether the duplicate is still suppressed;
+    `survivor_slots_fn(survivor_id)` returns its current (date, clock) slots.
+    Ambiguous (two survivors) and slot-less cases return None.
+    """
+    if website_id is None or location_id is None or not name or not incoming_slots:
+        return None
+    duplicates = title_index.get(
+        (website_id, reviewed_event_identity.name_key(name), location_id), ())
+    survivors = set()
+    for duplicate_id in sorted(duplicates):
+        if not is_hidden_fn(duplicate_id):
+            continue
+        survivor = route_fn(duplicate_id)
+        if survivor is not None and slots_overlap(incoming_slots, survivor_slots_fn(survivor)):
+            survivors.add(survivor)
+    return survivors.pop() if len(survivors) == 1 else None
 
 
 # ── Dismissed-pair source-home veto ───────────────────────────────────────────
@@ -7210,6 +7331,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     url_twin_dismissed_pairs = set()
     url_twin_redirect_survivors = {}
     redirect_bridges = {}
+    redirect_title_index = {}  # see reviewed_title_redirect_target
+    redirect_title_routes = 0
     url_twin_reviewed_owners = set()
     if suppressed_event_ids:
         cursor.execute("SELECT event_id_a, event_id_b FROM dedupe_dismissed_pairs")
@@ -7219,6 +7342,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         _redirect_rows = cursor.fetchall()
         url_twin_redirect_survivors = {row[0]: row[1] for row in _redirect_rows}
         redirect_bridges = redirect_location_bridges(
+            [(row[0], row[2]) for row in _redirect_rows if len(row) > 2])
+        redirect_title_index = reviewed_title_redirect_index(
             [(row[0], row[2]) for row in _redirect_rows if len(row) > 2])
         cursor.execute("SELECT DISTINCT event_id FROM event_source_identities")
         url_twin_reviewed_owners = {row[0] for row in cursor.fetchall()}
@@ -8334,6 +8459,51 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                         _m = cursor.fetchone()
                         current_loc_id = _m[0] if _m else None
 
+        # Reviewed-title redirect fallback (see reviewed_title_redirect_target):
+        # about to create an event for a title a dedupe decision already merged
+        # away. The same-capture veto is not consulted: the decision reviewed this
+        # very title from this publisher at this venue as the survivor's.
+        if (matched_event_id is None and not dateless and redirect_title_index
+                and location_id is not None and website_id is not None):
+
+            def _title_state(event_id):
+                if event_id not in redirect_survivor_states:
+                    cursor.execute("SELECT suppressed, archived, location_id, name "
+                                   "FROM events WHERE id = %s", (event_id,))
+                    row = cursor.fetchone()
+                    redirect_survivor_states[event_id] = None if not row else {
+                        'suppressed': bool(row[0]), 'archived': bool(row[1]),
+                        'location_id': row[2], 'name': row[3],
+                        'in_window': event_id in event_ids_with_future}
+                return redirect_survivor_states[event_id]
+
+            title_target = reviewed_title_redirect_target(
+                website_id, name, location_id, crawl_event_slots, redirect_title_index,
+                lambda dup: redirect_route_target(
+                    dup, url_twin_redirect_survivors, _title_state,
+                    url_twin_dismissed_pairs, url_twin_reviewed_owners, location_id,
+                    lambda a, b: same_place(a, b, location_containment),
+                    dates_overlap=_dates_overlap, website_id=website_id, name=name,
+                    location_bridges=redirect_bridges),
+                lambda dup: (dup in suppressed_event_ids
+                             or bool((_title_state(dup) or {}).get('suppressed'))),
+                lambda eid: event_slots.get(eid, ()))
+            if (title_target is not None
+                    and not _program_veto({'id': title_target,
+                                           'name': _receiving_event_name(title_target)})
+                    and not _dismissed_home(title_target)
+                    and not _dismissed_url_owner(title_target)):
+                print(f"  REDIRECT-TITLE-FALLBACK: source {ce_id} ({name}) -> survivor "
+                      f"{title_target} (reviewed title of a merged-away duplicate)")
+                matched_event_id = title_target
+                redirect_handoff = True
+                redirect_title_routes += 1
+                current_loc_id = None
+                cursor.execute("SELECT location_id FROM events WHERE id = %s",
+                               (matched_event_id,))
+                _m = cursor.fetchone()
+                current_loc_id = _m[0] if _m else None
+
         # A dateless crawl_event that HAD a match and lost it to the cross-location
         # guard above must not fall through to the create-new branch: it carries no
         # occurrences, so the new event would be created with ZERO occurrence rows —
@@ -8973,6 +9143,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     print(f"  Added {new_events_count} new events, merged {merged_count} duplicates")
     if redirect_routes:
         print(f"  Redirected duplicates: {redirect_routes} source(s) routed to their survivor")
+    if redirect_title_routes:
+        print(f"  Reviewed-title redirect fallback: {redirect_title_routes} source(s) joined the "
+              "survivor of a merged-away duplicate with their exact title (REDIRECT-TITLE-FALLBACK)")
     try:
         dead_keepers = report_dead_keepers(cursor, dead_keeper_landings,
                                            listing_url_keys, url_key_name_counts)

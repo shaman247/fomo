@@ -212,11 +212,129 @@ def find_cross_location_url_pairs(cursor, dismissed_pairs=None):
                     'same_dt': bool(A['dt'] & B['dt']),
                 }
 
+    # Multi-branch sessions of one publisher are not scatter (see
+    # multi_branch_conflict); they are reported, not offered for merging.
+    containment = None
+    for key, entry in list(entries.items()):
+        if entry['ws1'] is None or entry['ws1'] != entry['ws2']:
+            continue
+        if containment is None:
+            from location_containment import LocationContainment
+            containment = LocationContainment.load(cursor)
+        reason = multi_branch_conflict(cursor, entry['id1'], entry['id2'], containment)
+        if reason:
+            print(f"  multi-branch, not a duplicate: {entry['id1']} vs {entry['id2']} "
+                  f"({entry['name1']}): {reason}")
+            del entries[key]
+
     # Strongest first: same name + same datetime, then same name, then same datetime.
     return sorted(entries.values(),
                   key=lambda e: (not (e['same_name'] and e['same_dt']),
                                  not e['same_name'], not e['same_dt'],
                                  e['id1'], e['id2']))
+
+
+# ── Multi-branch guard (2026-11-16) ───────────────────────────────────────────
+# One publisher listing the same class at two of ITS OWN venues is two events,
+# not location scatter. On 2026-11-16 the momence plugin briefly sent Drawing
+# Room's Midtown rooms to Williamsburg; the mis-resolved re-crawl put a Midtown
+# session's page on the Williamsburg row of the same title, the cross-location
+# tier saw the shared URL, and four Midtown sessions were merged into their
+# Williamsburg namesakes (305600/305609/305615/305616, un-merged by hand).
+#
+# The pair is refused when all of these hold:
+# - same `events.website_id`, two different non-generic venues, neither inside
+#   the other (`location_containment`), and BOTH linked to that website in
+#   `website_locations` (its own branches; an aggregator's or organizer's
+#   off-site venue is the ordinary scatter case the tier and BL38 bridges exist
+#   for);
+# - each event has its own event page at its own branch: a linked source that
+#   resolved to that event's venue, whose URL the website FIRST published there
+#   (a later mis-resolved copy of the page does not move it), and that the other
+#   event has no such claim on;
+# - those pages' sessions share no (date, time).
+# Replay 2026-11-16 over the 258 same-website cross-venue merges with a BL38
+# location bridge (37 between two linked branches; both sides' sources pooled):
+# 0 would have been refused. The four Drawing Room pairs are; EYALP 319285 ->
+# 319339 (a mis-pin) and the Drawing Room re-pin merge 329740 -> 240667 are not.
+def _branch_pages(cursor, source_event_ids, website_id, location_id):
+    """(event-page URLs first published at `location_id`, their session slots).
+
+    Only sources linked to `source_event_ids` from `website_id` that resolved to
+    `location_id` count: a mis-resolved copy (another branch's page, or a source
+    that fused two branches' sessions) speaks for neither side.
+    """
+    marks = ','.join(['%s'] * len(source_event_ids))
+    cursor.execute(f"""
+        SELECT ce.id, ce.url FROM event_sources es
+        JOIN crawl_events ce ON ce.id = es.crawl_event_id
+        JOIN crawl_results cr ON cr.id = ce.crawl_result_id
+        WHERE es.event_id IN ({marks}) AND cr.website_id = %s AND ce.url IS NOT NULL
+          AND ce.location_id = %s
+    """, (*source_event_ids, website_id, location_id))
+    linked = {}
+    for ce_id, url in cursor.fetchall():
+        if url:
+            linked.setdefault(url, set()).add(ce_id)
+    if not linked:
+        return set(), set()
+    marks = ','.join(['%s'] * len(linked))
+    cursor.execute(f"""
+        SELECT ce.url, ce.location_id FROM crawl_events ce
+        JOIN crawl_results cr ON cr.id = ce.crawl_result_id
+        WHERE cr.website_id = %s AND ce.url IN ({marks}) AND ce.location_id IS NOT NULL
+        ORDER BY cr.crawled_at, ce.id
+    """, (website_id, *linked))
+    first_venue = {}
+    for url, venue in cursor.fetchall():
+        first_venue.setdefault(url, venue)
+    pages = {url for url in linked if first_venue.get(url) == location_id}
+    ce_ids = sorted({ce_id for url in pages for ce_id in linked[url]})
+    slots = set()
+    if ce_ids:
+        from occurrence_times import standardize_time
+        marks = ','.join(['%s'] * len(ce_ids))
+        cursor.execute(f"""SELECT start_date, start_time FROM crawl_event_occurrences
+                           WHERE crawl_event_id IN ({marks})""", tuple(ce_ids))
+        slots = {(str(day), standardize_time(clock) or '') for day, clock in cursor.fetchall()}
+    return {url.split('?')[0].split('#')[0].rstrip('/') for url in pages}, slots
+
+
+def multi_branch_conflict(cursor, id_a, id_b, containment=None):
+    """Why two events are one publisher's sessions at two of its branches, or None.
+
+    See the block comment above. `containment` (a LocationContainment) is
+    loaded on demand, only for pairs that pass the cheaper checks.
+    """
+    cursor.execute("SELECT id, website_id, location_id FROM events WHERE id IN (%s, %s)",
+                   (id_a, id_b))
+    rows = {row[0]: row for row in cursor.fetchall()}
+    if len(rows) != 2:
+        return None
+    _, website_id, venue_a = rows[id_a]
+    _, website_b, venue_b = rows[id_b]
+    if website_id is None or website_id != website_b or not venue_a or not venue_b \
+            or venue_a == venue_b:
+        return None
+    cursor.execute("""SELECT wl.location_id FROM website_locations wl
+                      JOIN locations l ON l.id = wl.location_id
+                      WHERE wl.website_id = %s AND wl.location_id IN (%s, %s)
+                        AND COALESCE(l.generic_location, 0) = 0""",
+                   (website_id, venue_a, venue_b))
+    if {row[0] for row in cursor.fetchall()} != {venue_a, venue_b}:
+        return None
+    pages_a, slots_a = _branch_pages(cursor, [id_a], website_id, venue_a)
+    pages_b, slots_b = _branch_pages(cursor, [id_b], website_id, venue_b)
+    if not (pages_a - pages_b and pages_b - pages_a) or slots_a & slots_b:
+        return None
+    if containment is None:
+        from location_containment import LocationContainment
+        containment = LocationContainment.load(cursor)
+    if containment.contains(venue_a, venue_b) or containment.contains(venue_b, venue_a):
+        return None
+    return (f"w{website_id} lists it at two of its own branches (l{venue_a}: "
+            f"{sorted(pages_a - pages_b)[0]}; l{venue_b}: {sorted(pages_b - pages_a)[0]}) "
+            "with no shared session")
 
 
 def record_dismissal(cursor, id1, id2, reason):
@@ -348,7 +466,7 @@ def apply_field_overrides(cursor, event_id, name=None, description=None,
     return [k for k, _ in updates]
 
 
-def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True):
+def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True, allow_multi_branch=False):
     """Merge delete_id into keep_id: occurrences, URLs, tags, sources, then suppress.
 
     Occurrences, URLs and tags are unioned onto keep_id; `event_sources` are MOVED
@@ -365,7 +483,16 @@ def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True):
     Reconciles occurrences using the crawler's specificity rules, preserving
     distinct end dates and filling missing end times. Conflicting known end
     times retain the keeper's value and require source-verified review.
+
+    Refuses two sessions a publisher lists at two of its own branches
+    (`multi_branch_conflict`): fix the mis-pinned row or dismiss the pair. Pass
+    allow_multi_branch=True only after verifying on the live source that both
+    rows are one session.
     """
+    if not allow_multi_branch:
+        reason = multi_branch_conflict(cursor, keep_id, delete_id)
+        if reason:
+            raise ValueError(f'Multi-branch pair {keep_id}/{delete_id}, not a duplicate: {reason}')
     record_merge(cursor, keep_id, delete_id)
     cursor.execute("""
         SELECT start_date, start_time, end_date, end_time, sort_order

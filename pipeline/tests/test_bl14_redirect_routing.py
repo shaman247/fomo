@@ -33,7 +33,8 @@ class RedirectRoutingMergeTests(unittest.TestCase):
 
     def run_merge(self, *, redirects=((DUP, SURVIVOR),), dismissed=(), reviewed_owners=(),
                   reviewed_match=None, survivor_venue=VENUE, survivor_state=None,
-                  survivor_days=0, extra_events=(), url='https://www.nypl.org/events/calendar'):
+                  survivor_days=0, extra_events=(), url='https://www.nypl.org/events/calendar',
+                  ce_days=(0,)):
         today = date.today()
         states = {SURVIVOR: (0, 0, survivor_venue, SURVIVOR_NAME)}
         states.update(survivor_state or {})
@@ -74,7 +75,8 @@ class RedirectRoutingMergeTests(unittest.TestCase):
             elif 'SELECT id, name, emoji, lat, lng FROM locations' in query:
                 rows = [(v, f'Venue {v}', '📍', None, None) for v in set(venues.values())]
             elif 'FROM crawl_event_occurrences' in query:
-                rows = [(CE, today, '2pm', None, '4pm', 0)]
+                rows = [(CE, today + timedelta(days=d), '2pm', None, '4pm', i)
+                        for i, d in enumerate(ce_days)]
             elif 'SELECT suppressed, archived, location_id, name FROM events WHERE id' in query:
                 one = states.get(params[0])
             elif 'SELECT location_id FROM events WHERE id' in query:

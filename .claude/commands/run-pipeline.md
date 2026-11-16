@@ -239,6 +239,8 @@ For complex crawl issues (stealth mode, Cloudflare bypass, JS navigation, broken
 
 After `/triage-pipeline-issues` finishes, delegate the six per-domain cleanup workstreams below to sub-agents, using waves within available concurrency. Database writes must acquire the shared advisory lock; the parent serializes all pipeline re-crawls/resumes and uploads. Cleanup agents request re-crawls from the parent instead of launching competing pipelines.
 
+**Ordering: address before dedupe.** Run Agent 5 (fix address mismatches) and any re-pin/plugin fix it triggers to completion — including the re-crawl the parent runs for it — before starting Agent 2 (dedupe); the two may not overlap. Dedupe's cross-location tier reads venue pins as truth, so while an address fix is mid-flight a mis-pinned row and its correctly pinned twin look like location scatter (2026-11-16: four Drawing Room Midtown sessions merged into Williamsburg rows). `merge_pair` now refuses one publisher's sessions at two of its own branches (`multi_branch_conflict`), but mis-pins at non-branch venues are still merged on the pins as they stand. The other workstreams may run alongside either.
+
 ### Sub-agent briefs
 
 Use these briefs, substituting actual paths and the current run log. Give every agent the shared-lock and parent-only re-crawl/publishing constraints above.

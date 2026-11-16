@@ -5224,6 +5224,33 @@ def _significant_leftovers(tokens):
     return sig
 
 
+CROSS_SITE_ALT_MAX_NAME_SPREAD = 10
+
+
+def _key_name_spread(key, locations_map, exclude_id=None):
+    """How many location names (other than `exclude_id`) contain every token of `key`."""
+    index = locations_map.get('name_tokens', {})
+    tokens = set((key or '').split())
+    if not tokens:
+        return 0
+    ids = None
+    for token in tokens:
+        held = index.get(token, set())
+        ids = set(held) if ids is None else ids & held
+        if not ids:
+            return 0
+    return len(ids - {exclude_id})
+
+
+def _raw_address_conflicts(raw_strings, info):
+    """True when a source string carries a street address and none is the venue's."""
+    venue_address = _extract_street_address_loose((info or {}).get('address') or '')
+    if not venue_address:
+        return False
+    printed = {_extract_street_address_loose(raw) for raw in raw_strings if raw} - {None, ''}
+    return bool(printed) and venue_address not in printed
+
+
 def _shares_distinctive_token(a, b):
     """True if two normalized names share at least one venue-identifying token.
 
@@ -6958,6 +6985,10 @@ def build_locations_map(cursor):
         # EXTENDS it ("smorgasburg" -> {2977, 3016, 3017}). A key with 2+ such
         # members names a FAMILY of venues, not one venue.
         'brand_family': {},
+        # token -> ids of the locations whose normalized name contains it. A
+        # cross-site alias whose every token sits in 10+ other venue names is a
+        # descriptor ("community center"), not a venue (see Step 5c).
+        'name_tokens': {},
         # location id -> every area qualifier the row is CURATED to answer to,
         # from its name, its global alternate names and its short_name. Powers
         # _area_qualifier_conflict; see the note there.
@@ -7070,6 +7101,8 @@ def build_locations_map(cursor):
             for i in range(1, len(main_tokens)):
                 locations_map['brand_family'].setdefault(
                     ' '.join(main_tokens[:i]), set()).add(loc.get('id'))
+        for token in set(normalized_main.split()):
+            locations_map['name_tokens'].setdefault(token, set()).add(loc.get('id'))
 
         # Global alternate names (no website_id) - use full_info to include id
         for alt_name in loc.get('alternate_names', []):
@@ -8701,6 +8734,19 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
             _fam = locations_map.get('brand_family', {}).get(key, ())
             if len(_fam) >= 2 and hits[0].get('id') in _fam:
                 continue  # key names a FAMILY of venues, not this member
+            # A website's "Community Center" is ITS community center (Battery
+            # Park City w16 -> loc 12046); 77 other venue names contain both
+            # words, so another site's bare "Community Center" is a descriptor.
+            # BPL's "Community Center, 127 Pennsylvania Avenue" landed on
+            # Stuyvesant HS this way (EYALP 319285, 2026-11-11). Measured
+            # 2026-11-16 over 30 days of sources: the other 35 cross_site_alt
+            # keys sit in <= 5 other names.
+            if _key_name_spread(key, locations_map, hits[0].get('id')) \
+                    >= CROSS_SITE_ALT_MAX_NAME_SPREAD:
+                continue
+            # The source printed a street address the alias's venue is not at.
+            if _raw_address_conflicts((location_name_raw, sublocation_name_raw), hits[0]):
+                continue
             if (result := make_result(hits[0], 'cross_site_alt')):
                 return result
 

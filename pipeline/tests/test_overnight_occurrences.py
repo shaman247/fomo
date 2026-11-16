@@ -232,5 +232,42 @@ class TemporaryDatabaseTests(unittest.TestCase):
                 self.assertEqual(self.rows(event_id), explicit)
 
 
+
+START_ONLY = (DAY, '8pm', None, '')
+
+
+class StartOnlyTwinTests(unittest.TestCase):
+    """Posh instance rows print only the start (PERREO GARDEN 134711, 2026-11-16)."""
+
+    def test_incoming_start_only_row_is_not_added_beside_the_overnight(self):
+        self.assertEqual(coalesce_overnight_occurrences([EXPLICIT], [START_ONLY]),
+                         ([EXPLICIT], [], []))
+        for spelling in ((DAY, '20:00', None, None), (DAY, '8:00 PM', None, '')):
+            self.assertEqual(coalesce_overnight_occurrences([EXPLICIT], [spelling]),
+                             ([EXPLICIT], [], []))
+
+    def test_creation_batch_keeps_only_the_overnight(self):
+        for incoming in ([START_ONLY, EXPLICIT], [EXPLICIT, START_ONLY]):
+            self.assertEqual(coalesce_overnight_occurrences([], incoming),
+                             ([], [EXPLICIT], []))
+
+    def test_other_slots_and_ambiguous_ends_keep_the_row(self):
+        for row in [(DAY, '9pm', None, ''), (DAY + timedelta(days=7), '8pm', None, ''),
+                    (DAY, '', None, ''), (DAY, '8pm', DAY, '')]:
+            self.assertEqual(coalesce_overnight_occurrences([EXPLICIT], [row]),
+                             ([EXPLICIT], [row], []))
+        other_end = (DAY, '8pm', DAY + timedelta(days=1), '3am')
+        self.assertEqual(coalesce_overnight_occurrences([EXPLICIT, other_end], [START_ONLY]),
+                         ([EXPLICIT, other_end], [START_ONLY], []))
+
+    def test_without_an_overnight_the_start_only_row_lands(self):
+        self.assertEqual(coalesce_overnight_occurrences([], [START_ONLY]),
+                         ([], [START_ONLY], []))
+
+    def test_stored_start_only_row_is_not_deleted(self):
+        self.assertEqual(coalesce_overnight_occurrences([START_ONLY], [EXPLICIT]),
+                         ([START_ONLY], [EXPLICIT], []))
+
+
 if __name__ == '__main__':
     unittest.main()
