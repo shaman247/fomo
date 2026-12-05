@@ -184,3 +184,40 @@ test('venue orphans need a reviewed parent and roots come only from policy', () 
     v.setSearch('Orphan');
     assert.deepEqual([...v.visibleNames()], []);
 });
+
+test('medium variants read as the bare word under their medium and keep the distinguishing half elsewhere', () => {
+    const {s, t, states} = setup([], {}, {tag: ['Film', 'Literature', 'Music', 'Games']});
+    const tree = {Film: ['Horror / Film', 'Opera / Film', 'Anime / Film'], Literature: ['Horror / Literature', 'Open Mic / Poetry'],
+        Music: ['Opera'], Opera: ['Opera / Film', 'Opera / Theater'], Games: ['Pool / Billiards']};
+    const names = ['Film', 'Literature', 'Music', 'Games', 'Opera', 'Horror / Film', 'Horror / Literature', 'Opera / Film',
+        'Opera / Theater', 'Anime / Film', 'Open Mic / Poetry', 'Pool / Billiards'];
+    s.configure(tree, names);
+    const labels = parent => Array.from(s.childrenOf(parent), child => s.treeLabel(child, parent));
+    assert.deepEqual(labels('Film'), ['Anime', 'Horror', 'Opera']);
+    assert.deepEqual(labels('Literature'), ['Horror', 'Open Mic']);
+    assert.deepEqual(labels('Opera'), ['Film', 'Theater'], 'under its own bare tag a variant names its medium');
+    assert.deepEqual(labels('Games'), ['Pool']);
+    assert.equal(s.treeLabel('Opera', 'Music'), 'Opera');
+    // Flat places have no parent row, so they name both halves.
+    assert.equal(s.displayName('Horror / Film'), 'Horror (Film)');
+    assert.equal(s.displayName('Jazz'), 'Jazz');
+    // Search finds every variant, each under the parent path that tells it apart.
+    s.setSearch('horror');
+    assert.deepEqual([...s.visibleNames()].sort(), ['Film', 'Horror / Film', 'Horror / Literature', 'Literature']);
+    s.setSearch('opera');
+    assert.deepEqual([...s.visibleNames()].sort(), ['Film', 'Music', 'Opera', 'Opera / Film', 'Opera / Theater']);
+    // Choosing "Horror" under Film filters by the variant itself.
+    s.setTagSelection('Horror / Film', true);
+    assert.equal(states['Horror / Film'], 'selected');
+    assert.equal(states['Horror / Literature'], undefined);
+    assert.equal(s.label(), 'Horror (Film)');
+    t.setTagState('Horror / Film', 'forbidden');
+    assert.equal(s.label(), 'Exclude Horror (Film)');
+});
+
+test('venue variants keep the configured venue display names', () => {
+    const {v} = setup(['Pool / Swimming'], {}, {venue: ['Fitness & Recreation']});
+    v.configure({'venue:Fitness & Recreation': ['venue:Pool / Swimming']}, ['venue:Fitness & Recreation', 'venue:Pool / Swimming']);
+    assert.equal(v.displayName('venue:Pool / Swimming'), 'Pool');
+    assert.equal(v.treeLabel('venue:Pool / Swimming', 'venue:Fitness & Recreation'), 'Pool');
+});

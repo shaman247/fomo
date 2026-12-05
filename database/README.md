@@ -127,7 +127,6 @@ Event source websites for crawling.
 | `crawl_frequency` | INT UNSIGNED | Days between crawls |
 | `selector` | VARCHAR(500) | CSS selector for click-to-load |
 | `num_clicks` | INT UNSIGNED | Number of pagination clicks |
-| `js_code` | TEXT | JavaScript to execute before crawling |
 | `keywords` | VARCHAR(255) | URL filter keywords |
 | `max_pages` | INT UNSIGNED | Max pages for deep crawl (default 30) |
 | `notes` | TEXT | Internal notes |
@@ -141,10 +140,27 @@ Event source websites for crawling.
 | `use_stealth` | TINYINT(1) | Use stealth mode to avoid detection |
 | `headed` | TINYINT(1) | Run browser in headed (visible) mode |
 | `crawl_timeout` | INT UNSIGNED | Timeout in seconds for the crawl (default 120) |
+| `fresh_extraction_after` | DATETIME | Fingerprint copies older than this are refused; stamped by trigger on extraction-setting edits (below) |
 | `created_at` | TIMESTAMP | Record creation time |
 | `updated_at` | TIMESTAMP | Last update time |
 
 There is no `websites.url` column — crawl URLs live in `website_urls.url`.
+
+**Trigger `websites_extraction_settings_fresh`** (`BEFORE UPDATE ON websites`, added 2026-12-04): sets
+`fresh_extraction_after = NOW()` when any of `notes`, `process_images`, `excluded_title_patterns`,
+`force_chunked`, `max_records_per_chunk`, `blocked_location_names` or `roving_organizer` changes
+(NULL-safe compare; rewriting the same value does not stamp), so a settings edit is never hidden behind
+a content-fingerprint copy of the old extraction. `website_urls.js_code` and other crawl-side settings
+are deliberately not watched: a change that alters the page text already changes the content hash, and
+one that doesn't would extract the same result. `max_batches` / `max_content_chars` and merge-time
+columns are not watched either. It is defined in `schema.sql` (so `setup.py` creates it) and in
+`migrations/20261204_websites_fresh_extraction_trigger.sql`; `migrate_schema.py` does **not** create
+triggers, so an existing database needs that file run by hand (it starts with `DROP TRIGGER IF EXISTS`,
+so it is safe to re-run):
+
+```bash
+mysql -u root fomo < database/migrations/20261204_websites_fresh_extraction_trigger.sql
+```
 
 ### `website_urls`
 URLs to crawl for each website.
@@ -512,6 +528,9 @@ mysql -u root fomo < database/backups/fomo_backup_YYYYMMDD.sql
 # 3. Run migrations if schema has changed since the backup
 python database/migrate_schema.py
 ```
+
+`migrate_schema.py` adds columns and indexes only. If the backup predates 2026-12-04, also run
+`database/migrations/20261204_websites_fresh_extraction_trigger.sql` by hand (see the `websites` table).
 
 ### Alternative: Create Empty Schema
 

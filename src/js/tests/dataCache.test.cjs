@@ -74,16 +74,17 @@ const FILES = {
 };
 
 // One "page load": fresh module instances over a shared fake IndexedDB.
-function load(idb, { files = FILES, online = true, subtle = true } = {}) {
+function load(idb, { files = FILES, online = true, subtle = true, onFetch = null, errors = [] } = {}) {
     const requests = [];
     const context = vm.createContext({
-        console: { warn() {}, error() {}, log() {} }, setTimeout, clearTimeout, AbortController,
+        console: { warn() {}, error(...args) { errors.push(args.join(' ')); }, log() {} }, setTimeout, clearTimeout, AbortController,
         TextEncoder, TextDecoder, structuredClone, performance,
         crypto: subtle ? globalThis.crypto : {},
         indexedDB: idb, navigator: { userAgent: '', onLine: online },
         window: {}, Constants: {}, document: { addEventListener: (_, fn) => fn(), getElementById: () => null },
         async fetch(url) {
             requests.push(url);
+            if (onFetch) await onFetch(url);
             if (!online) throw new Error('Failed to fetch');
             const name = url.split('?')[0];
             if (!(name in files)) return { ok: false, status: 404 };
@@ -100,7 +101,7 @@ function load(idb, { files = FILES, online = true, subtle = true } = {}) {
     app._sessionHashes = new Map();
     app._cachePutPromises = [];
     Object.assign(app.config, CONFIG);
-    return { app, cache: vm.runInContext('DataCache', context), manager: vm.runInContext('DataManager', context), requests };
+    return { app, cache: vm.runInContext('DataCache', context), manager: vm.runInContext('DataManager', context), requests, context };
 }
 
 async function networkSession(idb, options) {
@@ -286,4 +287,168 @@ test('without WebCrypto the hash falls back to a sliced FNV-1a that never matche
     assert.notEqual(await native.hashBytes(big), await fallback.hashBytes(big));
     assert.equal(await native.hashBytes(new TextEncoder().encode('{"a":1}')),
         await native.hashBytes(new TextEncoder().encode('{"a":1}')));
+});
+
+// --- Background refresh with the published inventory (query-manifest.json) ---
+
+const nodeCrypto = require('node:crypto');
+
+// What pipeline/query_snapshot.py publishes: the SHA-256 of every data file
+// except tags.json (build.js generates that one; the inventory doesn't list it).
+function withInventory(files, inventoryOf = files) {
+    const hashes = {};
+    for (const [url, value] of Object.entries(inventoryOf)) {
+        if (url === 'data/tags.json') continue;
+        hashes[url.slice('data/'.length)] = nodeCrypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    }
+    return { ...files, 'data/query-manifest.json': { version: 1, files: hashes } };
+}
+const paths = requests => requests.map(url => url.split('?')[0]);
+
+async function cacheSession(idb, files, options = {}) {
+    const session = load(idb, { files, ...options });
+    await session.cache.init();
+    session.app.state.dataFromCache = true;
+    session.app.state.isInitialLoad = false;
+    return session;
+}
+
+// put() stores a fresh clone, so a record that still carries the marker was never rewritten.
+function markStored(idb) {
+    for (const record of idb.stores.get('files').data.values()) record.marker = 'seeded';
+}
+
+function stubRebuild(manager, app) {
+    const built = {};
+    Object.assign(manager, {
+        buildTagHierarchyMaps: () => ({ hierarchyTagsSet: new Set(), descendantsOf: {}, parentsOf: {}, childrenOf: {},
+            tagEmojiMap: {}, tagIconMap: {}, tagSearchTerms: {}, formats: {}, formatOnlyTags: new Set(),
+            neighborhoodTags: new Set(), tagRedirects: {} }),
+        processInitialData() {},
+        async processFullDataAsync(events, locations) { built.events = events; built.locations = locations; },
+        applyDescriptions(map) { (built.descriptions ||= []).push(map); },
+        async calculateTagStatsAsync() {},
+        async buildSearchIndexAsync() {}
+    });
+    app._swapRefreshedState = () => { built.swapped = true; };
+    return built;
+}
+
+test('with the inventory, an unchanged refresh downloads only the inventory, the manifest and tags.json', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    markStored(idb);
+    const { app, requests } = await cacheSession(idb, withInventory(FILES));
+    let applied = 0;
+    app._applyFreshSnapshot = async () => { applied++; };
+    await app._backgroundRefresh();
+    assert.deepEqual(paths(requests).sort(), ['data/manifest.json', 'data/query-manifest.json', 'data/tags.json']);
+    assert.equal(applied, 0);
+    for (const record of idb.stores.get('files').data.values()) assert.equal(record.marker, 'seeded');
+});
+
+test('with the inventory, a refresh downloads only the changed file and rebuilds from the cached rest', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    markStored(idb);
+    const changed = { ...FILES, 'data/events.day0.json': [{ id: 1, name: 'Café Jazz 🎷 (moved)' }] };
+    const { app, manager, cache, requests } = await cacheSession(idb, withInventory(changed));
+    const built = stubRebuild(manager, app);
+    await app._backgroundRefresh();
+    assert.deepEqual(paths(requests).sort(),
+        ['data/events.day0.json', 'data/manifest.json', 'data/query-manifest.json', 'data/tags.json']);
+    assert.equal(built.swapped, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(built.events)),
+        [...changed['data/events.day0.json'], ...FILES['data/events.remainder.json']]);
+    assert.deepEqual(JSON.parse(JSON.stringify(built.descriptions)), [{ 1: 'Late set' }, {}]);
+    const stored = idb.stores.get('files').data;
+    assert.equal(stored.get('data/events.day0.json').marker, undefined);
+    assert.equal(new TextDecoder().decode(stored.get('data/events.day0.json').bytes),
+        JSON.stringify(changed['data/events.day0.json']));
+    for (const url of Object.keys(FILES)) {
+        if (url !== 'data/events.day0.json' && url !== 'data/manifest.json' && url !== 'data/tags.json') {
+            assert.equal(stored.get(url).marker, 'seeded', url);
+        }
+    }
+    const meta = idb.stores.get('meta').data.get('snapshot');
+    assert.equal(meta.complete, true);
+    assert.equal(meta.hashes['data/events.day0.json'], await cache.hashBytes(stored.get('data/events.day0.json').bytes));
+    assert.deepEqual(Object.keys(meta.hashes).sort(), Object.keys(FILES).sort());
+});
+
+test('an inventory that does not match the live manifest is ignored: every file is downloaded', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    // A re-export published without a new inventory (or mid-upload): the
+    // manifest's exportedAt moved, the inventory still describes the old files.
+    const reexported = { ...FILES, 'data/manifest.json': { days: ['2026-10-12'], exportedAt: 'later' },
+        'data/events.day0.json': [{ id: 1, name: 'Café Jazz 🎷 (moved)' }] };
+    const { app, requests } = await cacheSession(idb, withInventory(reexported, FILES));
+    const fresh = await app._fetchFreshSnapshot();
+    assert.deepEqual(paths(requests).sort(), ['data/query-manifest.json', ...Object.keys(FILES)].sort());
+    assert.equal(fresh.files.get('data/events.day0.json').unchanged, false);
+});
+
+test('without an inventory (404) the refresh downloads everything, at most four files at a time', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    let inFlight = 0, peak = 0;
+    const onFetch = async () => {
+        peak = Math.max(peak, ++inFlight);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        inFlight--;
+    };
+    const { app, requests } = await cacheSession(idb, FILES, { onFetch });
+    await app._fetchFreshSnapshot();
+    assert.deepEqual(paths(requests).sort(), ['data/query-manifest.json', ...Object.keys(FILES)].sort());
+    assert.equal(peak, 4);
+});
+
+test('a failed refresh stops at the first error and never reaches the client error reporter', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    const errors = [];
+    const files = { ...FILES };
+    delete files['data/tags.json']; // tags.json answers 404: the first queued download fails
+    const { app, requests } = await cacheSession(idb, files, { errors });
+    let applied = 0;
+    app._applyFreshSnapshot = async () => { applied++; };
+    await app._backgroundRefresh();
+    assert.equal(applied, 0);
+    assert.deepEqual(errors, []);
+    // The inventory (404), the manifest, then the four downloads the workers had
+    // already started; nothing after the failure.
+    assert.equal(requests.length, 2 + 4);
+});
+
+test('a network failure on the inventory fails the refresh without downloading anything else', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    const errors = [];
+    const onFetch = async (url) => { if (url.startsWith('data/query-manifest.json')) throw new Error('Failed to fetch'); };
+    const { app, requests } = await cacheSession(idb, withInventory(FILES), { onFetch, errors });
+    await assert.rejects(app._fetchFreshSnapshot(), /Unable to connect/);
+    assert.deepEqual([...new Set(paths(requests))], ['data/query-manifest.json']);
+    assert.deepEqual(errors, []);
+});
+
+test('a tab that becomes visible refreshes after a delay, and not if it is hidden again by then', async () => {
+    const { app, context } = load(fakeIndexedDB());
+    const timers = [];
+    context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    context.clearTimeout = () => {};
+    app.state.isInitialLoad = false;
+    app._lastRefreshCheck = 0;
+    let refreshes = 0;
+    app._backgroundRefresh = () => { refreshes++; };
+    context.document.visibilityState = 'visible';
+    app._onVisibilityRecheck();
+    assert.equal(refreshes, 0);
+    assert.deepEqual(timers.map(t => t.ms), [5000]);
+    context.document.visibilityState = 'hidden';
+    timers[0].fn();
+    assert.equal(refreshes, 0);
+    context.document.visibilityState = 'visible';
+    timers[0].fn();
+    assert.equal(refreshes, 1);
 });

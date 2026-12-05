@@ -204,6 +204,58 @@ class MetadataPlanTests(unittest.TestCase):
                            'Teens sew a mushroom pocket pal or a backpack charm.')
         self.assertIn('description', self.plan())
 
+    def test_template_line_cannot_replace_the_events_own_text(self):
+        # Merge 43262a84 (2026-12-04 verify crawl): calendar-wide one-liners
+        # replaced 60-130 character texts that named the event.
+        for name, old, new in [
+                ('BATHSHEBA', 'BATHSHEBA by The Exodus Ensemble, presented at The Space at '
+                 'Irondale as part of the Under the Radar Festival 2027 program.',
+                 'Part of the Under the Radar Festival.'),
+                ('Opening: Howardena Pindell', 'Exhibition of work by Howardena Pindell, '
+                 'opening January 30, 2027.', 'Exhibition at Dia Beacon.'),
+                ('Opening: Frédéric Bruly Bouabré', 'Exhibition of Frédéric Bruly Bouabré at '
+                 'Dia Beacon, opening December 19, 2026.', 'Exhibition at Dia Beacon.'),
+                ('The Sheep Detectives', 'Friday matinee screening of The Sheep Detectives '
+                 '(2026), starring Hugh Jackman.', 'Starring Hugh Jackman.')]:
+            with self.subTest(name=name):
+                self.setUp()
+                self.event['name'] = name
+                self.event['description'] = self.prior['description'] = old
+                self.incoming['description'] = new
+                self.assertEqual(self.plan(), {'sublocation': '15th floor'})
+
+    def test_shorter_text_with_news_or_a_new_subject_still_refreshes(self):
+        self.event['name'] = 'Teen Sewing Club'
+        old = 'Teen Sewing Club: teens sew a mushroom pocket pal or backpack charm with the librarian.'
+        for new in ['Teens sew a pocket pal. Registration required.',   # a logistics fact
+                    'Teens sew a pocket pal, 4-6pm.',                   # a number
+                    'Teen Sewing Club: felt ornaments this month.',     # names the event
+                    'Teens sew holiday ornaments from felt scraps.']:   # new words, still the teens
+            with self.subTest(new=new):
+                self.setUp()
+                self.event['name'] = 'Teen Sewing Club'
+                self.event['description'] = self.prior['description'] = old
+                self.incoming['description'] = new
+                self.assertEqual(self.plan()['description'], new)
+        # New words, but the stored text names the event and the new one does not.
+        self.setUp()
+        self.event['name'] = 'Pocket Pal Workshop'
+        self.event['description'] = self.prior['description'] = old
+        self.incoming['description'] = 'Holiday ornaments from felt scraps.'
+        self.assertNotIn('description', self.plan())
+        # Dropping a delivery word may be the meeting moving in person.
+        self.event['name'] = 'Merchants Association Meeting'
+        self.event['description'] = self.prior['description'] = (
+            'Virtual Meeting. Join the Local Merchants Association and share resources.')
+        self.incoming['description'] = 'Join the Local Merchants Association and share resources.'
+        self.prior['url'], self.incoming['url'] = 'https://x.org/calendar', 'https://x.org/e/9'
+        self.assertIn('description', self.plan())
+        self.event['description'] = self.prior['description'] = old
+        self.incoming['description'] = 'Holiday ornaments from felt scraps.'
+        # Without a title word in the stored text, new subject matter refreshes.
+        self.event['name'] = 'Craft Hour'
+        self.assertEqual(self.plan()['description'], 'Holiday ornaments from felt scraps.')
+
     def test_paraphrase_from_another_page_keeps_existing_policy(self):
         old = 'Speaking and listening exercises related to real-life situations to build English confidence.'
         new = ('Speaking and listening exercises related to real-life situations to help students '
@@ -280,14 +332,14 @@ class MetadataSQLTests(unittest.TestCase):
         self.cursor = Cursor(self.db)
         self.db.executescript('''
             CREATE TABLE events(id INT,website_id INT,reviewed INT,suppressed INT,
-                location_id INT,location_name TEXT,sublocation TEXT,description TEXT);
+                location_id INT,location_name TEXT,sublocation TEXT,description TEXT,name TEXT);
             CREATE TABLE crawl_results(id INT,website_id INT,crawled_at TEXT);
             CREATE TABLE crawl_events(id INT,crawl_result_id INT,location_id INT,
                 location_name TEXT,sublocation TEXT,description TEXT,raw_data TEXT,url TEXT);
             CREATE TABLE event_sources(event_id INT,crawl_event_id INT);
             CREATE TABLE event_occurrences(event_id INT,start_date TEXT,start_time TEXT,end_date TEXT);
             CREATE TABLE crawl_event_occurrences(crawl_event_id INT,start_date TEXT,start_time TEXT,end_date TEXT);
-            INSERT INTO events VALUES(1,10,0,0,5,'School',NULL,'Old source text');
+            INSERT INTO events VALUES(1,10,0,0,5,'School',NULL,'Old source text','Talk');
             INSERT INTO crawl_results VALUES(100,10,'2026-09-19 10:00:00'),(101,10,'2026-09-21 10:00:00');
             INSERT INTO crawl_events VALUES(20,100,5,'School',NULL,'Old source text','{}',NULL),
                 (21,101,5,'School','Room 101','New RSVP information','{}',NULL);

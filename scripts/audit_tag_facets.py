@@ -18,6 +18,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'pipeline'))
 import db
 import tag_facets as tf
+import medium_variants as mv
 from dblock import write_lock
 
 # Eligibility/skill terms that must not imply family intent (BL23; shared with
@@ -92,6 +93,21 @@ def check(state):
     family_intent = {c for c in mem_names(state) if 'Family' in tf.ancestors(c, parents)} - set(ELIGIBILITY)
     eligibility_only = sorted(e for e in types if 'Family' in mem.get(e, set())
                               and mem[e] & set(ELIGIBILITY) and not mem[e] & family_intent)
+    # Medium variants (2026-11-20): report-only drift between a split genre's
+    # variant and the event's own type (reclassification after the merge).
+    contradicts, bare_typed = [], []
+    for base, variants in mv.families().items():
+        by_root = {v: r for r, v in variants.items()}
+        for e, event_type in types.items():
+            medium = mv.MEDIUM_ROOT_BY_TYPE.get(event_type)
+            held = mem.get(e, set())
+            if not medium:
+                continue
+            if any(by_root[v] != medium for v in held & set(by_root)):
+                contradicts.append(e)
+            elif (base in held and not held & set(by_root) and medium in variants
+                  and variants[medium] not in blocks.get(e, ())):
+                bare_typed.append(e)
     format_implied_shared = Counter(t for e, t in types.items() if t in tf.SHARED_LEAVES and t in mem.get(e, set()))
     findings = {
         'format_drift_events': len(drift),
@@ -110,6 +126,8 @@ def check(state):
         'delivery_tags_under_blocked_virtual': under_blocked_virtual,
         'family_only_via_eligibility': {'count': len(eligibility_only), 'events': eligibility_only[:200]},
         'format_implied_shared_leaf_members': dict(format_implied_shared),
+        'medium_variant_contradicts_event_type': {'count': len(contradicts), 'events': sorted(contradicts)[:200]},
+        'medium_split_bare_on_typed_media_event': {'count': len(bare_typed), 'events': sorted(bare_typed)[:200]},
     }
     return findings, info, drift, missing
 
@@ -165,7 +183,9 @@ def main():
     print(f"info: {report['info']['active_events']} active events; "
           f"family-only-via-eligibility {report['info']['family_only_via_eligibility']['count']}; "
           f"delivery tags under blocked Virtual {len(report['info']['delivery_tags_under_blocked_virtual'])}; "
-          f"other shadowing aliases {len(report['info']['aliases_shadowing_other_curated'])}")
+          f"other shadowing aliases {len(report['info']['aliases_shadowing_other_curated'])}; "
+          f"medium variant vs event_type {report['info']['medium_variant_contradicts_event_type']['count']}; "
+          f"bare split genre on typed event {report['info']['medium_split_bare_on_typed_media_event']['count']}")
     sys.exit(1 if failing(findings) else 0)
 
 

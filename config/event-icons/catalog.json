@@ -528,7 +528,7 @@
       "label": "Inline skating",
       "provider": "custom",
       "source": "art/inline-skates.svg",
-      "fallback_emoji": "🛼",
+      "fallback_emoji": "🏃",
       "use_for": "Inline skating, rollerblading practice, classes and dedicated outings.",
       "avoid_for": "Quad roller skating, ice skating, skateboarding or unspecified roller skating."
     },
@@ -5399,7 +5399,7 @@
       "source": "art/board-games.svg",
       "fallback_emoji": "🎲",
       "use_for": "Board game nights, drop-in board game play and game cafés featuring a variety of tabletop board games.",
-      "avoid_for": "Tabletop role-playing, single specific games with their own icons (chess, mahjong, Scrabble), video games or game design classes."
+      "avoid_for": "Tabletop role-playing, nights built around one specific game (Scrabble and canasta have their own icons; chess and mahjong have no custom icon and keep their own emoji, ♟️ and 🀄), video games or game design classes."
     },
     {
       "id": "format-cemetery-walk",

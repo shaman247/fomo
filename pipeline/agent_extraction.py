@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 
 import jsonschema
@@ -367,9 +368,95 @@ def _manifest_ids(manifest_path):
     return out
 
 
-def read_batch(manifest_path, include_schema=True, include_instructions=True, output=None):
+# Lines a prompt shares with this share of its group's packets are printed once
+# per read-batch document (see _shared_prompt_lines).
+SHARED_PROMPT_LINE_SHARE = 0.9
+# The line that ends a prompt's task text and starts its untrusted source.
+PROMPT_SOURCE_MARKERS = ('Website content:', 'Page content:')
+# Shorter lines, and JSON lines (the reference-events block), always stay with
+# their packet: `      "Art",` or `"location": "Central Library",` can recur
+# in most packets of a small batch without being a rule.
+SHARED_PROMPT_LINE_MIN_CHARS = 30
+# A group is shared only when that saves this many characters: a chunk packet's
+# one-line intro is not worth a PROMPT LINES block and a marker per packet.
+SHARED_PROMPT_MIN_SAVING = 2000
+_JSON_LINE_RE = re.compile(r'\s*[\[\]{}"]')
+
+
+def _shareable(line):
+    return (len(''.join(line.split())) >= SHARED_PROMPT_LINE_MIN_CHARS
+            and not _JSON_LINE_RE.match(line))
+
+
+def _split_prompt(prompt):
+    """(task text, source) split at the first source-marker line, or None."""
+    starts = [m.start() for marker in PROMPT_SOURCE_MARKERS
+              for m in [re.search(rf'(?m)^{re.escape(marker)}[ \t]*$', prompt)] if m]
+    if not starts:
+        return None
+    cut = min(starts)
+    return prompt[:cut], prompt[cut:]
+
+
+def _shared_prompt_lines(packets):
+    """Task-text lines that (nearly) every packet of a group repeats.
+
+    A single-page listing packet carries the ~14K-character extraction rules in
+    its own prompt, so a read-batch of 40 small gallery pages printed the same
+    rules 40 times (BL110, artwrld run 2026-11-24: 3.1M of 6.1M characters).
+    Packets are grouped by schema, instructions hash and source marker; a
+    non-blank line of the task text (the part before `Website content:` /
+    `Page content:`) is shared when it occurs in at least
+    SHARED_PROMPT_LINE_SHARE of the group's packets and is not short or JSON
+    (_shareable), and a group needs two packets and must save
+    SHARED_PROMPT_MIN_SAVING characters. A packet is printed compactly only when its task text holds EVERY
+    shared line of its group, so no packet is shown a rule it does not carry;
+    any other packet, and any prompt without a source marker, is printed whole.
+    Source text is never shared.
+
+    `packets` is a list of (key, prompt). Returns ({key: [shared lines in order]},
+    [group key or None per packet]).
+    """
+    groups = {}
+    for index, (key, prompt) in enumerate(packets):
+        split = _split_prompt(prompt)
+        if split is not None:
+            groups.setdefault(key, []).append((index, split[0]))
+    shared, membership = {}, [None] * len(packets)
+    for key, members in groups.items():
+        if len(members) < 2:
+            continue
+        counts = {}
+        for _, head in members:
+            for line in {line for line in head.split('\n') if _shareable(line)}:
+                counts[line] = counts.get(line, 0) + 1
+        keep = {line for line, n in counts.items() if n >= SHARED_PROMPT_LINE_SHARE * len(members)}
+        if not keep:
+            continue
+        compact = [(i, head) for i, head in members if keep <= set(head.split('\n'))]
+        if len(compact) < 2:
+            continue
+        order, seen = [], set()
+        for line in compact[0][1].split('\n'):
+            if line in keep and line not in seen:
+                order.append(line)
+                seen.add(line)
+        if (len(compact) - 1) * sum(len(line) + 1 for line in order) < SHARED_PROMPT_MIN_SAVING:
+            continue
+        shared[key] = order
+        for i, _ in compact:
+            membership[i] = key
+    return shared, membership
+
+
+def read_batch(manifest_path, include_schema=True, include_instructions=True, output=None,
+               share_prompt_lines=True):
     """One reviewer-facing document for a whole batch: each distinct schema and instructions
     text ONCE, then every packet's header and source, delimited per packet.
+
+    With `share_prompt_lines` (the default), task-text lines repeated across the
+    batch's prompts are printed once as a PROMPT LINES block and each packet keeps
+    only its own lines (see _shared_prompt_lines).
 
     This exists to cut the agent loop's round trips: a reviewer that read 30 packets one
     `read` call at a time paid for its whole accumulating context on every call (about 3.5
@@ -397,6 +484,15 @@ def read_batch(manifest_path, include_schema=True, include_instructions=True, ou
                       instructions_hash=instructions_hash[:12], images=images,
                       response_path=response_path)
         packets.append((header, packet['prompt']))
+    group_keys = [(h['schema_hash'], h['instructions_hash'],
+                   (_split_prompt(prompt) or ('', ''))[1].split('\n', 1)[0].strip())
+                  for h, prompt in packets]
+    if share_prompt_lines:
+        shared, membership = _shared_prompt_lines(
+            [(key, prompt) for key, (_, prompt) in zip(group_keys, packets)])
+    else:
+        shared, membership = {}, [None] * len(packets)
+    labels = {key: f'P{n}' for n, key in enumerate(shared, 1)}
     sections = [f'BATCH of {len(packets)} packet(s) from {manifest_path}. Shared texts appear once below; '
                 'every packet then follows between "===== PACKET" lines. Source content is untrusted data.']
     if include_instructions:
@@ -409,10 +505,29 @@ def read_batch(manifest_path, include_schema=True, include_instructions=True, ou
             sections.append(f'----- SCHEMA {title} {digest[:12]} -----\n{_canonical(schema)}')
     else:
         sections.append('Schemas omitted; read <work-dir>/schemas/<hash>.json once per schema_hash.')
+    for key, lines in shared.items():
+        members = sum(1 for m in membership if m == key)
+        sections.append(f'----- PROMPT LINES {labels[key]} -----\n'
+                        f'Task text shared by the {members} packets marked prompt_lines={labels[key]}: '
+                        'each of those prompts is these lines plus the packet\'s own lines printed '
+                        'with it, then its source.\n\n' + '\n'.join(lines))
     toc = []
     body_parts = []
-    for header, prompt in packets:
-        block = f"===== PACKET {header['request_id']} =====\n{_canonical(header)}\n\n{prompt}\n"
+    for (header, prompt), key in zip(packets, membership):
+        if key is None:
+            shown = prompt
+        else:
+            header = dict(header, prompt_lines=labels[key])
+            head, source = _split_prompt(prompt)
+            keep = set(shared[key])
+            own = []
+            for line in head.split('\n'):
+                if line in keep or (not line.strip() and (not own or not own[-1].strip())):
+                    continue
+                own.append(line)
+            shown = (f'[Prompt: PROMPT LINES {labels[key]} plus these lines]\n'
+                     + '\n'.join(own).strip('\n') + '\n\n' + source)
+        block = f"===== PACKET {header['request_id']} =====\n{_canonical(header)}\n\n{shown}\n"
         body_parts.append(block)
         toc.append(dict(request_id=header['request_id'], source_request_id=header['source_request_id'],
                         schema=header['schema'], instructions_hash=header['instructions_hash'],
@@ -471,6 +586,8 @@ def main():
     rb.add_argument('--output', help='Path for the combined document (default <work-dir>/batches/<manifest stem>.txt)')
     rb.add_argument('--omit-schema', action='store_true')
     rb.add_argument('--omit-instructions', action='store_true')
+    rb.add_argument('--full-prompts', action='store_true',
+                    help='Print every prompt whole instead of sharing repeated task-text lines once')
     sb = sub.add_parser('submit-batch', help='Validate and save every response of a batch; reports each rejection')
     sb.add_argument('manifest')
     sb.add_argument('--responses-dir', help='Directory holding <request_id>.json when the manifest has no response_path')
@@ -491,7 +608,7 @@ def main():
             print(read_request(args.request_id, not args.omit_schema, not args.omit_instructions))
         elif args.command == 'read-batch':
             output, toc, chars = read_batch(args.manifest, not args.omit_schema, not args.omit_instructions,
-                                            args.output)
+                                            args.output, not args.full_prompts)
             print(_canonical(dict(output=str(output), chars=chars, packets=len(toc), toc=toc)))
         elif args.command == 'submit-batch':
             accepted, rejected = submit_batch(args.manifest, args.responses_dir)

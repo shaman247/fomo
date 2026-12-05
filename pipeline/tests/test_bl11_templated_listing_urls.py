@@ -40,6 +40,13 @@ class ListingUrlSetTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIn(url, self.listing)
 
+    def test_month_offset_template_is_a_listing(self):
+        """BL115: the eCatholic third-month feed `{{month_year+2}}-{{month_num+2}}`."""
+        listing = merger.ListingUrlSet([
+            'https://olsnyc.org/aggregateStream/EVENT?startMonth={{month_year+2}}-{{month_num+2}}-01&startItem=0&numberItems=20'])
+        self.assertIn('https://olsnyc.org/aggregateStream/EVENT?startMonth=2027-01-01&startItem=0&numberItems=20', listing)
+        self.assertNotIn('https://olsnyc.org/events/advent-concert/20270101', listing)
+
     def test_exact_rows_still_match(self):
         self.assertIn('https://brooklynbridgepark.org/events', self.listing)
 

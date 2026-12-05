@@ -7,6 +7,15 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteRule ^feedback/?$ /#feedback [NC,NE,QSD,R=302,L]
+
+    # Data files only go to clients that accept compression (2026-12-05). Every
+    # browser and app WebView sends Accept-Encoding with gzip or br; in Dec 2026 the
+    # only clients that didn't were an hourly scraper on Google Cloud/AWS (~1.3 GB a
+    # day uncompressed, ~200 MB compressed) and a few curl calls. A per-IP rate limit
+    # can't single it out: .htaccess keeps no counters, and real visitors make far
+    # more data requests an hour (400-700) than it did (69). For curl, use --compressed.
+    RewriteCond %{HTTP:Accept-Encoding} !(gzip|br) [NC]
+    RewriteRule ^data/[^/]+\.json$ - [F,L]
 </IfModule>
 
 # Never serve dotfiles (.DS_Store) or Markdown (CLAUDE.md, READMEs). build.js and the

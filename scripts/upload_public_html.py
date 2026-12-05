@@ -141,7 +141,12 @@ def upload_directory(ftp, local_dir, remote_dir, is_root=True,
 
     # Separate files and directories
     items = sorted(local_path.iterdir())
-    files = [item for item in items if item.is_file() and not is_local_only(item)]
+    # data/query-manifest.json (the SHA-256 of every data file) goes last, as
+    # pipeline/uploader.py publishes it: the background refresh and the query
+    # gateway read it to decide which files changed, so it must not describe
+    # files that aren't live yet (it sorts before tag_hierarchy.json).
+    files = sorted((item for item in items if item.is_file() and not is_local_only(item)),
+                   key=lambda item: item.name == 'query-manifest.json')
     directories = [item for item in items if item.is_dir() and not item.is_symlink()]
 
     excluded = {Path(path).resolve() for path in exclude}

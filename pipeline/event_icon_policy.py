@@ -122,9 +122,17 @@ def similar_description(old, new):
 def semantic_matches(event, row):
     """The reviewed icon question is unchanged even though the stored text moved.
 
-    Same title, emoji and Format, a similar description and the same curated
-    activity tags. Location, room, URLs, source and keyword churn cannot change
-    which activity the event is. Never applies without a valid saved baseline.
+    Same title, emoji and Format, a similar description, and every curated
+    activity tag of the baseline still held (added tags are allowed; a removed
+    or replaced tag re-queues). Location, room, URLs, source and keyword churn
+    cannot change which activity the event is. Never applies without a valid
+    saved baseline.
+
+    Added tags (D24, 2026-12-04): 58 % of a week's 3,224 re-queues were
+    curated-tag changes alone, 1,506 of them pure additions, mostly the merger
+    re-voting tags. Re-reviews after additions only changed the icon in 16 of
+    1,719 (0.9 %, the reviewer's own noise rate), so additions no longer
+    re-queue. Measurement: .scratch/backlog-1204/m1-icons/RESULT.md.
     """
     if row.get('origin') not in ('manual', 'agent'):
         return False
@@ -139,7 +147,8 @@ def semantic_matches(event, row):
     if not similar_description(baseline.get('description'), event.get('description')):
         return False
     before = icon_tags(baseline['tags'], baseline.get('event_type'))
-    return before is not None and before == icon_tags(event.get('tags', []), event.get('event_type'))
+    after = icon_tags(event.get('tags', []), event.get('event_type'))
+    return before is not None and after is not None and set(before) <= set(after)
 
 
 def review_hold(row):

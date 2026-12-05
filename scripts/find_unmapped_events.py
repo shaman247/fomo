@@ -19,6 +19,13 @@ borough-suffix strip, etc.).
 Pass --suggest-fixes to additionally re-run get_location_id() against the current
 locations table and report events where the matcher would route somewhere different.
 
+GENERIC / MISMATCHED verdicts and suggestions are judged by the NEWEST linked
+crawl_event's location_name and sublocation, not the stored events columns,
+which a hand re-pin leaves stale (342566 went back to the wrong venue that way
+on 2026-12-03). A label or sublocation that names the pinned venue's street
+address also agrees with the pin. A suggestion whose newest source is itself
+pinned to the current venue is marked "verify the live page before re-routing".
+
 Usage:
     ./venv/bin/python scripts/find_unmapped_events.py --count
     ./venv/bin/python scripts/find_unmapped_events.py --limit 50
@@ -574,6 +581,43 @@ _GENERIC_NAMES = set()
 _IN_VENUE_RE = re.compile(r'^.*?\(\s*(?:in|at|inside)\s+(.+?)\s*\)\s*$', re.IGNORECASE)
 
 
+# Street address key: ("368", "e", "8") from "368 East 8th St. Storefront West"
+# and from "368 E 8th St, New York, NY 10009". Lets a label or sublocation that
+# spells the venue's address differently from the locations row (East/E,
+# 8th/8) agree with the pin.
+_ADDRESS_KEY_RE = re.compile(
+    r'\b(\d+[a-z]?)(?:-\d+)?\s+(?:(east|west|north|south|[ewns])\.?\s+)?'
+    r'(\d+)(?:st|nd|rd|th)?\b|\b(\d+[a-z]?)(?:-\d+)?\s+(?:(east|west|north|south|[ewns])\.?\s+)?([a-z]{3,})\b',
+    re.IGNORECASE)
+_STREET_WORDS = {'street', 'st', 'avenue', 'ave', 'av', 'road', 'rd', 'place', 'pl', 'boulevard',
+                 'blvd', 'floor', 'fl', 'suite', 'ste', 'unit', 'apt', 'room', 'rm'}
+
+
+def _address_keys(text):
+    """Set of (house number, direction initial, street) keys found in `text`."""
+    keys = set()
+    for m in _ADDRESS_KEY_RE.finditer(text or ''):
+        if m.group(1):
+            num, direction, street = m.group(1), m.group(2), m.group(3)
+        else:
+            num, direction, street = m.group(4), m.group(5), m.group(6)
+            if street.lower() in _STREET_WORDS:
+                continue
+        keys.add((num.lower(), (direction or '')[:1].lower(), street.lower()))
+    return keys
+
+
+def _sublocation_agrees(event, n_name):
+    """True when the event's sublocation names the pinned venue or its address."""
+    sublocation = (event.get('sublocation') or '').strip()
+    if not sublocation:
+        return False
+    n_sub = _normalize_location_name(sublocation)
+    if n_sub and len(n_name) >= 4 and n_name in n_sub:
+        return True
+    return bool(_address_keys(sublocation) & _address_keys(event.get('venue_address') or ''))
+
+
 def classify(event, alts_by_loc, generic_names=None):
     """Return one of NO_LOCATION / GENERIC / MISMATCHED / None.
 
@@ -623,6 +667,16 @@ def classify(event, alts_by_loc, generic_names=None):
     if n_loc in n_addr:
         return None
 
+    # A label that spells the pinned venue's street address another way
+    # ("368 East 8th St" vs "368 E 8th St, New York"), or a sublocation that
+    # names the venue or its address, agrees with the pin. Specific venues only:
+    # an address inside a generic area is exactly what GENERIC should surface.
+    if not event['venue_generic']:
+        if _address_keys(location_name) & _address_keys(event['venue_address'] or ''):
+            return None
+        if _sublocation_agrees(event, n_name):
+            return None
+
     # "<sub-facility> (in <venue>)" is consistent when <venue> is the pinned row
     # ("Great Lawn (in Central Park)", "Tennis Courts (in Prospect Park)").
     m = _IN_VENUE_RE.match(location_name)
@@ -654,6 +708,83 @@ def classify(event, alts_by_loc, generic_names=None):
     return 'MISMATCHED'
 
 
+def load_latest_sources(cursor, event_ids):
+    """Newest linked crawl_event per event: {event_id: row}.
+
+    `events.location_name` / `sublocation` are merged state and go stale: a
+    hand re-pin rarely rewrites them, so a re-route computed from the stored
+    label can undo the fix. 342566 (Allied Productions, w2057) was re-pinned to
+    #8380 Allied Storefront on 11-30; its stored label still said "Le Petit
+    Versailles" while its only source (ce 1847193) said "Allied Productions" /
+    "368 East 8th St. Storefront West", and the run1203 MISMATCHED pass moved
+    it back to #4890. Newest = latest crawl, then highest crawl_event id.
+    """
+    latest = {}
+    ids = sorted({i for i in event_ids if i})
+    for start in range(0, len(ids), 1000):
+        chunk = ids[start:start + 1000]
+        placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT es.event_id, ce.id AS crawl_event_id, ce.location_name, ce.sublocation,
+                   ce.location_id, cr.crawled_at
+            FROM event_sources es
+            JOIN crawl_events ce ON ce.id = es.crawl_event_id
+            JOIN crawl_results cr ON cr.id = ce.crawl_result_id
+            WHERE es.event_id IN ({placeholders})
+        """, chunk)
+        for row in cursor.fetchall():
+            key = (row['crawled_at'] is not None, row['crawled_at'] or 0, row['crawl_event_id'])
+            cur = latest.get(row['event_id'])
+            if cur is None or key > cur[0]:
+                latest[row['event_id']] = (key, row)
+    return {event_id: row for event_id, (_key, row) in latest.items()}
+
+
+def with_latest_source(event, latest):
+    """The event as its newest source describes the venue (label + sublocation).
+
+    Returns a copy carrying `stored_location_name` when the label changed, and
+    `latest_source` (the crawl_event row) whenever one exists. A source with a
+    blank label keeps the stored one.
+    """
+    if not latest:
+        return event
+    view = dict(event)
+    view['latest_source'] = latest
+    label = (latest.get('location_name') or '').strip()
+    if label and label != (event.get('location_name') or '').strip():
+        view['stored_location_name'] = event.get('location_name')
+        view['location_name'] = label
+        view['sublocation'] = latest.get('sublocation')
+    elif label and not (event.get('sublocation') or '').strip():
+        view['sublocation'] = latest.get('sublocation')
+    return view
+
+
+def classify_events(cursor, events, alts_by_loc, generic_names=None):
+    """[(issue, event_view)] for every flagged event, judged by its newest source.
+
+    A GENERIC / MISMATCHED verdict from the stored label is re-checked against
+    the newest linked crawl_event's label and sublocation; a stale label whose
+    newest source agrees with the pin drops out of the queue.
+    """
+    first = [(classify(e, alts_by_loc, generic_names), e) for e in events]
+    recheck = [e['id'] for issue, e in first if issue in ('GENERIC', 'MISMATCHED')]
+    latest = load_latest_sources(cursor, recheck) if (cursor is not None and recheck) else {}
+    flagged = []
+    for issue, e in first:
+        if not issue:
+            continue
+        if issue in ('GENERIC', 'MISMATCHED') and e['id'] in latest:
+            view = with_latest_source(e, latest[e['id']])
+            issue = classify(view, alts_by_loc, generic_names)
+            if not issue:
+                continue
+            e = view
+        flagged.append((issue, e))
+    return flagged
+
+
 def maybe_suggest_fix(event, locations_map, locations_by_id):
     """Re-run the matcher against current data. Returns dict or None."""
     result = get_location_id(
@@ -672,16 +803,18 @@ def maybe_suggest_fix(event, locations_map, locations_by_id):
     suggested = locations_by_id.get(suggested_id)
     if not suggested:
         return None
+    source = event.get('latest_source') or {}
     return {'id': suggested_id, 'name': suggested.get('name'),
-            'address': suggested.get('address')}
+            'address': suggested.get('address'),
+            # The newest source is itself pinned to the current venue: often a
+            # reviewed hand re-pin. Never apply such a re-route unverified.
+            'source_pinned': bool(source.get('location_id')
+                                  and source.get('location_id') == event['location_id']),
+            'source_ce': source.get('crawl_event_id')}
 
 
-def print_counts(events, alts_by_loc):
-    counts = Counter()
-    for e in events:
-        issue = classify(e, alts_by_loc)
-        if issue:
-            counts[issue] += 1
+def print_counts(events, alts_by_loc, cursor=None):
+    counts = Counter(issue for issue, _e in classify_events(cursor, events, alts_by_loc))
 
     print(f"{'Issue':<14}{'Count':>8}")
     print('─' * 22)
@@ -693,15 +826,10 @@ def print_counts(events, alts_by_loc):
 
 
 def print_candidates(events, alts_by_loc, *, issue_filter=None, limit=50, offset=0,
-                     suggest_fixes=False, locations_map=None, locations_by_id=None):
-    flagged = []
-    for e in events:
-        issue = classify(e, alts_by_loc)
-        if not issue:
-            continue
-        if issue_filter and issue != issue_filter:
-            continue
-        flagged.append((issue, e))
+                     suggest_fixes=False, locations_map=None, locations_by_id=None,
+                     cursor=None):
+    flagged = [(issue, e) for issue, e in classify_events(cursor, events, alts_by_loc)
+               if not issue_filter or issue == issue_filter]
 
     # Order: issue (NO_LOCATION → GENERIC → MISMATCHED) → website → id
     issue_rank = {k: i for i, k in enumerate(ISSUE_ORDER)}
@@ -715,7 +843,14 @@ def print_candidates(events, alts_by_loc, *, issue_filter=None, limit=50, offset
         venue = e['venue_name'] if e['location_id'] else '—'
         venue_id = e['location_id'] or '—'
         print(f"[{i}] {issue}  event #{e['id']}: {e['name']}")
-        print(f"    location_name: {e['location_name']!r}")
+        if e.get('stored_location_name') is not None:
+            print(f"    location_name: {e['location_name']!r}  (newest source ce "
+                  f"#{e['latest_source']['crawl_event_id']}; stored label "
+                  f"{e['stored_location_name']!r} is stale)")
+        else:
+            print(f"    location_name: {e['location_name']!r}")
+        if e.get('sublocation'):
+            print(f"    sublocation:   {e['sublocation']!r}")
         print(f"    mapped venue:  #{venue_id} {venue!r}" + (
             f" @ {e['venue_address']}" if e['venue_address'] else ""))
         if e['website_name']:
@@ -725,6 +860,9 @@ def print_candidates(events, alts_by_loc, *, issue_filter=None, limit=50, offset
             if fix:
                 print(f"    → matcher would now route to #{fix['id']} {fix['name']!r}"
                       + (f" @ {fix['address']}" if fix['address'] else ""))
+                if fix['source_pinned']:
+                    print(f"      ! newest source ce #{fix['source_ce']} is pinned to #{venue_id}"
+                          " (likely a reviewed re-pin): verify the live page before re-routing")
         print()
 
 
@@ -750,7 +888,7 @@ def main():
         events, alts_by_loc = load_data(cur, website_filter=args.website)
 
         if args.count:
-            print_counts(events, alts_by_loc)
+            print_counts(events, alts_by_loc, cursor=cur)
             return
 
         locations_map = None
@@ -771,6 +909,7 @@ def main():
             suggest_fixes=args.suggest_fixes,
             locations_map=locations_map,
             locations_by_id=locations_by_id,
+            cursor=cur,
         )
     finally:
         cur.close()

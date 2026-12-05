@@ -7,7 +7,7 @@ const vm = require('node:vm');
 function setup(responses) {
     const calls = [], hashed = [];
     const context = vm.createContext({
-        AbortController, setTimeout, clearTimeout,
+        AbortController, setTimeout, clearTimeout, TextDecoder,
         console: { error() {}, warn() {} },
         DataCache: {
             schemaVersion: 4,
@@ -29,7 +29,24 @@ function setup(responses) {
                 });
             }
             const text = next.bodyError ? async () => { throw new TypeError(next.bodyError); } : async () => next.body;
-            return { ok: !next.status, status: next.status || 200, text };
+            // stream: [{ delay, chunk }] bodies arrive piece by piece; a chunk without text stalls until aborted.
+            const body = next.stream && {
+                getReader() {
+                    const pieces = next.stream.slice();
+                    return {
+                        read: () => new Promise((resolve, reject) => {
+                            const abort = () => reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }));
+                            if (options.signal.aborted) return abort();
+                            options.signal.addEventListener('abort', abort);
+                            if (!pieces.length) return resolve({ done: true });
+                            const piece = pieces.shift();
+                            if (piece.chunk === undefined) return;
+                            setTimeout(() => resolve({ done: false, value: new TextEncoder().encode(piece.chunk) }), piece.delay);
+                        })
+                    };
+                }
+            };
+            return { ok: !next.status, status: next.status || 200, text, body };
         }
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../data/dataManager.js'), 'utf8'), context);
@@ -131,6 +148,23 @@ test('timeouts give up after two retries, reporting the last timeout', async () 
     const { manager, calls } = setup([{ hang: true }, { hang: true }, { hang: true }]);
     await assert.rejects(manager.fetchData('data/events.day1.json', 20), /timed out after 0\.08 seconds/);
     assert.equal(calls.length, 3);
+});
+
+test('a slow body that keeps progressing is not aborted by the timeout', async () => {
+    // Four 30 ms pieces take 120 ms in all, past the 50 ms timeout, but no gap reaches it.
+    const stream = ['[{"id"', ':5', '}', ']'].map(chunk => ({ delay: 30, chunk }));
+    const { manager, calls } = setup([{ stream }]);
+    assert.equal((await manager.fetchData('data/events.day2.json', 50))[0].id, 5);
+    assert.equal(calls.length, 1);
+});
+
+test('a body that stalls mid-download times out and is retried', async () => {
+    const { manager, calls } = setup([
+        { stream: [{ delay: 5, chunk: '[{"id"' }, {}] },
+        { body: '[{"id":6}]' }
+    ]);
+    assert.equal((await manager.fetchData('data/events.day2.json', 40))[0].id, 6);
+    assert.equal(calls.length, 2);
 });
 
 test('server errors are answers, not dropped connections, and are not retried', async () => {

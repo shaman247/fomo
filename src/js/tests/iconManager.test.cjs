@@ -5,6 +5,12 @@ const vm = require('node:vm');
 const path = require('node:path');
 // Generated assets are not tracked; support running tests on a fresh checkout.
 require('../../../config/event-icons/build.cjs').buildIcons();
+// A review decision can swap any custom icon for its emoji (substitutions.json), so the
+// tests pick live examples instead of naming one.
+const iconConfig = name => JSON.parse(fs.readFileSync(path.join(__dirname, '../../../config/event-icons', name)));
+const substitutions = iconConfig('substitutions.json').icons;
+const [CUSTOM, CUSTOM_2] = iconConfig('catalog.json').icons.map(i => i.id).filter(id => !Object.hasOwn(substitutions, id));
+const SUBSTITUTED = Object.keys(substitutions)[0];
 function setup(extra = {}) {
     const context = vm.createContext({ window: { devicePixelRatio: 1 }, ...extra });
     for (const file of ['core/colorUtils.js', 'core/formatColors.js', 'core/eventIconCatalog.js', 'ui/iconManager.js']) {
@@ -14,10 +20,17 @@ function setup(extra = {}) {
 }
 test('Noto and custom assignments resolve to the same artwork contract', () => {
     const { manager } = setup();
-    assert.match(manager.resolve({ icon_id: 'game-go', emoji: '🌳' }).url, /game-go\.[a-f0-9]+\.svg$/);
+    assert.match(manager.resolve({ icon_id: CUSTOM, emoji: '🌳' }).url, new RegExp(`${CUSTOM}\\.[a-f0-9]+\\.svg$`));
     assert.match(manager.resolve({ emoji: '🌳' }).url, /noto-1f333\.[a-f0-9]+\.svg$/);
     assert.equal(manager.resolve({ name: 'Go Club', emoji: '🌳' }).id, 'noto-1f333');
-    assert.deepEqual(Object.keys(manager.resolve({ icon_id: 'game-go' })), Object.keys(manager.resolve({ emoji: '🌳' })));
+    assert.deepEqual(Object.keys(manager.resolve({ icon_id: CUSTOM })), Object.keys(manager.resolve({ emoji: '🌳' })));
+});
+test('a substituted custom icon is drawn with its Noto emoji', { skip: !SUBSTITUTED }, () => {
+    const { manager } = setup();
+    const drawn = manager.resolve({ icon_id: SUBSTITUTED, emoji: '🌳' });
+    assert.match(drawn.id, /^noto-/);
+    // Same descriptor as the plain emoji, so packs, caches and accent colors are shared.
+    assert.deepEqual(drawn, manager.resolve({ emoji: substitutions[SUBSTITUTED] }));
 });
 test('unknown or malicious IDs and unknown emoji always use bundled artwork', () => {
     const { manager, catalog } = setup();
@@ -37,12 +50,12 @@ test('presentation selectors and flags resolve identically on every platform', (
 });
 test('tag associations are exact and saved assignment edits invalidate caches', () => {
     const { manager } = setup();
-    const ids = { MTG: 'game-mtg' };
+    const ids = { MTG: CUSTOM };
     manager.setTagIcons(ids, { Games: '🎲' });
-    assert.match(manager.tagCacheKey('MTG'), /game-mtg/);
+    assert.match(manager.tagCacheKey('MTG'), new RegExp(CUSTOM));
     assert.match(manager.tagCacheKey('Games'), /noto-1f3b2/);
     assert.match(manager.tagCacheKey('mtg'), /noto-1f4c5/);
-    const old = manager.tagCacheKey('MTG'); ids.MTG = 'bingo';
+    const old = manager.tagCacheKey('MTG'); ids.MTG = CUSTOM_2;
     assert.notEqual(manager.tagCacheKey('MTG'), old);
 });
 test('failed assets use embedded fallback; concurrent requests share one decode', async () => {
@@ -53,7 +66,7 @@ test('failed assets use embedded fallback; concurrent requests share one decode'
         TagColorManager: { extractColorFromPixels: () => '#123456' },
         document: { createElement: () => ({ getContext: () => ({ drawImage() {}, putImageData() {}, getImageData: () => ({ data: new Uint8Array(4) }) }) }) }
     });
-    const descriptor = manager.resolve({ icon_id: 'game-go' });
+    const descriptor = manager.resolve({ icon_id: CUSTOM });
     const first = manager.prepare(descriptor), second = manager.prepare(descriptor);
     assert.equal(first, second); assert.equal(requests.length, 1);
     requests[0].onerror();
@@ -104,14 +117,14 @@ test('map sprites composite a tinted disc under the artwork without polluting th
         TagColorManager: { extractColorFromPixels: pixels => { extracted.push(pixels); return '#d02020'; } },
         document: { createElement: () => ({ getContext: () => ctx }) }
     });
-    const descriptor = manager.resolve({ icon_id: 'game-go' });
+    const descriptor = manager.resolve({ icon_id: CUSTOM });
     const promise = manager.prepare(descriptor, 'dark', true, 'Social');
     assert.equal(manager.prepare(descriptor, 'dark', true, 'Social'), promise);
     requests[0].onload();
     const result = await promise;
     const disc = manager.discColors('Social', 'dark');
     assert.equal(result.accent, '#d02020');
-    assert.equal(manager.getColor({ icon_id: 'game-go' }, 'dark'), '#d02020');
+    assert.equal(manager.getColor({ icon_id: CUSTOM }, 'dark'), '#d02020');
     assert.equal(extracted.length, 1);
     assert.deepEqual(ops.map(op => op[0]), ['drawImage', 'getImageData', 'beginPath', 'arc', 'stroke', 'beginPath', 'arc', 'fill', 'getImageData']);
     assert.deepEqual(ops[0].slice(1), [28, 20, 38, 38], 'artwork keeps an 11px margin inside the 60px disc');
@@ -158,7 +171,7 @@ test('fractional device pixel ratios get a whole-pixel sprite matching the slot'
         TagColorManager: { extractColorFromPixels: () => '#d02020' },
         document: { createElement: () => { const canvas = { getContext: () => ctx }; canvases.push(canvas); return canvas; } }
     });
-    const promise = manager.prepare(manager.resolve({ icon_id: 'game-go' }), 'dark', true, 'Social');
+    const promise = manager.prepare(manager.resolve({ icon_id: CUSTOM }), 'dark', true, 'Social');
     requests[0].onload();
     const { pixels } = await promise;
     const slot = manager.mapSpriteSize(false, 1.1);

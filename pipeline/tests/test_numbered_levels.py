@@ -32,7 +32,7 @@ class NumberedLevelTests(unittest.TestCase):
                       'Level 1 (and 2)', 'Level 1+', 'Level 1 and up', 'Level 1 & above',
                       'Level 1 / II', 'Level 1 and II', 'Level 1 through III',
                       'Level 1 & Level II', 'Level 1 and higher',
-                      'Level 1.5', 'Level 1A']:
+                      'Level 1.25', 'Level 1A']:
             with self.subTest(label=label):
                 self.assertIsNone(merger._explicit_numbered_level('Swing ' + label))
                 self.assertFalse(merger._numbered_levels_differ('Swing ' + label, 'Swing Level 3'))

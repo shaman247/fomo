@@ -165,6 +165,8 @@ class IconPolicyTests(unittest.TestCase):
                               ({'opportunity_review_version': 0}, False)]:
             info = metadata(row)
             del info['tag_enrichment']
+            if 'catalog_revision' in change:
+                del info['catalog_scope']  # an unknown revision with no scope of its own
             info.update(change)
             legacy = dict(row, evidence_json=json.dumps(info))
             with patch('event_icon_review.fetch_review_events', return_value=[copy.deepcopy(EVENT)]), \
@@ -302,9 +304,12 @@ class IconPolicyTests(unittest.TestCase):
                      short_name='Go'),
                 dict(EVENT, tags=['Go', 'Free', 'Midtown', 'Beginner Night', 'Participatory']),
                 dict(EVENT, description='2026-10-20 6pm-8pm \u2014 Room B\n' + EVENT['description']),
-                dict(EVENT, description=reworded)]
+                dict(EVENT, description=reworded),
+                # D24: an added curated tag keeps the reviewed icon question.
+                dict(EVENT, tags=['Go', 'Chess'])]
         different = [dict(EVENT, name='Chess Night'), dict(EVENT, emoji='\u265f\ufe0f'),
-                     dict(EVENT, event_type='Talk'), dict(EVENT, tags=['Go', 'Chess']),
+                     dict(EVENT, event_type='Talk'), dict(EVENT, tags=['Chess']),
+                     dict(EVENT, tags=['Board Games']),
                      dict(EVENT, description='A lecture on the history of East Asian art.'),
                      dict(EVENT, description='No description available.')]
         with patch.object(policy, '_tag_view', view):
@@ -319,6 +324,27 @@ class IconPolicyTests(unittest.TestCase):
                     self.assertTrue(retained_assignment(event, row)['review_required'])
         # Without the hierarchy view, tag differences fall back to exact comparison.
         self.assertFalse(input_matches(dict(EVENT, tags=['Go', 'Free']), row))
+
+    def test_added_tags_keep_review_but_a_refined_parent_requeues(self):
+        """D24: additions alone keep the icon; a child tag that makes a held
+        parent implied (Board Games -> Go) is a refinement and re-queues."""
+        import event_icon_policy as policy
+        view = dict(ancestors={'go': {'Board Games', 'Games'}, 'board games': {'Games'}},
+                    roots={'games'}, curated={'Go', 'Board Games', 'Games', 'Chess', 'Kids'},
+                    places=set())
+        with patch.object(policy, '_tag_view', view):
+            row = self.reviewed()
+            for tags in (['Go', 'Kids'], ['Go', 'Chess', 'Kids']):
+                with self.subTest(added=tags):
+                    event = dict(EVENT, tags=tags)
+                    self.assertTrue(input_matches(event, row) and context_matches(event, row))
+            for tags in (['Kids'], ['Chess', 'Kids']):
+                with self.subTest(removed=tags):
+                    self.assertFalse(input_matches(dict(EVENT, tags=tags), row))
+            parent = self.reviewed(event=dict(EVENT, tags=['Board Games']))
+            self.assertFalse(input_matches(dict(EVENT, tags=['Board Games', 'Go']), parent))
+        # Without the hierarchy view an addition still needs review.
+        self.assertFalse(input_matches(dict(EVENT, tags=['Go', 'Kids']), self.reviewed()))
 
     def test_malformed_baselines_cannot_authorize_enrichment_or_crash(self):
         row = self.reviewed(additions=APPROVED)

@@ -6,10 +6,15 @@ const { buildPacks } = require('./packs.cjs');
 const { gzipSync } = require('node:zlib');
 const root = path.resolve(__dirname, '../..');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+const bare = emoji => emoji.replace(/[\uFE0E\uFE0F]/g, '');
 function buildIcons({ check = false } = {}) {
     const custom = JSON.parse(fs.readFileSync(path.join(__dirname, 'catalog.json')));
     const noto = JSON.parse(fs.readFileSync(path.join(__dirname, 'noto.json')));
-    if (custom.schema_version !== 1 || noto.schema_version !== 1) throw Error('Unsupported icon catalog');
+    // Custom icons drawn with a bundled Noto emoji instead of their own art (id -> emoji).
+    // The catalog keeps the entry, so saved assignments and reviews are unaffected.
+    const substitutions = JSON.parse(fs.readFileSync(path.join(__dirname, 'substitutions.json')));
+    if (custom.schema_version !== 1 || noto.schema_version !== 1 || substitutions.schema_version !== 1) throw Error('Unsupported icon catalog');
+    const substituted = new Map(Object.entries(substitutions.icons));
     const icons = {}, emoji = {};
     const outputs = new Map();
     const artwork = new Map();
@@ -31,6 +36,13 @@ function buildIcons({ check = false } = {}) {
             throw Error(`Invalid PNG: ${entry.id}`);
         }
         if (entry.sha256 && crypto.createHash('sha256').update(bytes).digest('hex') !== entry.sha256) throw Error(`Modified upstream art: ${entry.id}`);
+        if (substituted.has(entry.id)) {
+            // Resolved below, once every Noto entry is known. The source art was still
+            // validated above, so deleting the substitution restores it.
+            if (entry.provider !== 'custom') throw Error(`Only custom icons can be substituted: ${entry.id}`);
+            icons[entry.id] = null;
+            continue;
+        }
         const revision = hash(bytes);
         const url = `images/event-icons/${entry.id}.${revision}${ext}`;
         outputs.set(path.join(root, 'src', url), bytes);
@@ -38,14 +50,23 @@ function buildIcons({ check = false } = {}) {
         if (ext === '.svg') artwork.set(entry.id, { revision, svg: bytes.toString('utf8') });
         if (entry.emoji) emoji[entry.emoji] = entry.id;
     }
+    for (const [id, glyph] of substituted) {
+        const target = typeof glyph === 'string' && emoji[bare(glyph)];
+        if (!Object.hasOwn(icons, id) || icons[id] !== null || !target) throw Error(`Invalid icon substitution: ${id}`);
+        // The same descriptor object: packs, caches and colors key on the Noto icon's own id.
+        icons[id] = icons[target];
+    }
     const fallbackId = emoji['📅'];
     if (!fallbackId) throw Error('Missing fallback artwork');
     const fallback = noto.icons.find(e => e.id === fallbackId);
     const fallbackUrl = 'data:image/svg+xml;base64,' + fs.readFileSync(path.join(__dirname, fallback.source)).toString('base64');
-    const { packs, membership, files } = buildPacks(artwork,
-        JSON.parse(fs.readFileSync(path.join(__dirname, 'packs.json'))));
+    const packConfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'packs.json')));
+    // packs.json keeps listing substituted icons, so restoring one needs no pack edit.
+    const groups = Object.fromEntries(Object.entries(packConfig.groups || {}).map(([group, ids]) =>
+        [group, Array.isArray(ids) ? ids.filter(id => !substituted.has(id)) : ids]));
+    const { packs, membership, files } = buildPacks(artwork, { ...packConfig, groups });
     for (const [url, bytes] of files) outputs.set(path.join(root, 'src', url), bytes);
-    for (const icon of Object.values(icons)) {
+    for (const icon of new Set(Object.values(icons))) {
         if (!membership[icon.id]) continue;
         icon.pack = membership[icon.id];
         icon.gzipBytes = gzipSync(artwork.get(icon.id).svg).length;
@@ -66,7 +87,7 @@ function buildIcons({ check = false } = {}) {
         }
     }
     // Keep old hashes for clients with an older cached bundle.
-    return { icons: Object.keys(icons).length, revision,
+    return { icons: Object.keys(icons).length, substituted: substituted.size, revision,
         packs: Object.keys(packs).length, packedIcons: Object.keys(membership).length,
         startupBytes: files.get(packs.startup.url).length };
 }

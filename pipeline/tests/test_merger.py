@@ -2035,6 +2035,107 @@ class TestSubEventKindVeto(unittest.TestCase):
             'Hamlet', 'Hamlet: A Tragedy in Five Acts'))
 
 
+class TestRehearsalKindVeto(unittest.TestCase):
+    """A concert must not fuse with the donor rehearsal that prepares it.
+
+    The NY Philharmonic calendar lists "Donor Rehearsal: <program>" (one
+    morning, donors only) beside "<program>" (the public concerts) at two
+    different pages. The names differ only by the leading kind phrase, so every
+    name tier matched them: the Bruce Liu concerts of Dec 3-5 sat inside the
+    hidden rehearsal row 267310 from 2026-09-26 to 2026-11-24, and the John
+    Adams concerts fused into 338302 in the very run that repaired the first
+    (cr 146554: ce 1825098 rehearsal, ce 1825099 concerts).
+    """
+
+    WEBSITE = 392
+    CONCERT = 'John Adams & Víkingur Ólafsson'
+    REHEARSAL = 'Donor Rehearsal: John Adams & Víkingur Ólafsson'
+    CONCERT_URL = 'nyphil.org/concerts-tickets/2627/john-adams-and-vikingur-olafsson'
+    REHEARSAL_URL = ('nyphil.org/concerts-tickets/2627/'
+                     'donor-rehearsal-john-adams-and-vikingur-olafsson')
+    CONCERT_SLOTS = {('2027-02-04', '7:30pm'), ('2027-02-05', '11am'),
+                     ('2027-02-06', '7:30pm')}
+    REHEARSAL_SLOTS = {('2027-02-04', '9:45am')}
+
+    def _veto(self, name, url_key, crawl_slots, candidate_name, candidate_url,
+              candidate_slots, roster=None, suppressed=False):
+        candidate = {'id': 338302, 'name': candidate_name,
+                     'website_id': self.WEBSITE, 'suppressed': int(suppressed)}
+        return merger._sibling_listing_veto(
+            name, url_key, self.WEBSITE, crawl_slots, 1825099, candidate,
+            candidate_slots,
+            [(1825098, self.REHEARSAL), (1825099, self.CONCERT)] if roster is None else roster,
+            {(self.WEBSITE, 'nyphil.org/concerts-tickets/event-calendar')},
+            {(self.WEBSITE, self.CONCERT_URL): 1, (self.WEBSITE, self.REHEARSAL_URL): 1},
+            {338302: {candidate_url}},
+        )
+
+    def test_the_name_tiers_fuse_the_pair(self):
+        """Why a veto is needed at all."""
+        self.assertTrue(are_names_similar(self.CONCERT, self.REHEARSAL))
+        self.assertFalse(merger._is_containment_match(self.CONCERT, self.REHEARSAL))
+
+    def test_leading_rehearsal_phrase_is_a_kind(self):
+        self.assertEqual(
+            merger._subevent_kind_extension(self.CONCERT, self.REHEARSAL),
+            'donor rehearsal')
+        self.assertEqual(
+            merger._subevent_kind_extension(
+                'Bruce Liu Performs Tchaikovsky',
+                'Donor Rehearsal: Bruce Liu Performs Tchaikovsky'),
+            'donor rehearsal')
+
+    def test_trailing_rehearsal_phrases_are_kinds(self):
+        self.assertEqual(
+            merger._subevent_kind_extension('La Bohème', 'La Bohème: Open Dress Rehearsal'),
+            'open dress rehearsal')
+        self.assertEqual(
+            merger._subevent_kind_extension('Mahler 5', 'Mahler 5 Open Rehearsal'),
+            'open rehearsal')
+
+    def test_concert_does_not_join_the_rehearsal_row(self):
+        """cr 146554: the rehearsal listing came first and made the row."""
+        self.assertTrue(self._veto(
+            self.CONCERT, self.CONCERT_URL, self.CONCERT_SLOTS,
+            self.REHEARSAL, self.REHEARSAL_URL, self.REHEARSAL_SLOTS))
+
+    def test_concert_does_not_join_a_hidden_rehearsal_row(self):
+        """267310 was suppressed (donors only); later crawls kept feeding it."""
+        self.assertTrue(self._veto(
+            'Bruce Liu Performs Tchaikovsky',
+            'nyphil.org/concerts-tickets/2627/bruce-liu-and-nielsen',
+            {('2026-12-03', '7:30pm'), ('2026-12-04', '2pm'), ('2026-12-05', '7:30pm')},
+            'Donor Rehearsal: Bruce Liu Performs Tchaikovsky',
+            'nyphil.org/concerts-tickets/2627/donor-rehearsal-bruce-liu-performs-tchaikovsky',
+            {('2026-12-03', '9:45am')},
+            roster=[(1825099, 'Bruce Liu Performs Tchaikovsky')], suppressed=True))
+
+    def test_rehearsal_does_not_join_the_concert_row(self):
+        """The other arrival order: the concerts already have their row."""
+        self.assertTrue(self._veto(
+            self.REHEARSAL, self.REHEARSAL_URL, self.REHEARSAL_SLOTS,
+            self.CONCERT, self.CONCERT_URL, self.CONCERT_SLOTS))
+
+    def test_a_shared_slot_keeps_one_listing_together(self):
+        """T still binds: a listing retitled '<show> Open Rehearsal' at the very
+        date and clock of the row it matches is that row."""
+        self.assertFalse(self._veto(
+            self.REHEARSAL, self.REHEARSAL_URL, self.REHEARSAL_SLOTS,
+            self.CONCERT, self.CONCERT_URL, self.REHEARSAL_SLOTS))
+
+    def test_same_page_and_no_sibling_is_a_respelling(self):
+        self.assertFalse(self._veto(
+            self.REHEARSAL, self.CONCERT_URL, self.REHEARSAL_SLOTS,
+            self.CONCERT, self.CONCERT_URL, self.CONCERT_SLOTS,
+            roster=[(1825099, self.REHEARSAL)]))
+
+    def test_bare_rehearsal_is_not_a_kind(self):
+        self.assertIsNone(merger._subevent_kind_extension(
+            'Brooklyn Community Chorus', 'Brooklyn Community Chorus Rehearsal'))
+        self.assertIsNone(merger._subevent_kind_extension(
+            'Streb Extreme Action', 'Streb Extreme Action Open Rehearsals'))
+
+
 class SingleOccasionSignalTests(unittest.TestCase):
     """The name signal that says "this event is ONE occasion".
 

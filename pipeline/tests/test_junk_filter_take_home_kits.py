@@ -345,5 +345,95 @@ class TestRoomSuffixStaysUnfiltered(unittest.TestCase):
             'Historial Society', 'No description available.'))
 
 
+class TestUnqualifiedIdiomNeedsNoCorroboration(unittest.TestCase):
+    """2026-11-27: grab-&-go / take-&-make names fire on any real body.
+
+    NENPL (w6015) LibraryCalendar cards carry only an eligibility line as the
+    body, and two Queens rows only restate the craft; none says kit or pickup.
+    """
+
+    def test_nenpl_take_and_make_eligibility_body(self):
+        # e340809 / e340812.
+        for name, desc in (
+                ('Suncatcher Wind Chime - Take and Make',
+                 'Teens in Grades 6-12. NENPL cardholders only.'),
+                ('Reverse Painted Sunset - Take and Make',
+                 'Teens in Grades 6-12. Open to NENPL cardholders only.')):
+            with self.subTest(name=name):
+                self.assertTrue(is_obvious_non_event(name, desc))
+
+    def test_grab_and_go_craft_restated_in_body(self):
+        # e233001 / e315943.
+        self.assertTrue(is_obvious_non_event(
+            'Grab & Go No Sew Yarn Ghosts',
+            'Make grab & go no-sew yarn ghosts. No registration required.'))
+        self.assertTrue(is_obvious_non_event(
+            'Take & Make: Snowman Bottlecap Picture',
+            'Create a snowman using bottlecaps and embellishments on recycled '
+            'cardboard.'))
+
+    def test_session_veto_still_spares_an_in_library_program(self):
+        # e284540: a Fun Fridays session, not a pickup.
+        self.assertFalse(is_obvious_non_event(
+            'Fun Fridays: Grab & Go Craft',
+            "Grab & Go Craft session of Glen Oaks Library's Fun Fridays "
+            "children's program. Open to all ages."))
+
+    def test_bare_idiom_without_a_body_stays_out(self):
+        self.assertFalse(is_obvious_non_event(
+            'Unicorn Bank - Take and Make', 'No description available.'))
+
+    def test_loose_take_home_verb_phrase_still_needs_its_noun(self):
+        self.assertFalse(is_obvious_non_event(
+            'Build a happy little robot that draws (and take home)',
+            'A paint-and-sip style build night.'))
+
+
+class TestGrabAndGrowSeedKits(unittest.TestCase):
+    """BL113(h) 2026-12-04: BPL's spring seed-kit giveaway is "Grab & GROW".
+
+    e98273 / e115694 / e118551 / e102246 / e143788 (w4, all archived) slipped
+    through because the grab-& family only knew `go`. `grow|create` were added
+    to the corroborated name gate only, so the body must still name a kit or
+    say how to pick it up.
+    """
+
+    def test_grab_and_grow_kits_fire(self):
+        cases = (
+            ('Grab & GROW: Free Wildflower Pollinator Kits!',
+             'Stop by Midwood Library and, while supplies last, get a free '
+             'pollinator grow kit with seeds and pots.'),
+            ('Grab & GROW: Wildflower Kits',
+             'Celebrate spring by picking up free wildflower seeds while '
+             'supplies last at the Dyker Library.'),
+            ('Grab & GrOw Kits: Grow Your Own Plants at Home',
+             'Come grab a kit from Brower Park Library to grow your own seeds '
+             'at home. All materials and instructions provided in the kits.'),
+            ('Grab and Grow: Grow Your Own Plant at Home',
+             "It's time for our first of the month grab & go at Rugby Library; "
+             'available while supplies last.'),
+        )
+        for name, desc in cases:
+            with self.subTest(name=name):
+                self.assertTrue(is_obvious_non_event(name, desc))
+
+    def test_grab_and_create_fires_without_take_home_in_name(self):
+        self.assertTrue(is_obvious_non_event(
+            'Grab & Create: Paper Plate Snowman',
+            'Pick up a craft kit at the children\'s desk while supplies last.'))
+
+    def test_grab_and_grow_needs_body_corroboration(self):
+        # Unlike grab-&-go, grow/create are not in the uncorroborated idiom arm.
+        self.assertFalse(is_obvious_non_event(
+            'Grab & Grow',
+            'A spring gardening afternoon in the courtyard.'))
+
+    def test_grab_and_grow_workshop_is_vetoed(self):
+        self.assertFalse(is_obvious_non_event(
+            'Grab & Grow Seed Starting Workshop',
+            'Learn how to start seeds indoors; every attendee takes home a '
+            'seed kit.'))
+
+
 if __name__ == '__main__':
     unittest.main()

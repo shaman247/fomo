@@ -881,6 +881,77 @@ geotags:
   - "Woodrow"
   - "Woodside"
   - "Yonkers"
+  # 2026-12-02 (due1202 loctags): keyword geo tags parented in geographic_hierarchy.
+  - "Arlington"
+  - "Belle Harbor"
+  - "Bethpage"
+  - "Blauvelt"
+  - "Bridgewater"
+  - "Caldwell"
+  - "Califon"
+  - "Central Park South"
+  - "Cortlandt"
+  - "Crotona Park East"
+  - "Dongan Hills"
+  - "Downtown Jersey City"
+  - "Downtown Stamford"
+  - "Eastport"
+  - "Ellenville"
+  - "Exchange Place"
+  - "Fanwood"
+  - "Garden City South"
+  - "Gardiner"
+  - "Greenburgh"
+  - "Hauppauge"
+  - "Hopewell Junction"
+  - "Journal Square"
+  - "Keyport"
+  - "Kingsbridge Heights"
+  - "LaGrange"
+  - "Lake Grove"
+  - "Lenox Hill"
+  - "Little Falls"
+  - "Manalapan"
+  - "Manchester Township"
+  - "Manhasset"
+  - "Marble Hill"
+  - "McGinley Square"
+  - "Montville"
+  - "Mount Pleasant"
+  - "Muttontown"
+  - "New Egypt"
+  - "Oakland Gardens"
+  - "Perth Amboy"
+  - "Port Jervis"
+  - "Pound Ridge"
+  - "Quogue"
+  - "Raritan"
+  - "Rose Hill"
+  - "Sea Girt"
+  - "Shrewsbury"
+  - "South Village"
+  - "Sparkill"
+  - "Spring Creek"
+  - "Springs"
+  - "Stanfordville"
+  - "Stockade District"
+  - "Sugar Loaf"
+  - "Uptown Kingston"
+  - "Wanaque"
+  - "Wappingers Falls"
+  - "West Long Branch"
+  - "West Point"
+  - "Wharton"
+  - "Whiting"
+  - "Willowbrook"
+  - "Yorktown Heights"
+  # 2026-12-02 (run1202): homonym towns split into region-qualified variants.
+  - "Chester, NY"
+  - "Florida, NY"
+  - "Hampton, NJ"
+  - "Jefferson, NJ"
+  - "Madison, NJ"
+  - "Orange, NJ"
 
 # Geographic coverage area, expressed in postal geography. This is the machine-
 # readable twin of extraction.region_rule above: that string tells Gemini which
@@ -1249,12 +1320,14 @@ geographic_hierarchy:
     Greenwich Village:
     - West Village
     - NoHo
+    - South Village
     West Village:
     - Meatpacking District
     Midtown:
     - Midtown East
     - Midtown West
     - Midtown South
+    - Central Park South
     Midtown East:
     - Murray Hill
     - Sutton Place
@@ -1276,11 +1349,13 @@ geographic_hierarchy:
     - Herald Square
     - Garment District
     - Koreatown
+    - Rose Hill
     Upper Manhattan:
     - Harlem
     - Inwood
     - Washington Heights
     - Morningside Heights
+    - Marble Hill
     Harlem:
     - East Harlem
     West Harlem:
@@ -1305,6 +1380,7 @@ geographic_hierarchy:
     - Far Rockaway
     - Rockaway Beach
     - Rockaway Park
+    - Belle Harbor
     Riverdale:
     - North Riverdale
     - Fieldston
@@ -1312,6 +1388,10 @@ geographic_hierarchy:
     Jersey City:
     - Newport
     - Paulus Hook
+    - Journal Square
+    - McGinley Square
+    - Downtown Jersey City
+    - Exchange Place
     New Jersey:
     - Mercer County
     Bergen County:
@@ -1380,6 +1460,8 @@ geographic_hierarchy:
     - West Caldwell
     - Belleville
     - East Orange
+    - Caldwell
+    - Orange, NJ
     Morris County:
     - Boonton
     - Denville
@@ -1388,6 +1470,10 @@ geographic_hierarchy:
     - Morristown
     - Pompton Plains
     - Whippany
+    - Montville
+    - Wharton
+    - Madison, NJ
+    - Jefferson, NJ
     Passaic County:
     - Totowa
     - Clifton
@@ -1396,6 +1482,8 @@ geographic_hierarchy:
     - Pompton Lakes
     - Wayne
     - Ringwood
+    - Wanaque
+    - Little Falls
     Union County:
     - Clark
     - Elizabeth
@@ -1408,6 +1496,7 @@ geographic_hierarchy:
     - Cranford
     - Berkeley Heights
     - New Providence
+    - Fanwood
     Middlesex County:
     - Edison
     - Metuchen
@@ -1416,14 +1505,19 @@ geographic_hierarchy:
     - South Brunswick
     - South Plainfield
     - Woodbridge
+    - Perth Amboy
     Somerset County:
     - Hillsborough
     - Montgomery, NJ
     - Somerville
     - Watchung
+    - Raritan
+    - Bridgewater
     Hunterdon County:
     - Lambertville
     - Flemington
+    - Califon
+    - Hampton, NJ
     Mercer County:
     - Lawrence Township
     Monmouth County:
@@ -1437,11 +1531,17 @@ geographic_hierarchy:
     - Tinton Falls
     - Holmdel
     - Lincroft
+    - Manalapan
+    - Sea Girt
+    - West Long Branch
+    - Keyport
+    - Shrewsbury
     Ocean County:
     - Toms River
     - Point Pleasant
     - Plumsted
     - Berkeley Township
+    - Manchester Township
     Sussex County:
     - Vernon
     Nassau County:
@@ -1486,6 +1586,10 @@ geographic_hierarchy:
     - Cedarhurst
     - Bayville, NY
     - Woodbury, NY
+    - Manhasset
+    - Bethpage
+    - Muttontown
+    - Garden City South
     Suffolk County:
     - Brookhaven
     - Babylon
@@ -1526,6 +1630,9 @@ geographic_hierarchy:
     - Centereach
     - Lake Ronkonkoma
     - Farmingville
+    - Hauppauge
+    - Lake Grove
+    - Eastport
     Dutchess County:
     - Beacon
     - Hyde Park
@@ -1536,6 +1643,10 @@ geographic_hierarchy:
     - Rhinebeck
     - Staatsburg
     - Tivoli
+    - Wappingers Falls
+    - Hopewell Junction
+    - Stanfordville
+    - LaGrange
     Putnam County:
     - Carmel
     - Cold Spring
@@ -1553,8 +1664,18 @@ geographic_hierarchy:
     - Tuxedo Park
     - Walden
     - Warwick
+    - West Point
+    - Sugar Loaf
+    - Port Jervis
+    - Chester, NY
+    - Florida, NY
     Westchester:
     - Hartsdale
+    - Mount Pleasant
+    - Greenburgh
+    - Cortlandt
+    - Yorktown Heights
+    - Pound Ridge
     Rockland County:
     - Nanuet
     - New City
@@ -1568,6 +1689,8 @@ geographic_hierarchy:
     - Suffern
     - West Nyack
     - Congers
+    - Sparkill
+    - Blauvelt
     Ulster County:
     - Highland
     - Kingston
@@ -1577,6 +1700,8 @@ geographic_hierarchy:
     - Stone Ridge
     - Woodstock
     - West Park
+    - Ellenville
+    - Gardiner
     Columbia County:
     - Ancram
     - Germantown
@@ -1621,6 +1746,7 @@ geographic_hierarchy:
     - Wainscott
     - Water Mill
     - Westhampton Beach
+    - Quogue
     North Fork:
     - Greenport
     - Mattituck
@@ -1629,6 +1755,31 @@ geographic_hierarchy:
     - Baiting Hollow
     Staten Island:
     - Grasmere
+    - Dongan Hills
+    - Willowbrook
+    # 2026-12-02 (due1202 loctags): parents for keyword geo tags found parentless on locations.
+    Manchester Township:
+    - Whiting
+    Plumsted:
+    - New Egypt
+    Kearny:
+    - Arlington
+    Kingston:
+    - Uptown Kingston
+    - Stockade District
+    East Hampton:
+    - Springs
+    Upper East Side:
+    - Lenox Hill
+    Bronx:
+    - Kingsbridge Heights
+    - Crotona Park East
+    Queens:
+    - Oakland Gardens
+    Brooklyn:
+    - Spring Creek
+    Stamford:
+    - Downtown Stamford
   promote:
   - Fort Lee
   - Upper Manhattan
@@ -1646,6 +1797,17 @@ geographic_hierarchy:
   # 2026-11-08: Census-verified township. Bayville NJ (08721) is an unincorporated
   # postal community, not a Census place, so its venues get the township node instead.
   - Berkeley Township
+  # 2026-12-02: homonym town keywords split into region-qualified variants (bare
+  # keyword rows removed): City of Orange NJ (Essex; vs Orange County NY / Orange CT),
+  # Chester NY (Orange County; vs Chester NJ / CT), Madison NJ and Jefferson Township NJ
+  # (Morris; vs Madison CT / Madison Ave), Florida NY (village, Orange County).
+  # Hampton, NJ (Hunterdon) already existed as a keyword and is promoted by its group.
+  # Venues were re-linked by hand (.scratch/run1202/fix-span-geo/homonyms.py).
+  - Orange, NJ
+  - Chester, NY
+  - Madison, NJ
+  - Jefferson, NJ
+  - Florida, NY
   location_tags:
   - location_id: 1211
     expected_name: Weeksville Heritage Center
@@ -1748,11 +1910,96 @@ tag_hierarchy:
       Tournament: [Games]
       Spiritual Music: [Music]
       Jazz Vespers: [Jazz]
+      # 2026-11-20 user ruling (BL16): a Broadway play is not Musical Theater
+      # (Broadway sits under Theater like Off Broadway).
+      Broadway: [Theater]
+      # 2026-11-20 medium-variant ruling (tag-system.md "Medium variants"): a
+      # cross-medium genre splits into "<Tag> / <Film|Theater|Literature>"
+      # variants (families in medium_splits below); single-medium tags re-home.
+      Horror / Film: [Film]
+      Horror / Literature: [Literature]
+      Horror / Theater: [Theater]
+      Mystery / Film: [Film]
+      Mystery / Literature: [Literature]
+      Sci-fi / Film: [Film]
+      Sci-fi / Literature: [Literature]
+      Fantasy / Film: [Film]
+      Fantasy / Literature: [Literature]
+      Thriller / Film: [Film]
+      Thriller / Literature: [Literature]
+      Romance / Film: [Film]
+      Romance / Literature: [Literature]
+      Anime / Film: [Film]
+      Anime / Literature: [Literature]
+      Premiere / Film: [Film]
+      Premiere / Theater: [Theater]
+      Opera: [Music]
+      Opera / Film: [Film, Opera]
+      Opera / Theater: [Theater, Opera]
+      Disney: [Family]
+      Disney / Film: [Film, Disney]
+      Disney / Theater: [Theater, Disney]
+      Repertory: [Film]
+      Matinee: [Film]
+      Crime: [Film]
+      Spoken Word: [Literature]
+      Espionage: [Film]
+      # 2026-11-27 (decisions.md "Cross-medium genre tags", Comedy entry): bare
+      # Comedy is live comedy; comedic films carry Comedy / Film, which sits
+      # under Film only so the Comedy chip holds no screenings. Rom Com is a
+      # film genre (20 of 20 medium-known members are screenings) and re-homes
+      # under the film variant.
+      Comedy / Film: [Film]
+      Rom Com: [Comedy / Film]
+      # 2026-12-04 (decisions.md "Visual-art subject tags"): a tag under one
+      # visual medium must be that medium's own technique, material, movement
+      # or medium-named form (Watercolor, Oil Painting, Landscape Painting,
+      # Handbuilding, Letterpress, Nature Photography). A subject any visual
+      # medium can depict sits under Visual Arts, like Landscape Art and
+      # Botanical Art: still-life photography and portrait drawing are not
+      # Painting. Measured: Still Life 13 live (Painting 8, Drawing 2,
+      # Photography 2), Portraiture 14 (Painting 8, Drawing 3, Photography 2,
+      # Collage 2); no second medium reaches the R3 floor of 5, so no variants.
+      Still Life: [Visual Arts]
+      Portraiture: [Visual Arts]
+      Cityscape: [Visual Arts]
+      Sunset Art: [Visual Arts]
     venue:
       Observation Deck: [Outdoor Venue]
       Indoor Skydiving: [Fitness & Recreation]
   demote:
-    event: [Parks and Rec]
+    # Children first: a tag is demoted only once nothing curated sits under it.
+    event: [Parks and Rec, Body Horror, Supernatural, Vampire, Crime Thriller, Psychological Thriller,
+            Horror, Mystery, Sci-fi, Fantasy, Thriller, Romance, Anime, Premiere]
+  # Medium splits (2026-11-20, pipeline/medium_variants.py): the event's type,
+  # then a co-tag, then the bare tag decides which variant an event carries.
+  medium_splits:
+    Horror: [Film, Literature, Theater]
+    Mystery: [Film, Literature]
+    Sci-fi: [Film, Literature]
+    Fantasy: [Film, Literature]
+    Thriller: [Film, Literature]
+    Romance: [Film, Literature]
+    Anime: [Film, Literature]
+    Premiere: [Film, Theater]
+    Opera: [Film, Theater]
+    Disney: [Film, Theater]
+    Drama: [Film, Theater]
+    Musical: [Film, Theater]
+    Biography: [Film, Literature]
+    # One media root is enough when the bare tag keeps a curated non-media
+    # home: Comedy stays the live-comedy root (2026-11-27).
+    Comedy: [Film]
+  # Event types that are a split tag's own non-media home: they keep the bare
+  # tag and never take a variant from co-tags (stand-up night at a cinema).
+  medium_split_home_types:
+    Comedy: [Comedy Show]
+  # Dated occasions (2026-11-18, pipeline/occasion_tags.py): the tag stays on an
+  # event only while a remaining date falls in the season (MM-DD, inclusive) or
+  # the event's own title names it. Tags are event-level, so a series that
+  # absorbed one themed edition otherwise wore the tag on every later date.
+  occasion_seasons:
+    Halloween: {start: '09-01', end: '11-02', title_terms: [Halloween]}
 
 venue_taxonomy:
   aliases:
@@ -1936,12 +2183,6 @@ venue_taxonomy:
       expected_name: Arlene's Grocery
       add:
       - Music Venue
-      remove: []
-    - location_id: 55
-      expected_name: Astoria World Manor
-      add:
-      - Ballroom
-      - Event Hall
       remove: []
     - location_id: 58
       expected_name: Atolye
@@ -2660,12 +2901,6 @@ venue_taxonomy:
       - Bar
       - Music Venue
       remove: []
-    - location_id: 2660
-      expected_name: ARTSPACE
-      add:
-      - Arts Venue
-      - Performance Space
-      remove: []
     - location_id: 2663
       expected_name: Rumi
       add:
@@ -3257,11 +3492,6 @@ venue_taxonomy:
       expected_name: Guastavino's
       add:
       - Event Hall
-      remove: []
-    - location_id: 6719
-      expected_name: New Lab
-      add:
-      - Office
       remove: []
     - location_id: 6721
       expected_name: Hotel Trades Council
@@ -4422,10 +4652,11 @@ venue_taxonomy:
     - location_id: 12372
       expected_name: 52-16 34th St, Long Island City
       add:
+      - Nightclub
+      remove:
       - attraction
-      remove: []
-      source: https://www.instagram.com/lime_eventsnyc/
-      reason: Reviewed 2026-10-28; the only listing (Lime Events' City of Terror Halloween party on Instagram) gives the bare street address with no venue name or floor, and no tenant or rental listing for 52-16 34th St could be found (neighbouring 52-24 is a one-story warehouse), so it stays a reviewed Other building fallback.
+      source: https://www.eventbrite.com/e/blaque-the-all-black-affair-at-cavali-long-island-city-tickets-2004530839702
+      reason: Re-reviewed 2026-11-25 after the sourced rename to Cavali LIC Event Space; Eventbrite lists "52-16 34th St CAVALI L.I.C EVENT SPACE" for an 11 PM-4 AM party (Nov 27), Lime Events billed its Oct 31 grand opening as LIC's newest nightclub and its Thanksgiving Eve party at Cavalli Nightclub (18+), and Yelp has the business as cavali-long-island-city. A named tenant running promoter club nights, so Nightclub; no dedicated rental-hall use is documented, so not Event Hall. Was a reviewed Other building fallback (2026-10-28) while only the bare address was known.
     - location_id: 12380
       expected_name: Zirka Place
       add:
@@ -4492,6 +4723,132 @@ venue_taxonomy:
       - attraction
       source: https://commercialobserver.com/2025/09/art-studio-erf-world-94-bogart-street-in-brooklyn/
       reason: Reviewed 2026-11-04; ErF World leased 94 Bogart St (corner of Bogart and Ingraham) as "a community for artists that offers studio space, workshops and showcases" (Commercial Observer), the 40+ artist studio collective in its description. Art Studio. The Other membership came only from the merged 1 Ingraham Street fallback (12448), whose BLIND parties use a room in this building.
+    - location_id: 12638
+      expected_name: Union Square Loft
+      add:
+      - Event Hall
+      - Studio
+      remove: []
+      source: https://www.partyslate.com/venues/union-square-loft
+      reason: Reviewed 2026-11-18; fourth-floor loft at 873 Broadway (suite 408) operating since 1994 as a photo/video production studio and hourly rental event space (PartySlate, Tagvenue, Zipcube listings; ~40 seated / 60 standing). Event Hall for the dedicated rental use, Studio for the production studio (same pairing as ZeroSpace 995).
+    - location_id: 12976
+      expected_name: The Conversation Room
+      add:
+      - Performance Space
+      remove:
+      - attraction
+      source: https://amsterdamnews.com/news/2024/10/31/harlem-bomb-shelter-blats-inspriational-words-at-halloween-open-mic/
+      reason: Reviewed 2026-11-18, revised the same day; a named room on Malcolm X Blvd (HarlemOneStop gives 653A) where Harlem Bomb Shelter has held its monthly poetry/music/comedy open mic since at least October 2024 (Amsterdam News) and still in November 2026 (w748). Two years of recurring public performances establish its ongoing use as a Performance Space, even without an operator or rental listing.
+    - location_id: 12978
+      expected_name: The Spot BK
+      add:
+      - attraction
+      remove: []
+      source: https://www.nycacc.org/adoption/events/
+      reason: Reviewed 2026-11-18; the only sources are NYC ACC / Best Friends adoption pop-ups (2024-2026) naming "The Spot BK, 232 Varet St"; no operator, business type or rental listing found, so retained as Other (see other_review).
+    - location_id: 13074
+      expected_name: HAPPYMONDAY Studio
+      add:
+      - Studio
+      - Event Hall
+      remove: []
+      source: https://www.tagvenue.com/us/venues/new-york/18204/happymonday-studio
+      reason: Reviewed 2026-11-18; ground-floor photo/film studio with a cyclorama and drive-in garage at 66 Green St, rented by the hour on Tagvenue and Peerspace for productions and events (50-70 guests). Studio for the production use, Event Hall for the dedicated hourly event rental.
+    - location_id: 13112
+      expected_name: Brooklyn Fete
+      add:
+      - Event Hall
+      remove: []
+      source: https://www.tagvenue.com/us/venues/new-york/18717/brooklyn-fete-events-nostrand-ave
+      reason: Reviewed 2026-11-18; dedicated hourly-rental party venue (indoor room + outdoor deck, ~60-80 guests) listed on Tagvenue, Eventective and WeddingWire for showers, weddings and celebrations; the operator also runs a Knickerbocker Ave location. Event Hall.
+    - location_id: 13124
+      expected_name: Classic Soho Loft
+      add:
+      - Event Hall
+      remove: []
+      source: https://www.tagvenue.com/us/venues/new-york/60152/classic-soho-loft
+      reason: Reviewed 2026-11-18; fifth-floor walk-up loft at 269 Canal St listed on Tagvenue as an hourly event / content-creation rental (30 seated, 100 standing, 4-hour minimum). Dedicated rental use, so Event Hall.
+    - location_id: 13165
+      expected_name: The Squadron NYC
+      add:
+      - attraction
+      remove: []
+      source: https://tribecacitizen.com/?p=184603
+      reason: Reviewed 2026-11-18; F-35 flight-simulator leadership-training facility (18 simulators) on the 10th floor of 7 World Trade Center that also sells simulator experiences to individuals (Tribeca Citizen, Time Out). A rare venue type with no suitable existing category, so Other is the precise classification (see other_review).
+    - location_id: 13185
+      expected_name: DeCicco & Sons Sleepy Hollow
+      add:
+      - Shop
+      - Bar
+      - Event Hall
+      remove: []
+      source: https://thebcw.org/news/decicco-sons-celebrates-grand-opening-of-highly-anticipated-sleepy-hollow-location/
+      reason: Reviewed 2026-11-18; 50,000 sq ft specialty grocery at 1 Legend Dr, Edge-on-Hudson (opened March 2025), with a second-floor bar and patio and a dedicated 5,000 sq ft event space with its own kitchen (BCW; River Journal, News12). Shop for the grocery, Bar for the riverfront bar, Event Hall for the dedicated event space.
+    - location_id: 6471
+      expected_name: The Maxwell Hotel Tribeca
+      add:
+      - Lounge
+      remove:
+      - Hotel
+      source: https://tribecacitizen.com/2025/03/04/catching-up-with-new-kids-maxwell-social-club/
+      reason: Reviewed 2026-11-20 (BL100); a private members club and event venue on the ground floor of 135 Watts St / 451 Washington St, not a hotel (Tribeca Citizen 2025, TheKnot, Vendry). Lounge, not Hotel.
+    - location_id: 5759
+      expected_name: Nosh @ The Courtyard Marriott
+      add:
+      - Hotel
+      remove: []
+      source: https://www.marriott.com/en-us/hotels/nycmd-courtyard-new-york-manhattan-times-square/overview
+      reason: Reviewed 2026-11-20 (BL100); 114 W 40th St is the Courtyard by Marriott New York Manhattan/Times Square, and Nosh is its in-house bistro. Hotel.
+    - location_id: 13342
+      expected_name: Bay Ridge Manor
+      add:
+      - Event Hall
+      remove: []
+      source: https://www.herecomestheguide.com/new-york/wedding-venues/bay-ridge-manor
+      reason: Reviewed 2026-11-25; family-run banquet and catering hall at 476 76th St booked for weddings and private parties (Here Comes the Guide, PartySlate, Eventective; city Catering Establishment licence). Dedicated rental hall use, so Event Hall; the Borough President's Narcan training is a one-off booking.
+    - location_id: 13359
+      expected_name: 102 Franklin
+      add:
+      - Event Hall
+      - Studio
+      remove: []
+      source: https://venues.tripleseat.com/venues/new-york/102-franklin-street
+      reason: Reviewed 2026-11-25; an 1894 Tribeca loft floor rented by the day as a "multidimensional event space" (Tripleseat) and as a studio/production location (Tagvenue "Sprawling Downtown Tribeca Studio And Event Space", Giggster). Rental loft and studio use, so Event Hall + Studio, like 12638 Union Square Loft.
+    - location_id: 13377
+      expected_name: T2 @ Trends LIC
+      add:
+      - Event Hall
+      remove: []
+      source: https://www.tagvenue.com/us/venues/queens/69769/t2-event-space
+      reason: Reviewed 2026-11-25; the event room at the back of the Trends dispensary, 27-25 44th Dr, rented by the hour for private gatherings, pop-ups and workshops (Tagvenue, Peerspace; 150 seated / 175 standing). Dedicated rental use, so Event Hall; the occasional comedy night does not make it a comedy club.
+    - location_id: 13249
+      expected_name: ArtHouse NYC
+      add:
+      - attraction
+      remove: []
+      source: https://www.meetup.com/queer-partner-dance-nyc/events/317349169/
+      reason: Reviewed 2026-11-25; the only source (Queer Partner Dance NYC's monthly milonga on Meetup) gives the name and 1138 Eastern Pkwy with "our beautiful space in the heart of Brooklyn", and no listing, operator or venue type for ArtHouse NYC at that address could be found, so it stays a reviewed Other fallback.
+    - location_id: 13597
+      expected_name: B1 Studios
+      add:
+      - attraction
+      remove: []
+      source: https://www.guttenbergarts.org/eventscalendar/2026/12/3/mosh-for-art-3
+      reason: Reviewed 2026-11-25; known only from Guttenberg Arts' "Mosh for Art 3 @ B1 Studios" fundraiser (the page body prints Guttenberg Arts' own 6903 Jackson St address); the only listing for 72 68th St is a commercial space for lease with no tenant named, so the type (rehearsal, art or DIY studio) is not established and it stays a reviewed Other fallback.
+    - location_id: 13662
+      expected_name: Queen One
+      add:
+      - Office
+      remove: []
+      source: https://www.governor.ny.gov/news/governor-hochul-celebrates-grand-opening-queen-ones-new-headquarters-brooklyn-rise-and-fly
+      reason: Reviewed 2026-12-02; Queen One's global headquarters, the ~30,000 sq ft "Rise and Fly Vision Centre" on the 6th floor of the 25 Kent Ave office building (Governor's office, News12 Brooklyn), fitted out like a gallery and used for workshops, art classes and community programming; LocalWineEvents lists a ticketed murder-mystery dinner there with "Venue Queen One". A corporate office that hosts its own programming, so Office (like 6538 Newlab); not a rental hall, and Community Space would add a Community Center ancestor it does not have.
+    - location_id: 13383
+      expected_name: SHU Community Theatre
+      add:
+      - Performance Space
+      remove: []
+      source: https://www.sacredheart.edu/news-room/news-listing/shu-community-theatre-celebrates-grand-opening-weekend/index.php
+      reason: Reviewed 2026-12-02; Sacred Heart University's restored 1920s downtown Fairfield movie house (about 400 seats) programs live concerts (Songkick lists Corinne Bailey Rae, Shawn Colvin, Josh Ritter) and stand-up comedy (Gary Gulman, Maria Bamford) alongside classic-film screenings, as SHU's opening announcement describes. Performance Space for the live programming, kept beside Cinema for the screenings.
     descriptions:
     - location_id: 2041
       expected_name: Cloud City
@@ -4601,7 +4958,17 @@ venue_taxonomy:
       description: Contemporary art gallery at 169 Bowery, founded in 2013, presenting visual, sound and performance art.
         With the nonprofit New Ear it runs a concert calendar and the annual New Ear Festival.
       source: https://fridmangallery.com/
+    - location_id: 6471
+      expected_name: The Maxwell Hotel Tribeca
+      expected_description: Boutique hotel in Tribeca with event lounges hosting summit afterparties and networking events.
+      description: Members-only social club (Maxwell Social) on the ground floor of 135 Watts St / 451 Washington St in
+        Tribeca, with bookable event rooms; hosts some ticketed dinners and mixers open to non-members.
+      source: https://tribecacitizen.com/2025/03/04/catching-up-with-new-kids-maxwell-social-club/
     names:
+    - location_id: 12372
+      expected_name: 52-16 34th St, Long Island City
+      name: Cavali LIC Event Space
+      source: https://www.eventbrite.com/e/blaque-the-all-black-affair-at-cavali-long-island-city-tickets-2004530839702
     - location_id: 2042
       expected_name: New Ear
       name: Fridman Gallery
@@ -4634,6 +5001,14 @@ venue_taxonomy:
       expected_name: Loft at 20 W 23rd St
       name: Loft on 5th
       source: https://luma.com/pobmdisq
+    - location_id: 6471
+      expected_name: The Maxwell Hotel Tribeca
+      name: Maxwell Social
+      source: https://tribecacitizen.com/2025/03/04/catching-up-with-new-kids-maxwell-social-club/
+    - location_id: 5759
+      expected_name: Nosh @ The Courtyard Marriott
+      name: Courtyard by Marriott New York Manhattan/Times Square
+      source: https://www.marriott.com/en-us/hotels/nycmd-courtyard-new-york-manhattan-times-square/overview
     other_review:
       tag: attraction
       reviewed_on: '2026-09-09'
@@ -4671,7 +5046,11 @@ venue_taxonomy:
           (Reading Club on Confucius's Analects, https://luma.com/g4nnckfw) — same "Reign" label and bare address, no
           floor; retained. Rechecked 2026-10-28 for new active events 306770 (https://luma.com/jivp4rhe) and 306772
           (https://luma.com/nai4ml94), New York Philosophy Club sessions — same unlabelled "Reign" and bare address, no
-          floor; retained.
+          floor; retained. Rechecked 2026-11-18 for new active event 326356 (The Bhagavad Gita - How to Make
+          Difficult Decisions, https://luma.com/5s7seq3o, New York Philosophical Society) — same unlabelled "Reign" and
+          bare address, no floor; retained. Rechecked 2026-12-02 for new active events 339928
+          (https://luma.com/n5hlq52j) and 339932 (https://luma.com/87yj0fe6), New York Philosophical Society
+          "Reading Club - Death & Loss" sessions — same unlabelled "Reign" and bare address, no floor; retained.
       - location_id: 8353
         expected_name: 224 Buffalo Ave
         reason: Reviewed stored events and available sources; the specific tenant or ongoing venue use is not established
@@ -4721,7 +5100,8 @@ venue_taxonomy:
           2026-11-11 for active event 311022 (Underground Overground comedy taping, comedyuo.com) — it names "Union
           Square Loft 873 Broadway, suite 201", but listings put Union Square Loft at suite 408 and Union Square Kitchen at suite 201,
           and both are separate rental tenants with no location row ("Union Square Loft" is an alias on this fallback);
-          retained pending a dedicated tenant location.
+          retained pending a dedicated tenant location. Rechecked 2026-11-18 — dedicated location 12638 Union Square Loft (suite 408) now
+          exists and 311022 has moved to it; active events 309396 and 272945 unchanged (no tenant/floor), retained.
       - location_id: 2709
         expected_name: Grand Prospect Hall
         reason: Demolished historical venue with no active events; do not label it as an operating rental hall.
@@ -4756,10 +5136,6 @@ venue_taxonomy:
           for active event 311115 (After Hours Club art + meditation workshops, sweatpals.com) — SweatPals names only
           "Bon Studio, North 8th Street, Brooklyn" with no street number, and no business of that name on N 8th St could
           be found, so the building fallback is retained.
-      - location_id: 12372
-        expected_name: 52-16 34th St, Long Island City
-        reason: Reviewed 2026-10-28; the only listing (Lime Events' Halloween party on Instagram) gives the bare street
-          address, and no tenant, floor or ongoing venue use could be found.
       - location_id: 12380
         expected_name: Zirka Place
         reason: Reviewed 2026-10-28; a named but undocumented second-floor space at 32 W 28th St (Partiful lists only the
@@ -4769,8 +5145,24 @@ venue_taxonomy:
         reason: Reviewed 2026-10-28; a seasonal haunted attraction with escape rooms at 105 W Dewey Ave, Wharton NJ
           (https://www.thescarefactor.com/13th-hour-haunted-house-review-2018). A rare venue type with no suitable
           existing category, so Other is the precise classification.
+      - location_id: 12978
+        expected_name: The Spot BK
+        reason: Reviewed 2026-11-18; the only sources are NYC ACC / Best Friends adoption pop-ups (https://www.nycacc.org/adoption/events/) naming "The Spot BK, 232 Varet St" with no operator, floor or rental listing; ongoing venue use not established.
+      - location_id: 13165
+        expected_name: The Squadron NYC
+        reason: Reviewed 2026-11-18; F-35 flight-simulator leadership-training facility at 7 World Trade Center, 10th floor (https://tribecacitizen.com/?p=184603). A rare venue type with no suitable existing category, so Other is the precise classification.
       - location_id: 845
         expected_name: 45 S 3rd St (former Freehold)
         reason: Reviewed 2026-11-11; Freehold closed in 2024 and no new tenant, trading name or rental listing for the
           building was found; the only recent event's source (BPS, Nov 8) now gives 247 S 1st St, so the reuse is
           unconfirmed. Kept as an address fallback.
+      - location_id: 13249
+        expected_name: ArtHouse NYC
+        reason: Reviewed 2026-11-25; named only by Queer Partner Dance NYC's monthly milonga on Meetup
+          (https://www.meetup.com/queer-partner-dance-nyc/events/317349169/), with no listing, operator or venue type
+          for 1138 Eastern Pkwy; ongoing venue use is not established well enough for a narrower category.
+      - location_id: 13597
+        expected_name: B1 Studios
+        reason: Reviewed 2026-11-25; named only in Guttenberg Arts' "Mosh for Art 3 @ B1 Studios" fundraiser listing
+          (https://www.guttenbergarts.org/eventscalendar/2026/12/3/mosh-for-art-3); 72 68th St appears only as a
+          commercial space for lease, so the studio's type is not established.

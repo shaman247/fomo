@@ -53,6 +53,23 @@ class TestMonthAndYearPlaceholders(unittest.TestCase):
         self.assertEqual(out, f"https://x/{self.nxt.strftime('%B').lower()}")
 
 
+class TestMonthOffsetPlaceholders(unittest.TestCase):
+    """`{{month_num+N}}` / `{{month_year+N}}`: the month N months ahead (BL115, the
+    eCatholic aggregateStream feed for a third month)."""
+
+    def test_offset_roll_over(self):
+        now = dt.datetime.now()
+        for n in (0, 1, 2, 11, 12, 14):
+            with self.subTest(n=n):
+                y, m0 = divmod(now.month - 1 + n, 12)
+                out = resolve_url_templates(f'https://x/?m={{{{month_year+{n}}}}}-{{{{month_num+{n}}}}}-01')
+                self.assertEqual(out, f'https://x/?m={now.year + y}-{m0 + 1:02d}-01')
+
+    def test_plus_one_matches_next_month(self):
+        self.assertEqual(resolve_url_templates('{{month_year+1}}-{{month_num+1}}'),
+                         resolve_url_templates('{{next_month_year}}-{{next_month_num}}'))
+
+
 class TestDatePlaceholders(unittest.TestCase):
 
     def test_iso_date_and_offset(self):
@@ -77,7 +94,7 @@ class TestNoPlaceholderIsLeftBehind(unittest.TestCase):
     def test_every_documented_placeholder_resolves(self):
         url = ('https://x/{{month}}/{{month_num}}/{{year}}/{{next_month}}/'
                '{{next_month_num}}/{{next_month_year}}/{{date}}/{{date+3}}/'
-               '{{mdy}}/{{mdy+10}}')
+               '{{mdy}}/{{mdy+10}}/{{month_num+2}}/{{month_year+2}}')
         out = resolve_url_templates(url)
         self.assertNotIn('{{', out, f'unresolved placeholder left in {out!r}')
         self.assertNotIn('}}', out)

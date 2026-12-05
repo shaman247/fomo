@@ -100,18 +100,30 @@ B) Archival warnings from the log:
 ./venv/bin/python <<'EOF'
 import re
 with open('/tmp/pipeline_run.log') as f: log = f.read()
-# NOTE: main.py prefixes every line with a "[HH:MM:SS] " timestamp, so each line break must
-# tolerate an optional timestamp before the leading whitespace. Without TS, this silently
-# matches nothing and the whole archival-warning arm looks clean (seen 2026-07-18).
-TS = r'(?:\[\d\d:\d\d:\d\d\]\s*)?'
-pat = re.compile(
-    r'Archived (\d+) outdated event\(s\) from (.+?)\n'
-# NOTE (2026-09-29): merger now prints "N current/upcoming event(s) archived" — the optional group keeps both wordings matching.
-    + TS + r'\s*⚠️\s+WARNING:\s+(\d+) (?:current/)?upcoming event\(s\) archived[^\n]*\n'
-    r'((?:' + TS + r'\s*- Event \d+:.*\n)+)', re.M)
-for m in pat.finditer(log):
-    eids = re.findall(r'Event (\d+):', m.group(4))
-    print(f"  upcoming={int(m.group(3)):3}  {m.group(2).strip()}  events={eids}")
+# Line-based, not one multi-line regex: crawl4ai's own [FETCH]/[SCRAPE] lines (no "[HH:MM:SS]"
+# prefix) can land INSIDE a warning block and split it (ISHTA 321643, run1203 log 9067-9781).
+# Only main.py lines carry the timestamp, so un-timestamped lines are skipped, and every
+# "- Event N:" line belongs to the latest WARNING header until the next "Archived" line.
+# The site printed is the PRECEDING "Archived ... from <site>" line; confirm by events.website_id.
+TS = re.compile(r'^\[\d\d:\d\d:\d\d\]\s*')
+ARCHIVED = re.compile(r'Archived (\d+) outdated event\(s\) from (.+)$')
+WARN = re.compile(r'⚠️\s+WARNING:\s+(\d+) (?:current/)?upcoming event\(s\) archived')
+EVENT = re.compile(r'^\s*- Event (\d+):')
+blocks, site, cur = [], None, None
+for line in log.splitlines():
+    if not TS.match(line):
+        continue
+    body = TS.sub('', line)
+    if (m := ARCHIVED.search(body)):
+        site, cur = m.group(2).strip(), None
+    elif (m := WARN.search(body)):
+        cur = dict(site=site, upcoming=int(m.group(1)), eids=[]); blocks.append(cur)
+    elif (m := EVENT.match(body)) and cur is not None:
+        cur['eids'].append(m.group(1))
+for b in blocks:
+    flag = '' if len(b['eids']) == b['upcoming'] else '  (event lines != count: read the log)'
+    print(f"  upcoming={b['upcoming']:3}  {b['site']}  events={b['eids']}{flag}")
+print(len(blocks), 'blocks,', sum(len(b['eids']) for b in blocks), 'events')
 EOF
 ```
 

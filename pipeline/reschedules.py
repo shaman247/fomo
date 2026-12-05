@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from occurrence_times import standardize_time
 from schedule_change_evidence import changes as explicit_schedule_changes, identity_name
+from source_rows import ORDER_COLUMNS, in_source_order, placeholders, source_ce_ids
 
 # A standalone statement keeps a sibling's or historical anecdote's reschedule
 # out of scope. Deliberately do not infer cancellations from omitted dates.
@@ -184,15 +185,16 @@ def reconcile_reschedules(cursor, event_id, crawl_event_id, existing, incoming):
     if not row:
         return existing, incoming
     event = dict(zip(('name', 'location_id', 'suppressed'), row))
-    cursor.execute('''SELECT ce.id,ce.name,ce.description,ce.location_id,
+    # Source ids first, then a primary-key IN list (see source_rows: the one-statement
+    # `ce.id=%s OR ce.id IN (SELECT ...)` scanned every crawl_event, 2-3 s a call).
+    source_ids = source_ce_ids(cursor, event_id, crawl_event_id)
+    cursor.execute(f'''SELECT {ORDER_COLUMNS}, ce.id,ce.name,ce.description,ce.location_id,
         cr.website_id,cr.crawled_at,co.start_date,co.start_time,co.end_date,co.end_time
         FROM crawl_events ce JOIN crawl_results cr ON cr.id=ce.crawl_result_id
         JOIN crawl_event_occurrences co ON co.crawl_event_id=ce.id
-        WHERE ce.id=%s OR ce.id IN
-            (SELECT crawl_event_id FROM event_sources WHERE event_id=%s)''',
-                   (crawl_event_id, event_id))
+        WHERE ce.id IN ({placeholders(source_ids)})''', tuple(source_ids))
     sources = {}
-    for source_id, name, description, location, website, crawled, *occ in cursor.fetchall():
+    for source_id, name, description, location, website, crawled, *occ in in_source_order(cursor.fetchall()):
         source = sources.setdefault(source_id, dict(id=source_id, name=name,
             description=description, location_id=location, website_id=website,
             crawled_at=crawled, occurrences=[]))

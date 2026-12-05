@@ -42,3 +42,23 @@ class RefreshTests(unittest.TestCase):
   c=Mock()
   for raw in ['bad','null','{}',json.dumps({'session_details':[],'description':'text'})]:self.assertFalse(refresh_source_session_details(c,1,2,raw))
   c.execute.assert_not_called()
+class SublocationOverflowTests(unittest.TestCase):
+ """2026-11-25: two Pace sessions with long room lists joined past VARCHAR(255) and aborted the merge (MySQL 1406)."""
+ def test_joined_room_label_over_255_chars_reads_varies_by_session(self):
+  from session_details import MANY_ROOMS
+  long_a='Environmental Classroom, Kessel Gottesman Room, Kessel Butcher Suite, Room 204, Kessel Gottesman Patio, Kessel Multipurpose Room, Kessel Student Center Lobby, Kessel Ballroom A, Kessel Ballroom B, Kessel Ballroom C'
+  long_b=long_a.replace('Ballroom','Hall')
+  self.assertGreater(len(long_a+' / '+long_b),255)
+  row=lambda day,room,url:dict(name='SBCC Day',location='Pace',location_id=1,sublocation=room,description='Educators day.',start_date=day,start_time='9am',end_time='3pm',url='https://example.org/e/'+url)
+  e,=group_event_occurrences([row('2027-01-15',long_a,'1'),row('2027-01-29',long_b,'2')])
+  self.assertEqual(e['sublocation'],MANY_ROOMS)
+ def test_refresh_writes_varies_by_session_for_an_already_stored_overlong_label(self):
+  from unittest.mock import MagicMock
+  from session_details import MANY_ROOMS
+  c=MagicMock();c.fetchone.return_value=('old',)
+  raw=json.dumps({'session_details':[{},{}],'description':'Educators day.','sublocation':'x'*300})
+  self.assertTrue(refresh_source_session_details(c,1,2,raw))
+  self.assertEqual(c.execute.call_args_list[-1][0][1][1],MANY_ROOMS)
+ def test_short_joined_label_unchanged(self):
+  e,=group_event_occurrences([DetailsTests.row(None),DetailsTests.row(None,'2026-10-14','Leroy Room',url='2')])
+  self.assertEqual(e['sublocation'],'Heron Room / Leroy Room')

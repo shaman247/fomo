@@ -161,7 +161,10 @@ the same schema hash and instructions hash **in the same reviewer context**, use
 `agent_extraction.py read-batch <manifest.json> --work-dir <dir>` (manifest = JSON
 list of request ids or `{request_id, response_path}` objects): it writes one document
 with each shared schema/instructions text once and every packet's header and source,
-so a reviewer makes a few large reads instead of one tool call per packet, and
+so a reviewer makes a few large reads instead of one tool call per packet. Task-text
+lines repeated by most packets of a group (the single-page listing rules) are printed
+once as a `PROMPT LINES Pn` block; a packet marked `prompt_lines=Pn` uses those lines
+plus the lines printed with it, and `--full-prompts` prints every prompt whole.
 `agent_extraction.py submit-batch <manifest.json> [--responses-dir <dir>]` validates
 and saves every response, reporting each rejection (exit 3) instead of stopping at
 the first. The hashed

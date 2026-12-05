@@ -41,6 +41,9 @@ const MapManager = (() => {
         // Cache for restoring after style.load (theme change)
         sourceDataCache: null,
         layersAdded: false,
+        // The MapLibre Style our feature states and custom layers were applied
+        // to (see _ensureLayers).
+        markerStyle: null,
         rankedPlaces: [],
         promotedPlaces: new Set(),
         promotedSignature: null,
@@ -118,7 +121,13 @@ const MapManager = (() => {
     function _ensureLayers() {
         const map = state.mapInstance;
         if (!_styleReady(map) || !map.isStyleLoaded()) return;
-        if (map.getSource('markers')) return; // Already set up
+        if (map.getSource('markers')) {
+            // A WebGL context restore (and MapLibre's worker restart) rebuilds
+            // the style from a snapshot: our source, layers, filters and images
+            // come back, but feature state and custom layers do not (BL79).
+            if (map.style !== state.markerStyle) _restoreAfterSnapshot();
+            return;
+        }
 
         state.layersAdded = false;
         state.promotedSignature = null;
@@ -231,6 +240,7 @@ const MapManager = (() => {
         // per-event label override).
         state.hoverLabelEventSig = null;
         state.layersAdded = true;
+        state.markerStyle = map.style;
 
         // Only promoted emoji have hit targets. Dots are passive density hints;
         // hovering or clicking one must never promote it or open its content.
@@ -240,6 +250,27 @@ const MapManager = (() => {
             paint: { 'circle-radius': Utils.isMobileLayout() ? 12 : 9, 'circle-opacity': 0 }
         });
         _syncDotTheme();
+    }
+
+    /**
+     * Brings a snapshot-restored style back in line with what the manager
+     * tracks. The snapshot is taken when the context goes, so marker data,
+     * hover or popup changes made while the style was gone are missing too.
+     */
+    function _restoreAfterSnapshot() {
+        const map = state.mapInstance;
+        state.markerStyle = map.style;
+        if (state.sourceDataCache) map.getSource('markers').setData(state.sourceDataCache);
+        state.promotedSignature = null;
+        state.symbolSignature = null;
+        if (state.hoveredFeatureId !== null) _setMarkerFeatureState(state.hoveredFeatureId, { hover: true });
+        if (state.activeFeatureId !== null) _setMarkerFeatureState(state.activeFeatureId, { active: true });
+        for (const id of state.accentedFeatureIds) {
+            const accent = state.sourceDataCache?.features[id]?.properties.color;
+            if (accent) _setMarkerFeatureState(id, { accent });
+        }
+        _syncDotTheme(); // the dark-theme density layer is a custom layer
+        _updateHoverFilter(); // also re-promotes and re-filters
     }
 
     function _syncDotTheme() {

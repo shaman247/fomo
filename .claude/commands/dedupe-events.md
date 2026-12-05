@@ -28,7 +28,7 @@ This shows:
 **Multi-branch guard (2026-11-16):** a same-website pair at two of the publisher's own linked branches, each with its own session page and no shared session, is filtered out of the tier as multi-branch, not a duplicate, and `merge_pair` refuses it (`multi_branch_conflict`). If one row is really mis-pinned, re-pin it (address workflow) instead of merging; pass `allow_multi_branch=True` only after checking the live source.
 - **Same film at different cinema branches** sharing a film-info URL — "Obsession (2026)" at Regal Times Square vs Regal New Roc, "Flow" at Alamo Brooklyn vs Staten Island. The film genuinely plays at both; the shared URL is a film page, not a showtime.
 - **A recurring series that visits multiple venues** — "Queens Jazz Trail Concert: …" at Kupferberg vs a different park, a wellness-walk series at two adjacent park entrances.
-- **Umbrella vs specific** — "BRIC Celebrate Brooklyn!" (the festival) vs "Benefit Show: Royel Otis" (one night of it) share a URL but are an umbrella/child relationship, not a dup — handle per the umbrella rules, don't blind-merge.
+- **Umbrella vs specific** — "BRIC Celebrate Brooklyn!" (the festival) vs "Benefit Show: Royel Otis" (one night of it) share a URL but are an umbrella/child relationship, not a dup — handle per the umbrella rules, don't blind-merge. Before dismissing a pair as umbrella/child, check that the umbrella row really holds dates the child lacks: a "run" row that carries only the child's one slot is the same event, not an umbrella (Colored Harvest 284400 / 289496 was dismissed wrongly this way, dismissal 49207).
 
 ### Auto-suppress exact-name duplicates
 

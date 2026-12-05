@@ -24,6 +24,13 @@ Usage:
     python scripts/due_tasks.py --all      # every task with computed state
     python scripts/due_tasks.py --json     # machine-readable due tasks
 Exit code: 0 if any task is due, 1 if none (so callers can branch on it).
+
+Warnings: a task that can never fire as written is reported, in a WARNINGS block
+ahead of the list (or under "warnings" with --json), whatever the mode:
+  - a task block above the first `---` rule (only blocks below it are read);
+  - a Status other than pending or done (only `pending` is ever due);
+  - a pending task whose Due is missing or not a date.
+Warnings do not change the exit code.
 """
 import argparse
 import datetime as dt
@@ -48,14 +55,18 @@ FIELD_RE = re.compile(r"^-\s*(Due|Status|Recur)\s*:\s*(.+?)\s*$", re.IGNORECASE)
 INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
 
 
-def parse_tasks(text):
-    """Return a list of {title, due, status, recur, body, line} task dicts.
+VALID_STATUSES = ("pending", "done")
 
-    Tasks are the `## ` headings BELOW the first `---` horizontal rule (the
-    header/format docs sit above it). Lines inside ``` fenced code blocks are
-    ignored so the format example doesn't get parsed as a real task.
+
+def _scan_blocks(text):
+    """Return every `## ` block outside fenced code as a task dict.
+
+    `above_rule` is True for a block that starts before the first `---`
+    horizontal rule. The header and format docs sit there, and nothing above
+    the rule is scheduled. Lines inside ``` fenced code blocks are ignored so
+    the format example doesn't get parsed as a real task.
     """
-    tasks = []
+    blocks = []
     current = None
     started = False   # have we passed the first `---` rule?
     in_fence = False
@@ -66,17 +77,19 @@ def parse_tasks(text):
             continue
         if in_fence:
             continue
-        if not started:
-            if stripped == "---":
-                started = True
+        if not started and stripped == "---":
+            started = True
+            if current:   # a block never continues across the rule
+                blocks.append(current)
+                current = None
             continue
         if raw.startswith("## "):
             if current:
-                tasks.append(current)
+                blocks.append(current)
             current = {
                 "title": raw[3:].strip(),
                 "due": None, "status": "pending", "recur": "none",
-                "body": [], "line": lineno,
+                "body": [], "line": lineno, "above_rule": not started,
             }
             continue
         if current is None:
@@ -89,8 +102,31 @@ def parse_tasks(text):
         else:
             current["body"].append(raw)
     if current:
-        tasks.append(current)
-    return tasks
+        blocks.append(current)
+    return blocks
+
+
+def parse_tasks(text):
+    """Return a list of {title, due, status, recur, body, line} task dicts.
+
+    Tasks are the `## ` headings BELOW the first `---` horizontal rule (the
+    header/format docs sit above it).
+    """
+    return [{k: v for k, v in b.items() if k != "above_rule"}
+            for b in _scan_blocks(text) if not b["above_rule"]]
+
+
+def skipped_blocks(text):
+    """Return the task-shaped blocks that parse_tasks() does not schedule.
+
+    A block is task-shaped when its `## ` heading carries a `Due` field. One
+    that starts above the first `---` rule (or anywhere in a file that has no
+    rule) is never read. New blocks added "at the top of the file" land there:
+    23 tasks sat unread in scheduled-tasks.md until 2026-11-24, ten of them
+    overdue. The Format section's own example is inside a code fence, so it is
+    not reported.
+    """
+    return [b for b in _scan_blocks(text) if b["above_rule"] and b["due"] is not None]
 
 
 def parse_due(val):
@@ -120,19 +156,38 @@ def main():
 
     today = dt.date.today()
     tasks = []
+    # Everything that can never fire as written, so it is never silent.
+    warnings = []
+
+    def warn(kind, t, problem):
+        warnings.append({
+            "kind": kind, "file": t["file"], "line": t["line"], "title": t["title"],
+            "message": f"{t['file']}:{t['line']} task '{t['title']}' {problem}",
+        })
+
     for p in paths:
         if p in missing:
             continue
         with open(p) as f:
-            for t in parse_tasks(f.read()):
-                t["file"] = os.path.basename(p)
-                tasks.append(t)
+            text = f.read()
+        for t in parse_tasks(text):
+            t["file"] = os.path.basename(p)
+            tasks.append(t)
+        for b in skipped_blocks(text):
+            b["file"] = os.path.basename(p)
+            warn("above_rule", b,
+                 "sits above the first '---' rule and is NOT scheduled; move the block below the rule")
 
     rows = []
     for t in tasks:
         due = parse_due(t["due"])
         status = (t["status"] or "pending").lower()
         is_due = status == "pending" and due is not None and due <= today
+        if status not in VALID_STATUSES:
+            warn("unknown_status", t,
+                 f"has Status {t['status']!r} and will never fire; use pending or done")
+        elif status == "pending" and due is None:
+            warn("malformed_due", t, f"has missing/invalid Due: {t['due']!r}")
         rows.append({
             "title": t["title"],
             "file": t["file"],
@@ -146,12 +201,14 @@ def main():
     selected = rows if args.all else [r for r in rows if r["is_due"]]
 
     if args.json:
-        print(json.dumps({"today": today.isoformat(), "tasks": selected}, indent=2))
+        print(json.dumps({"today": today.isoformat(), "tasks": selected,
+                          "warnings": warnings}, indent=2))
     else:
-        # Warn about unparseable Due dates so they never silently never-fire.
-        bad = [r for r in rows if r["malformed_due"] and r["status"] == "pending"]
-        for r in bad:
-            print(f"  ⚠ task '{r['title']}' has missing/invalid Due: {r['due']!r}", file=sys.stderr)
+        if warnings:
+            print(f"WARNINGS: {len(warnings)} task(s) will not fire as written")
+            for w in warnings:
+                print(f"  ⚠ {w['message']}")
+            print()
         if not selected:
             print(f"No scheduled tasks due as of {today.isoformat()}.")
         else:

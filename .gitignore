@@ -100,6 +100,8 @@ dist/
 !/config/event-icons/catalog.json
 !/config/event-icons/noto.json
 !/config/event-icons/packs.json
+!/config/event-icons/substitutions.json
+!/config/event-icons/catalog-revisions.json
 !/config/event-icons/build.cjs
 !/config/event-icons/packs.cjs
 # Local icon diagnostics (heuristic report + audit); superseded by event_icon_review.py.

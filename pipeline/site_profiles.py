@@ -68,6 +68,12 @@ class SiteProfile:
     max_records_per_chunk: Optional[int] = None
     image_fetch_headers: dict = field(default_factory=dict)  # extra HTTP headers downloading images
     image_host_substrs: tuple = ()      # full-URL substrings selecting image_fetch_headers
+    # A `websites.process_images=1` site whose capture can legitimately carry no
+    # image at all (SAGE w4103: the monthly PDF previews are its only images and
+    # each month's PDFs are uploaded a few days late). With this set, a capture
+    # naming ZERO image URLs is extracted as text instead of failing closed with
+    # "No usable images"; images that are named but fail to download still fail.
+    images_optional: bool = False
 
     # --- platform-wide URL hooks (processor.py / merger.py) ---
     # Unlike the fields above, these are NOT gated by `matches()`: every hook
@@ -292,6 +298,17 @@ def extraction_defaults(urls) -> dict:
                 'max_records_per_chunk': p.max_records_per_chunk,
             }
     return {'max_content_chars': None, 'force_chunked': False, 'max_records_per_chunk': None}
+
+
+def images_optional_for(urls) -> bool:
+    """True when the first matching profile sets `images_optional`."""
+    if isinstance(urls, str) or urls is None:
+        urls = [urls]
+    for u in urls:
+        p = resolve_profile(u)
+        if p:
+            return bool(p.images_optional)
+    return False
 
 
 def max_content_chars_for(base_url, default: int, website_override=None) -> int:

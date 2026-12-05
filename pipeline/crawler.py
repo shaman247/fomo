@@ -5,9 +5,12 @@ Uses Crawl4AI to crawl event websites and store content in the database.
 """
 
 import asyncio
+import contextlib
+import contextvars
 import functools
 import html as html_lib
 import inspect
+import itertools
 import json
 import re
 import time
@@ -358,6 +361,31 @@ def _end_of_listing_urls(urls, succeeded, not_found):
     return accepted
 
 
+
+# --- Future-month template rows not published yet (BL117) ---------------------
+#
+# A `{{next_month}}`-style row points at a calendar page the site publishes on
+# its own schedule. Puzzled Pint (w2604) posts `/events/january-2027/` some time
+# in December, so the Dec 1 crawl 404'd on it and the whole crawl was stored
+# failed although the current month fetched fine. A clear not-found on a row
+# whose template looks ahead a month is "not published yet" - provided some
+# other row of the crawl fetched. Any other failure on such a row (timeout, 5xx,
+# challenge) still fails the crawl as incomplete.
+_FUTURE_MONTH_TOKEN_RE = re.compile(
+    r'\{\{(?:next_month(?:_num|_year)?|month_(?:num|year)\+\d+)\}\}')
+
+
+def _is_future_month_template(raw_url):
+    return bool(raw_url) and bool(_FUTURE_MONTH_TOKEN_RE.search(raw_url))
+
+
+def _unpublished_month_urls(future_month_urls, succeeded, not_found):
+    """Not-found future-month rows, when at least one other row fetched."""
+    if not succeeded:
+        return set()
+    return {url for url in set(not_found) if url in future_month_urls and url not in succeeded}
+
+
 # --- js_code that knows its own capture is incomplete -------------------------
 #
 # A pager js_code loads page 1 normally, then fetches later pages in-page (sync
@@ -558,6 +586,7 @@ def _build_md_generator(filter_threshold, ignore_links):
 
 _DATE_OFFSET_RE = re.compile(r'\{\{date([+-]\d+)?\}\}')
 _MDY_OFFSET_RE = re.compile(r'\{\{mdy([+-]\d+)?\}\}')
+_MONTH_OFFSET_RE = re.compile(r'\{\{month_(num|year)\+(\d+)\}\}')
 
 
 def _order_crawl_urls(urls):
@@ -598,7 +627,12 @@ def resolve_url_templates(url):
         {{next_month}}      - next month name, lowercase
         {{next_month_num}}  - next month, zero-padded number (handles Dec→Jan)
         {{next_month_year}} - year of the next month (handles Dec→Jan rollover)
-        {{date}}            - today's date in ISO format (YYYY-MM-DD)
+        {{month_num+N}} / {{month_year+N}}
+                            - zero-padded number / year of the month N months
+                              ahead (e.g. the eCatholic aggregateStream month
+                              feed for a third month: `/events` already covers
+                              this month and next; BL115 2026-11-27)
+        {{date}}          - today's date in ISO format (YYYY-MM-DD)
         {{date+N}}          - today + N days, ISO format (e.g. {{date+7}})
         {{date-N}}          - today - N days, ISO format
         {{mdy}} / {{mdy+N}} / {{mdy-N}}
@@ -621,6 +655,12 @@ def resolve_url_templates(url):
     }
     for placeholder, value in replacements.items():
         url = url.replace(placeholder, value)
+
+    def _month_ahead(match):
+        year, month0 = divmod(now.month - 1 + int(match.group(2)), 12)
+        return f'{month0 + 1:02d}' if match.group(1) == 'num' else str(now.year + year)
+
+    url = _MONTH_OFFSET_RE.sub(_month_ahead, url)
     url = _DATE_OFFSET_RE.sub(
         lambda m: (today + timedelta(days=int(m.group(1) or 0))).isoformat(),
         url,
@@ -787,6 +827,44 @@ async def run_custom_fetcher(profile, urls):
         _custom_fetches_in_flight -= 1
 
 
+# --- small but trusted plugin captures (BL91) ----------------------------------
+#
+# extractor.MIN_CONTENT_SIZE (500 chars) exists for browser pages that failed
+# to render. A custom fetcher reports `(markdown, n_events)` itself, and one
+# real event can fit in fewer bytes: astoria_masons (w583) returned a single
+# event in < 500 bytes on 2026-11-08, the result was stored as failed and
+# main.py exited 1 for the whole run. The whole-website custom path therefore
+# appends this marker line when a fetcher that reported >= 1 event returned a
+# capture under the floor; the extractor skips its size guard only for a
+# marked capture of a website whose URLs resolve to a custom fetcher.
+# Captures at or above the floor are stored byte-for-byte as before, so no
+# content fingerprint changes. Appended, not prepended: the processor reads a
+# capture's source URL from its leading line.
+PLUGIN_CAPTURE_MARKER = 'FOMO-PLUGIN-CAPTURE'
+SMALL_PLUGIN_CAPTURE_CHARS = 500  # = extractor.MIN_CONTENT_SIZE
+_PLUGIN_CAPTURE_RE = re.compile(
+    r'\n*<!-- ' + PLUGIN_CAPTURE_MARKER + r' events=(\d+) -->\s*\Z')
+
+
+def mark_small_plugin_capture(markdown, n_events):
+    """Append the trusted-plugin marker to a small capture that reported events."""
+    try:
+        count = int(n_events or 0)
+    except (TypeError, ValueError):
+        count = 0
+    if not markdown or count < 1 or len(markdown) >= SMALL_PLUGIN_CAPTURE_CHARS:
+        return markdown
+    return f"{markdown.rstrip()}\n\n<!-- {PLUGIN_CAPTURE_MARKER} events={count} -->\n"
+
+
+def split_plugin_capture_marker(content):
+    """`(content without the marker, reported events)`; events is 0 when unmarked."""
+    match = _PLUGIN_CAPTURE_RE.search(content or '')
+    if not match:
+        return content, 0
+    return content[:match.start()], int(match.group(1))
+
+
 CRAWL_CANCELLED_MESSAGE = (
     'Crawl cancelled before completion (batch aborted by the stall watchdog or '
     'run shutdown); partial capture discarded')
@@ -818,7 +896,112 @@ def create_safe_filename(name, extension=None):
     return safe
 
 
+# One browser context per website (BL121 / BL119 Regal residual).
+#
+# A browser group (get_browser_key) shares one AsyncWebCrawler, and crawl4ai's
+# dedicated-browser path keeps ONE BrowserContext per "config signature"
+# (BrowserManager._make_config_signature: proxy/locale/timezone/geolocation/
+# navigator overrides). Every site in the group has the same signature, so
+# they all shared one context: cookies, localStorage and per-session rate
+# budgets leaked between sites crawled in the same run. hk-cinemas keeps the
+# chosen theatre in localStorage('location'), so two of its theatre pages
+# re-pointed each other; Regal's Cloudflare 429s after ~25 /api calls per
+# browser session, so only the first Regal theatre of a run got later-day
+# showtimes.
+#
+# crawl4ai 0.9.3 has no supported per-crawl isolation for this path:
+# `create_isolated_context` only applies to managed/CDP browsers and still
+# caches by the same signature, and `session_id` pins ONE page, which
+# arun_many (deep crawl / pagination) would then drive concurrently. So the
+# shim below is the one place we reach into BrowserManager: it wraps the
+# signature function of this crawler instance so the signature also carries
+# the current task's site key (a ContextVar, inherited by the tasks arun_many
+# spawns). crawl4ai then allocates, caches and reuses a context per site by
+# itself. With no site key set the signature is unchanged, so callers that
+# never enter site_browser_context behave exactly as before.
+_site_context_key = contextvars.ContextVar('fomo_site_context_key', default=None)
+_site_context_serial = itertools.count(1)
+_SITE_SIGNATURE_MARK = ':site:'
+SITE_CONTEXT_CLOSE_TIMEOUT = 15
+
+
+def _site_context_manager_for(web_crawler):
+    """Return the crawler's BrowserManager with site-keyed signatures installed.
+
+    None when the crawler has no signature-keyed context cache (a test double,
+    or a managed/CDP browser, whose pages all live in one default context).
+    """
+    manager = getattr(getattr(web_crawler, 'crawler_strategy', None), 'browser_manager', None)
+    if manager is None or not hasattr(manager, 'contexts_by_config'):
+        return None
+    if getattr(getattr(manager, 'config', None), 'use_managed_browser', False):
+        return None
+    if not getattr(manager, '_fomo_site_signature', False):
+        original = manager._make_config_signature
+
+        def signature(run_config):
+            base = original(run_config)
+            key = _site_context_key.get()
+            return base if key is None else f'{base}{_SITE_SIGNATURE_MARK}{key}'
+
+        manager._make_config_signature = signature
+        manager._fomo_site_signature = True
+    return manager
+
+
+async def _close_site_contexts(manager, key):
+    """Forget and close every context crawl4ai created under this site key."""
+    suffix = f'{_SITE_SIGNATURE_MARK}{key}'
+    async with manager._contexts_lock:
+        signatures = [sig for sig in manager.contexts_by_config if sig.endswith(suffix)]
+        contexts = [manager.contexts_by_config.pop(sig) for sig in signatures]
+        for sig in signatures:
+            manager._context_refcounts.pop(sig, None)
+            manager._context_last_used.pop(sig, None)
+        for page in [p for p, sig in manager._page_to_sig.items() if sig in signatures]:
+            del manager._page_to_sig[page]
+    for context in contexts:
+        try:
+            # Bounded: after a watchdog SIGKILL the browser is gone and close()
+            # would otherwise wait on a dead connection.
+            await asyncio.wait_for(context.close(), timeout=SITE_CONTEXT_CLOSE_TIMEOUT)
+        except Exception:
+            pass  # A dead/closed browser already dropped the context.
+    return len(contexts)
+
+
+@contextlib.asynccontextmanager
+async def site_browser_context(web_crawler, site_key):
+    """Run the enclosed arun calls in a browser context private to one site.
+
+    Everything awaited inside (all of a site's URLs, its pagination, deep
+    crawl and in-browser retries) shares one fresh context, so cookies and
+    storage persist WITHIN the site as before and never reach another site.
+    The context is closed on exit, which keeps a 300-site run at no more than
+    one live context per worker.
+    """
+    manager = _site_context_manager_for(web_crawler)
+    if manager is None:
+        yield None
+        return
+    # Serial suffix: the same website crawled twice gets two fresh contexts.
+    key = f'{site_key}-{next(_site_context_serial)}'
+    token = _site_context_key.set(key)
+    try:
+        yield key
+    finally:
+        _site_context_key.reset(token)
+        await _close_site_contexts(manager, key)
+
+
 async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
+    """Crawl one website inside its own browser context (site_browser_context)."""
+    async with site_browser_context(crawler, f"w{website.get('id')}"):
+        return await _crawl_website_in_context(
+            crawler, website, cursor, connection, crawl_run_id)
+
+
+async def _crawl_website_in_context(crawler, website, cursor, connection, crawl_run_id):
     """
     Crawl a website and store the content in the database.
 
@@ -878,6 +1061,7 @@ async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
             print(f"  ! {name}: {label} returned 0 events")
             db.update_crawl_result_failed(cursor, connection, crawl_result_id, f"{label} returned 0 events")
             return None
+        md = mark_small_plugin_capture(md, n_events)
         db.update_crawl_result_crawled(cursor, connection, crawl_result_id, md)
         db.update_website_last_crawled(cursor, connection, website['id'])
         print(f"  + {name}: {label} → {n_events} events, {len(md)} bytes")
@@ -892,20 +1076,23 @@ async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
     )
 
     try:
-        # Generate JavaScript code for dynamic content loading
-        # Use custom js_code from database if set, otherwise generate from selector/num_clicks
-        js_code = website.get('js_code') or ""
-        if not js_code:
-            selector = website.get('selector')
-            # No fallback on purpose: `websites.num_clicks` has no column
-            # default, so NULL is the stored state of every site whose selector
-            # was configured without a click count (w729, w947 as of
-            # 2026-09-21), and those sites crawl on the no-click path today.
-            # Clicking a selector that isn't a control throws inside the page
-            # script, so the count stays explicit — set the column to opt in.
-            num_clicks = website.get('num_clicks')
-            if selector and num_clicks:
-                js_code = f"for (let i = 0; i < {num_clicks}; i++) {{await new Promise(resolve => setTimeout(resolve, 1000)); document.querySelector('{selector}').click();}}"
+        # Site-wide fallback script: only the selector/num_clicks click loop.
+        # Custom scripts live on `website_urls.js_code` (per URL, below). The
+        # old site-level `websites.js_code` fallback was never selected by
+        # db._WEBSITES_DUE_SELECT, so it never ran; it was removed on
+        # 2026-11-20 (BL10), the column was dropped the same day, and a
+        # `js_code` key on a caller's website dict is ignored.
+        js_code = ""
+        selector = website.get('selector')
+        # No fallback on purpose: `websites.num_clicks` has no column
+        # default, so NULL is the stored state of every site whose selector
+        # was configured without a click count (w729, w947 as of
+        # 2026-09-21), and those sites crawl on the no-click path today.
+        # Clicking a selector that isn't a control throws inside the page
+        # script, so the count stays explicit — set the column to opt in.
+        num_clicks = website.get('num_clicks')
+        if selector and num_clicks:
+            js_code = f"for (let i = 0; i < {num_clicks}; i++) {{await new Promise(resolve => setTimeout(resolve, 1000)); document.querySelector('{selector}').click();}}"
 
         # Configure deep crawling strategy based on keywords
         keywords = website.get('keywords')
@@ -987,6 +1174,8 @@ async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
         crawl_url_list = []
         succeeded_url_set = set()
         not_found_urls = []
+        # Resolved URLs of rows whose template looks ahead a month (BL117).
+        future_month_urls = set()
 
         async def crawl_urls():
             """Inner function to crawl all URLs, can be wrapped with timeout."""
@@ -1000,6 +1189,9 @@ async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
                     url = resolve_url_templates(url_data)
                     url_js_code = None
                 crawl_url_list.append(url)
+                raw_url = url_data['url'] if isinstance(url_data, dict) else url_data
+                if _is_future_month_template(raw_url):
+                    future_month_urls.add(url)
 
                 # Mixed websites may combine an API calendar with ordinary
                 # browser pages. Honor the custom path per URL as well as the
@@ -1297,6 +1489,12 @@ async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
         for skipped in sorted(end_of_listing):
             print(f"    - End of listing: {skipped} is not found after its earlier "
                   f"pages fetched - skipped, not counted as a failure")
+        unpublished = _unpublished_month_urls(future_month_urls, succeeded_url_set,
+                                              not_found_urls) - end_of_listing
+        for skipped in sorted(unpublished):
+            print(f"    - Not published yet: {skipped} (future-month template) is not "
+                  f"found - skipped, not counted as a failure")
+        end_of_listing = end_of_listing | unpublished
         if succeeded_urls + len(end_of_listing) != len(urls):
             db.update_crawl_result_failed(
                 cursor, connection, crawl_result_id,

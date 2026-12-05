@@ -24,7 +24,25 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
     const activeEntries = () => Object.entries(TagStateManager.getTagStates())
         .filter(([name, state]) => includes(name) && state !== 'unselected');
     const active = name => TagStateManager.getTagState(name) !== 'unselected';
-    const displayName = name => id === 'venue' ? Utils.getTagDisplayName(name) : name;
+    // Homonym variants are named "<Tag> / <Qualifier>" (Horror / Film, Pool /
+    // Billiards). Flat places (button, active list, aria) need both halves, so
+    // they read "Horror (Film)". In the tree a variant drops the half its parent
+    // row already says: "Horror" under Film, but "Film" under Opera, where every
+    // child would otherwise read "Opera".
+    const variantParts = name => {
+        const at = id === 'venue' ? -1 : name.indexOf(' / ');
+        return at === -1 ? null : [name.slice(0, at), name.slice(at + 3)];
+    };
+    const displayName = name => {
+        if (id === 'venue') return Utils.getTagDisplayName(name);
+        const parts = variantParts(name);
+        return parts ? `${parts[0]} (${parts[1]})` : name;
+    };
+    const treeLabel = (name, parent) => {
+        const parts = variantParts(name);
+        if (!parts) return displayName(name);
+        return parent === parts[0] ? parts[1] : parts[0];
+    };
     const compareNames = (a, b) => displayName(a).localeCompare(displayName(b));
 
     function configure(childrenOf, availableNames) {
@@ -40,7 +58,8 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         children = {};
         for (const name of candidates) {
             children[name] = [...new Set(childrenOf[name] || [])]
-                .filter(child => candidates.has(child) && child !== name).sort(compareNames);
+                .filter(child => candidates.has(child) && child !== name)
+                .sort((a, b) => treeLabel(a, name).localeCompare(treeLabel(b, name)) || compareNames(a, b));
         }
         function descend(name, seen = new Set()) {
             if (seen.has(name)) return seen;
@@ -122,14 +141,15 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         if (signature !== lastState) render();
         else sync();
     }
-    function checkbox(name, focusKey = name || 'all') {
+    function checkbox(name, focusKey = name || 'all', text = name ? displayName(name) : `All ${noun}`) {
         const row = document.createElement('label');
         const input = document.createElement('input');
         input.type = 'checkbox';
         input.dataset.focusKey = focusKey;
         if (name) input.dataset.topic = name;
         else input.dataset.allTags = '';
-        row.append(input, document.createTextNode(name ? displayName(name) : `All ${noun}`));
+        row.append(input, document.createTextNode(text));
+        if (name && text !== displayName(name)) input.setAttribute('aria-label', displayName(name));
         const state = name && TagStateManager.getTagState(name);
         if (state === 'required' || state === 'forbidden') {
             const badge = document.createElement('span');
@@ -179,7 +199,7 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
             const heading = document.createElement('div');
             heading.className = 'format-selector-group-heading';
             const nodeKey = JSON.stringify([...path, name]);
-            heading.append(checkbox(name, nodeKey));
+            heading.append(checkbox(name, nodeKey, treeLabel(name, [...path].at(-1))));
             group.append(heading);
             const nextPath = new Set([...path, name]);
             const descendants = children[name].filter(child => !nextPath.has(child) && visible.has(child));
@@ -262,7 +282,8 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         });
         window.addEventListener('resize', () => { if (PopoverSupport.isOpen(panel)) position(); });
     }
-    return { init, configure, updateCounts, count, setSearch, visibleNames, groupState, setTagSelection, clear, label, refresh };
+    return { init, configure, updateCounts, count, setSearch, visibleNames, groupState, setTagSelection, clear, label, refresh,
+        displayName, treeLabel, childrenOf: name => children[name] || [] };
 }
 
 const TagSelector = createTagSelector({ id: 'tag', noun: 'Tags', searchLabel: 'Find a tag',

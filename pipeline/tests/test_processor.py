@@ -252,6 +252,49 @@ class TestExtractStreetAddress(unittest.TestCase):
                 self.assertIsNone(_extract_street_address(input_str))
 
 
+class TestHouseNumberUnitLetter(unittest.TestCase):
+    """"112 A Mont Sec Avenue" is "112A Mont Sec Ave" (run1125 address scan).
+
+    A lone unit letter after the house number joins it, in the strict key, the
+    loose key and the sublocation-redundancy check. Compass points, lettered
+    streets ("1 A St") and "Avenue A" keep their meaning."""
+
+    def test_spaced_and_hyphenated_letter_match_the_joined_form(self):
+        for form in ("112 A Mont Sec Avenue", "112-A Mont Sec Ave", "112A Mont Sec Ave"):
+            with self.subTest(form=form):
+                self.assertEqual(_extract_street_address(form + ", Pocantico Hills, NY"),
+                                 "112a mont sec ave")
+                self.assertEqual(_extract_street_address_loose(form), "112 mont sec ave")
+        self.assertTrue(sublocation_redundant_with_address(
+            "112 A Mont Sec Avenue", "112A Mont Sec Ave, Pocantico Hills, NY 10591"))
+        self.assertTrue(sublocation_redundant_with_address(
+            "112-A Mont Sec Ave", "112 A Mont Sec Avenue, Pocantico Hills, NY 10591"))
+
+    def test_unit_letter_still_separates_strict_keys(self):
+        # The strict key keeps the letter: 112A and 112 are not merged by it.
+        self.assertNotEqual(_extract_street_address("112 A Mont Sec Ave"),
+                            _extract_street_address("112 Mont Sec Ave"))
+
+    def test_letters_that_name_the_street_are_untouched(self):
+        cases = [
+            ("5 E 22nd St", "5 e 22nd st"),        # East, not unit E
+            ("12 W 4th Street", "12 w 4th st"),
+            ("100 N Main St", "100 n main st"),
+            ("1 A St", "1 a st"),                  # lettered street
+            ("40 I Street", "40 i st"),
+            ("112 Avenue A", "112 ave a"),
+            ("8 P T Barnum Square", "8 p t barnum square"),  # initials (loc 7074)
+        ]
+        for input_str, expected in cases:
+            with self.subTest(input=input_str):
+                self.assertEqual(_extract_street_address(input_str), expected)
+        self.assertEqual(_extract_street_address_loose("112 Avenue A"), "112 ave a")
+        self.assertFalse(sublocation_redundant_with_address(
+            "112 Avenue A", "112A Mont Sec Ave, Pocantico Hills, NY 10591"))
+        self.assertFalse(sublocation_redundant_with_address(
+            "1 A St", "1 Main St, New York, NY"))
+
+
 class TestParseCityState(unittest.TestCase):
     def test_parses_city_state_tail(self):
         cases = [

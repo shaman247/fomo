@@ -116,7 +116,7 @@ class TestUntimedSpanCandidates(unittest.TestCase):
             ('2026-10-14', '', '2026-10-15', ''): True,    # 2 calendar days
             ('2026-10-14', '', '2026-10-27', ''): True,    # 14
             ('2026-10-14', '', '2026-10-28', ''): False,   # 15: a run, not sessions
-            ('2026-10-14', '', None, ''): False,           # single untimed day
+            ('2026-10-14', '', None, ''): False,           # single untimed PAST day (upcoming: test_untimed_day_detail_crawl)
             ('2026-10-14', '7pm', '2026-10-18', ''): False,  # already carries a clock
         }
         for row, expected in cases.items():

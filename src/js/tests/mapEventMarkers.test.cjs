@@ -32,6 +32,7 @@ function harness({ reducedMotion = true } = {}) {
         setFeatureState: ({ id }, value) => featureStates.set(id, { ...featureStates.get(id), ...value }),
         setFilter: (id, value) => { filters.set(id, value); filterCalls.push(id); },
         setLayoutProperty: (id, key, value) => layouts.set(key, value),
+        fire() {},
         style: {}
     };
     // Like MapLibre 5.x, every style call dereferences map.style, which context
@@ -46,6 +47,8 @@ function harness({ reducedMotion = true } = {}) {
     }
     const context = vm.createContext({
         window: { devicePixelRatio: 1, matchMedia: () => ({ matches: reducedMotion }) }, innerWidth: 1000, innerHeight: 700,
+        HTMLElement: class {},
+        maplibregl: { Popup: class { on() {} setLngLat() { return this; } setDOMContent() { return this; } addTo() { return this; } remove() {} } },
         performance: { now: () => now },
         setTimeout: (fn, ms) => { timers.set(++nextTimer, fn); return nextTimer; },
         clearTimeout: id => timers.delete(id),
@@ -424,4 +427,55 @@ test('a click before the marker layers return from a theme swap queries only wha
     // A lost style (context loss) is a no-op too.
     h.setStyle(false);
     assert.doesNotThrow(() => h.fire('click', click));
+});
+test('a WebGL context restore re-applies the hover, active and accent states the snapshot drops (BL79)', async () => {
+    const h = harness(), second = '40.8,-74';
+    h.manager.updateMarkerData({ [h.key]: [{ name: 'Painting', icon_id: 'paint' }], [second]: [{ name: 'Music', icon_id: 'music' }] },
+        { ...h.locations, [second]: { name: 'Another venue' } }, new Map());
+    const activeId = h.data().features.findIndex(f => f.properties.locationKey === h.key && f.properties.labelType === 'icon');
+    const hoverId = h.data().features.findIndex(f => f.properties.locationKey === second && f.properties.labelType === 'icon');
+    h.requests[0].done({ pixels: 'paint pixels', accent: '#abcdef' });
+    await Promise.resolve();
+    h.manager.registerPopupCallback(h.key, () => 'popup');
+    h.manager.openPopupAtCoordinates(h.key, [-74, 40.7]);
+    h.manager.highlightLocationByKey(second);
+    const before = new Map(h.featureStates);
+    assert.equal(before.get(activeId).active, true);
+    assert.equal(before.get(hoverId).hover, true);
+    // MapLibre 6.x restores the lost context by rebuilding the style from a
+    // snapshot: same source, layers and filters, but empty feature state.
+    h.featureStates.clear();
+    h.setStyle(true);
+    h.fire('style.load');
+    assert.equal(h.featureStates.get(activeId)?.active, true, 'the open popup stays highlighted');
+    assert.equal(h.featureStates.get(hoverId)?.hover, true, 'the hovered marker stays hidden in the main layer');
+    assert.equal(h.featureStates.get(activeId)?.accent, '#abcdef', 'decoded accents return');
+    for (const id of h.data().features.flatMap((f, i) => f.properties.locationKey === h.key ? [i] : [])) {
+        assert.equal(h.featureStates.get(id)?.active, true, 'label tiers mirror the icon');
+    }
+    // Later idles on the same style do not re-apply anything.
+    h.featureStates.clear();
+    h.fire('idle');
+    assert.equal(h.featureStates.size, 0);
+});
+test('a context restore also catches up on data, hover and popup changes made while the style was gone (BL79)', () => {
+    const h = harness(), second = '40.8,-74';
+    const both = () => h.manager.updateMarkerData({ [h.key]: [{ name: 'Painting' }], [second]: [{ name: 'Music' }] },
+        { ...h.locations, [second]: { name: 'Another venue' } }, new Map());
+    both();
+    h.manager.highlightLocationByKey(second);
+    assert.ok(JSON.stringify(h.filters.get('marker-symbols-hover')).includes(second));
+    // The snapshot is taken here; these changes cannot reach the lost style.
+    h.setStyle(false);
+    h.manager.clearHoverHighlight();
+    h.render([{ name: 'Jazz night' }]);
+    const latest = h.dataUpdates.length;
+    h.featureStates.clear();
+    h.setStyle(true);
+    h.fire('idle');
+    assert.equal(h.dataUpdates.length, latest + 1, 'the restored source gets the current marker data');
+    assert.equal(h.data().features.length, 2);
+    assert.ok(!JSON.stringify(h.filters.get('marker-symbols-hover')).includes(second), 'the cleared hover leaves the hover layer');
+    assert.ok(JSON.stringify(h.filters.get('marker-symbols')).includes(h.key), 'promotion is re-filtered for the current data');
+    assert.equal(h.featureStates.get(0)?.hover, undefined);
 });

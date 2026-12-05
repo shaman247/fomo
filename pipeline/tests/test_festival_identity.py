@@ -101,6 +101,9 @@ class FestivalMatcherTests(unittest.TestCase):
             crawl_event_slots={(r[0], r[1] or '') for r in incoming}, ce_id=1456594,
             event_slots=slots, crawl_result_roster=[], listing_url_keys=set(),
             url_key_name_counts={}, merge_event_url_keys={},
+            capture_claims={}, crawl_result_id=None,
+            _publisher_permalinks=lambda event_id: set(),
+            crawl_event_ranges=[], event_date_ranges={},
             _series_member_veto=lambda existing: None))
         harness = _MatcherHarness(name, schedules, location_id=410, slots=slots)
         original = harness._common_freevars

@@ -43,6 +43,13 @@ PROVENANCE_KEY = 'occurrence_provenance'
 START_AS_OF_CRAWL = 'start_as_of_crawl'
 OPEN_RUN_HORIZON_DAYS = 60  # processor.OPEN_RUN_HORIZON_DAYS is this value
 END_OPEN_RUN_HORIZON = 'end_open_run_horizon'
+# Tags (lower-cased, spaces and hyphens removed) that mark a record as a RUN
+# rather than a one-off occasion. Shared by processor._is_open_ended_run and
+# merger.extend_ongoing_open_run.
+OPEN_RUN_TAGS = frozenset({
+    'exhibition', 'exhibitions', 'exhibit', 'exhibits',
+    'onview', 'onviewnow', 'installation', 'gallery',
+})
 
 # Canonical clocks of the full-day placeholder: 00:00 -> 23:59 / 23:59:59
 # both standardize to these. 12am alone (unknown end) is NOT a placeholder.

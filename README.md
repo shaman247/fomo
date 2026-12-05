@@ -37,8 +37,8 @@ The codebase is **city-agnostic** — NYC is just the default deployment. Every 
 
 - `main.py` Main entry point - orchestrates the complete workflow
 - `crawler.py` Crawls websites using Crawl4AI, stores content in database
-- `extractor.py` Uses Gemini AI to extract structured event data
-  - Requires `GEMINI_API_KEY` environment variable (set in `.env` file)
+- `extractor.py` Prepares extraction prompts, schemas and chunking for the running agent
+  - No model API key is required; `agent_extraction.py` persists the packets and validates the agent's responses
 - `processor.py` Parses extracted data, enriches with location coordinates
 - `merger.py` Deduplicates events into final events table
 - `exporter.py` Generates JSON files for the website (`src/data/`)
@@ -75,7 +75,7 @@ npm run build   # Prod build (minified, content-hashed, full asset copies)
 All data flows through the database (`crawl_runs` → `crawl_results` → `crawl_events` → `events`):
 
 1. **Crawl** → Query `websites` table for due sites, crawl and store in `crawl_results.crawled_content`
-2. **Extract** → Use Gemini AI to extract structured tables, store in `crawl_results.extracted_content`
+2. **Extract** → The running agent extracts structured events from queued packets, stored in `crawl_results.extracted_content`
 3. **Process** → Parse tables, enrich with location data from `locations`, store in `crawl_events`
 4. **Detail crawl** → Visit individual event URLs to fill in missing descriptions/tags/emoji on `crawl_events`
 5. **Merge** → Deduplicate `crawl_events` into final `events` table

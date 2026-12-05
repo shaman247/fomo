@@ -35,6 +35,7 @@ import llm_providers
 import agent_extraction
 from agent_extraction import AgentExtractionPending, AgentExtractionInvalid
 import site_profiles
+import crawler
 from occurrence_times import standardize_time as _standardize_time
 from crawl_body import parse_json_body
 from processor import extract_url_from_content
@@ -130,12 +131,18 @@ class EventOccurrence(BaseModel):
 # reading + book launch, stated only on its flyer) was tagged Music/Concert 🎶
 # because the venue is a "bar and live music venue" (2026-10-09). An empty list
 # falls back to Other and an empty emoji to the venue's emoji downstream.
+#
+# Multi-date rule (2026-11-18): tags are stored per event, so a record that
+# lists a series' dates but is tagged for its next session ("Teen Movie",
+# Oct 29 and Dec 3, tagged Halloween for October's film) put one date's theme
+# on every date. The session with its own theme is a DISTINCT EDITION.
 HASHTAGS_FIELD_DESCRIPTION = (
     "Up to 7 CamelCase tags supported by what the source says or shows about THIS "
     "event (title, own text, flyer). Include a category (Music, Nightlife, Comedy, "
     "Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, "
     "Outdoor, Sports, Games) when that evidence supports one, Free if free, Virtual "
-    "if online, plus granular tags. Family is programming made for children or "
+    "if online, plus granular tags. On a multi-date event each tag must hold for "
+    "every date; one date's theme is not a tag. Family is programming made for children or "
     "families; 'all ages' or 'beginners welcome' alone is AllAges/BeginnerFriendly, "
     "not Family. The venue's usual programming is not evidence; "
     "return [] rather than guess.")
@@ -881,7 +888,7 @@ For EACH event you find in EITHER source, extract:
   - end_time: End time if shown
 - description: Brief description based on the text and image. If neither gives detail beyond the event name, use "No description available." Do NOT fabricate.
 - url: The event's own link if the text gives one, else null
-- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 Rules:
 - {SCHEDULE_EXCEPTIONS_RULE}
@@ -1432,6 +1439,16 @@ _DATE_TOKEN_RE = re.compile(
     re.IGNORECASE)
 
 
+# An ISO datetime ("2026-11-20T09:30:00-05:00") is one listed date, but
+# `_DATE_TOKEN_RE`'s `\b\d{4}-\d{2}-\d{2}\b` needs a word boundary after the
+# day and "24T19" has none, so every ISO datetime counted 0 (BL103, 2026-11-24:
+# the rollout plugin's session lines, so the occurrence budget never split those
+# pages). Counted ONLY by `count_listed_dates`; the shared token pattern also
+# drives paragraph dedupe, chrome-only pruning and card learning, which this
+# change deliberately leaves alone.
+_ISO_DATETIME_RE = re.compile(r'(?<![\w-])\d{4}-\d{2}-\d{2}T\d{2}:\d{2}')
+
+
 def count_date_tokens(text):
     """How many occurrence objects `text` is likely to demand from the model."""
     return len(_DATE_TOKEN_RE.findall(text or ''))
@@ -1453,10 +1470,10 @@ def count_listed_dates(text):
     if not text:
         return 0
     urls = _WINDOW_URL_RE.findall(text)
-    if not urls:
-        return count_date_tokens(text)
-    return (count_date_tokens(_WINDOW_URL_RE.sub(' ', text))
-            + sum(1 for url in urls if _DATE_TOKEN_RE.search(url)))
+    body = _WINDOW_URL_RE.sub(' ', text) if urls else text
+    return (count_date_tokens(body) + len(_ISO_DATETIME_RE.findall(body))
+            + sum(1 for url in urls
+                  if _DATE_TOKEN_RE.search(url) or _ISO_DATETIME_RE.search(url)))
 
 
 def _is_card_detail_heading(lines, idx):
@@ -1593,6 +1610,17 @@ def cap_occurrences_per_chunk(chunks, budget=OCCURRENCE_BUDGET_PER_CHUNK):
 # their 8,495 card records, a title separated from its date fell 818 -> 383
 # (450 fixed, 15 newly cut at a moved boundary) and from its body 18 -> 7.
 # .claude/notes/backlog-bl11-card-boundaries-20261007.md has the cases.
+#
+# BL116 (2026-12-04) widened what reads as a card's date block: a short type or
+# venue label between the dates and the title is crossed (_opening_signatures,
+# _first_dated_card_is_led, _boundary_tail, as _leadin_walk_start already did),
+# times may carry a zone (`11:00AM ET`), dates may be day runs, cross-month
+# ranges or a `Wed  9` badge, and a flush-left single-link line can be the card
+# title (Salmagundi) when dates lead most such lines and they are not one
+# repeated call to action. Replayed on the 1,366 captures over 30K of the 14
+# days to 12-04: 46 pages on 37 sites change, chunks 6,289 -> 6,292, no cap
+# overrun, no source line lost; every changed boundary was read by hand and no
+# title lost its own date (evidence .scratch/backlog-1204/e3-extractor/).
 BOUNDARY_DATE_MAX_GAP = 6000
 BOUNDARY_NAV_LINK_LINES = 3
 BOUNDARY_MIN_LEADIN_DATES = 2
@@ -1602,24 +1630,46 @@ _BC_WEEKDAY = r'(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\.?'
 _BC_MONTH = (r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|'
              r'aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?')
 _BC_DAY = r'\d{1,2}(?:st|nd|rd|th)?'
-_BC_TIME = r'\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)'
+_BC_WEEKDAY_EXACT = (r'(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|'
+                     r'fri(?:day)?|sat(?:urday)?|sun(?:day)?)\.?')
+# A time may carry a US zone (`11:00AM ET`, `7 pm EST`): Center for Jewish
+# History w138 prints every card's time that way, and without it no time line
+# read as a lead-in, so the page learned no card and its cuts fell between a
+# card's date block and its title (BL116, cr148013).
+_BC_TZ = r'(?:\s*(?:[ecmp][sd]?t|e\.t\.))?'
+_BC_TIME = rf'\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm|a\.m\.|p\.m\.){_BC_TZ}'
 _BC_TIME_RANGE = rf'{_BC_TIME}(?:\s*[-–—]\s*{_BC_TIME})?'
+# A run of days in one month: `November 28–29`, `November 27, 28, 29` (Union
+# County w3528 prints a card's dates that way above its type and title).
+_BC_DAY_RUN = rf'{_BC_DAY}(?:\s*[-–—]\s*{_BC_DAY}(?!\d)|(?:,\s*{_BC_DAY}(?!\d))+)?'
 _BOUNDARY_DATE_RE = re.compile(
     rf'(?:{_BC_WEEKDAY}[,\s]+)?'
-    rf'(?:{_BC_MONTH}\s*{_BC_DAY}(?:,?\s*\d{{4}})?'
+    rf'(?:{_BC_MONTH}\s*{_BC_DAY_RUN}(?:,?\s*\d{{4}})?'
     rf'|{_BC_DAY}\s+{_BC_MONTH}(?:,?\s*\d{{4}})?'
     rf'|{_BC_MONTH}\s+\d{{4}}'
     rf'|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?)'
-    rf'(?:\s*(?:at|@|,|-|–|—|·)?\s*(?:{_BC_TIME_RANGE}|multiple times|all day))?',
+    # ... through a day of a later month: Salmagundi's `Jan 5 - Jan 22`.
+    rf'(?:\s*(?:[-–—]|to|through|thru)\s*(?:{_BC_WEEKDAY}[,\s]+)?'
+    rf'{_BC_MONTH}\s*{_BC_DAY}(?:,?\s*\d{{4}})?)?'
+    rf'(?:\s*(?:at|@|,|-|–|—|·)?\s*(?:{_BC_TIME_RANGE}|multiple times|all day))?'
+    # A weekday and a day number alone: the Events Calendar's `Wed  9` day
+    # badge above each list card (LIC Partnership w6535, UCPAC w4095).
+    rf'|{_BC_WEEKDAY_EXACT}\s+\d{{1,2}}',
     re.IGNORECASE)
 _BOUNDARY_TIME_RE = re.compile(
     rf'{_BC_TIME_RANGE}(?:\s+(?:buy|tickets?|rsvp|register|book(?: now)?))*', re.IGNORECASE)
 
 
+# A link target, allowing backslash-escaped characters inside it: crawl4ai
+# writes a link title `"Seth Harris Art \(4\)"` with escaped parentheses
+# (Salmagundi cr148032), and `[^)]*` stopped at the first of them.
+_BC_TARGET = r'\((?:[^)\\]|\\.)*\)'
+
+
 def _boundary_text(line):
     """A line's visible text: images dropped, links reduced to labels, markup gone."""
-    s = re.sub(r'!\[[^\]]*\]\([^)]*\)', ' ', line)
-    s = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', s)
+    s = re.sub(rf'!\[[^\]]*\]{_BC_TARGET}', ' ', line)
+    s = re.sub(rf'\[([^\]]*)\]{_BC_TARGET}', r'\1', s)
     s = re.sub(r'^[ \t]*(?:[*+\-]|\d+\.)[ \t]+', '', s)
     s = re.sub(r'[|*_#>`]', ' ', s)
     return ' '.join(s.split())
@@ -1647,8 +1697,8 @@ def _is_link_only(line):
     """A line of nothing but links: `[View Event Details](…)`, `[Buy](…)`."""
     if '](' not in line:
         return False
-    s = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', line)
-    s = re.sub(r'\[[^\]]*\]\([^)]*\)', '', s)
+    s = re.sub(rf'!\[[^\]]*\]{_BC_TARGET}', '', line)
+    s = re.sub(rf'\[[^\]]*\]{_BC_TARGET}', '', s)
     return not re.sub(r'[\s|*_#>`\-]', '', s)
 
 
@@ -1657,9 +1707,20 @@ _HEADING_LEVEL_RE = re.compile(r'^[ \t]*(?:[\*\-]\s+|\d+\.\s+)?(#{1,6})\s')
 _TEXT_LINK_RE = re.compile(r'(?<!!)\[(?!\s*!\[)\s*[^\]\s][^\]]*\]\(https?://')
 
 
+# A line that is one text link and nothing else, flush left: Salmagundi w2648
+# titles each card `[Monotype party](https://…/2027-monotype-jan/ "Monotype
+# party")` under its type and date (BL116, cr148032). Bulleted and indented
+# links (menus) are not titles.
+_LINK_TITLE_LINE_RE = re.compile(
+    r'^\[(?!\s*!\[)\s*[^\]\s][^\]]*\]\(https?://[^)\s]*(?:\s+"[^"]*")?\)\s*$')
+LINK_TITLE_MAX_LABEL_SHARE = 0.5
+LINK_TITLE_MIN_LED_SHARE = 0.5
+
+
 def _record_signature(line):
-    """Shape of a possible card title: ('h', level, linked) or ('t',) for a
-    linked calendar table row; None for anything else (date headings included)."""
+    """Shape of a possible card title: ('h', level, linked), ('t',) for a
+    linked calendar table row, ('l',) for a line that is a single text link;
+    None for anything else (date headings included)."""
     if _is_heading_line(line):
         if _is_boundary_date_line(line):
             return None
@@ -1668,27 +1729,57 @@ def _record_signature(line):
     stripped = line.strip()
     if stripped.startswith('|') and _boundary_text(line) and _TEXT_LINK_RE.search(stripped):
         return ('t',)
+    if _LINK_TITLE_LINE_RE.match(line) and not _is_boundary_date_line(line):
+        return ('l',)
     return None
 
 
-def _opening_signatures(lines, start=0):
+def _is_dated_leadin(line):
+    """A lead-in line that dates or times something (not a blank or an image)."""
+    return _is_leadin_line(line) and bool(_boundary_text(line))
+
+
+def _opening_signatures(lines, start=0, dated=None):
     """Signatures of the record that `lines` opens on, skipping lead-in lines,
     in source order (the first is where the record starts).
 
     A run of consecutive headings counts as one opening (a category banner such
     as Lincoln Center's `##### [Kids, Teens, and Families](…)` above its
     `## [DIRT](…)` title), matching `_extend_back_over_headings`.
+
+    Up to LEADIN_BRIDGE_MAX_LINES short label lines directly after a date or
+    time line are crossed, as `_leadin_walk_start` crosses them going up:
+    Center for Jewish History prints `Sun, Dec 13` / `11:00AM ET` / `walking
+    tour` / `#### [Title](…)` (BL116, cr148013). `dated` says whether the line
+    before `lines[start]` was a date or time; by default it is read from
+    `lines[start - 1]`.
     """
     sigs = {}
+    if dated is None:
+        dated = bool(start) and _is_dated_leadin(lines[start - 1])
+    bridged = 0
     source = lines if not start else (lines[i] for i in range(start, len(lines)))
+    crossed = False
     for line in source:
         if not sigs and _is_leadin_line(line):
+            dated = bool(_boundary_text(line))
+            if dated and crossed:
+                # `Nov. 30` / `Tuesday` / `Dec. 1` / `Wednesday` ...: a strip of
+                # day links (NYBG cr148966), not one card's date block.
+                return []
+            bridged = 0
+            continue
+        if (not sigs and _is_bridge_line(line) and bridged < LEADIN_BRIDGE_MAX_LINES
+                and (dated or bridged)):
+            bridged += 1
+            dated = False
+            crossed = True
             continue
         if sigs and not line.strip():
             continue
         sig = _record_signature(line)
-        if sig is None:
-            break
+        if sig is None or (sigs and sig == ('l',)):
+            break                  # a link under a heading is its body, not a title
         sigs.setdefault(sig)
         if sig[0] == 't' or not _is_heading_line(line):
             break
@@ -1709,6 +1800,7 @@ def _leadin_card_signature(lines):
     votes = Counter()
     firsts = Counter()
     voters = 0
+    link_labels = []
     for i, line in enumerate(lines):
         if _is_boundary_date_line(line) and not _is_own_date(lines, i):
             opening = _opening_signatures(lines, i + 1)
@@ -1716,6 +1808,18 @@ def _leadin_card_signature(lines):
             votes.update(opening)
             if opening:
                 firsts[opening[0]] += 1
+            if ('l',) in opening:
+                title = next((l for l in lines[i + 1:i + 1 + 2 * LEADIN_BRIDGE_MAX_LINES + 6]
+                              if _record_signature(l) == ('l',)), '')
+                link_labels.append(_boundary_text(title).lower())
+    # A link-line "title" must name different things: a date over `[Event
+    # Details](…)` on every card (Safe Harbors w2451) is a call to action, not
+    # a card title, and its votes are dropped. Salmagundi's weekly classes
+    # repeat one title at most 11 times in 103.
+    if link_labels and (Counter(link_labels).most_common(1)[0][1]
+                        > LINK_TITLE_MAX_LABEL_SHARE * len(link_labels)):
+        voters -= len(link_labels)
+        del votes[('l',)]
     if not votes:
         return None
     # A title and the subtitle heading under it share every vote (NYC Parks
@@ -1726,6 +1830,13 @@ def _leadin_card_signature(lines):
     count = max(votes.values())
     sig = max((s for s in votes if votes[s] == count), key=lambda s: firsts[s])
     if count < BOUNDARY_MIN_LEADIN_DATES or count * 2 <= voters:
+        return None
+    # Single-link lines are everywhere (instructor names, footer links), so
+    # that shape is a card title only when a date leads most of them: NYBG
+    # cr148966 has 2 dated ones in a mini calendar among hundreds of course
+    # cards whose instructor links would otherwise have become cut points.
+    if sig == ('l',) and count < LINK_TITLE_MIN_LED_SHARE * sum(
+            1 for line in lines if _record_signature(line) == ('l',)):
         return None
     return sig if _first_dated_card_is_led(lines, sig) else None
 
@@ -1759,12 +1870,19 @@ def _first_dated_card_is_led(lines, card):
     titles = [i for i, line in enumerate(lines) if _record_signature(line) == card]
     for n, t in enumerate(titles):
         j = t - 1
-        while j >= 0 and (_is_leadin_line(lines[j]) or _is_link_only(lines[j])
-                          or (_is_heading_line(lines[j])
-                              and _record_signature(lines[j]) != card)):
-            if _is_boundary_date_line(lines[j]):
-                return True
-            j -= 1
+        while j >= 0:
+            if (_is_leadin_line(lines[j]) or _is_link_only(lines[j])
+                    or (_is_heading_line(lines[j]) and _record_signature(lines[j]) != card)):
+                if _is_boundary_date_line(lines[j]):
+                    return True
+                j -= 1
+                continue
+            # A short label between the date block and the title (CJH's
+            # `walking tour`), crossed as _leadin_walk_start crosses it.
+            top = _bridge_run_top(lines, j)
+            if top is None:
+                break
+            j = top
         # Own dates sit in the card's first lines (Regal: one link-only line
         # and a synopsis). A same-shape navigation heading is far from any date.
         end = titles[n + 1] if n + 1 < len(titles) else len(lines)
@@ -1779,15 +1897,36 @@ def _first_dated_card_is_led(lines, card):
     return False
 
 
+def _bridge_run_top(lines, j):
+    """Index of the dated lead-in line directly above the run of at most
+    LEADIN_BRIDGE_MAX_LINES short label lines ending at `lines[j]`, or None."""
+    k = j
+    while k >= 0 and j - k < LEADIN_BRIDGE_MAX_LINES and _is_bridge_line(lines[k]):
+        k -= 1
+    if k == j or k < 0 or not _is_dated_leadin(lines[k]):
+        return None
+    return k
+
+
 def _boundary_tail(lines):
     """Index where the trailing lead-in run of `lines` begins, or None.
 
-    The run must hold a date or time line; an image alone dates nothing.
+    The run must hold a date or time line; an image alone dates nothing. A
+    chunk may also end on a short label printed between a card's date block
+    and its title (`Sun, Dec 13` / `11:00AM ET` / `walking tour`, CJH
+    cr148013); the run then begins above that label, and only its lead-in
+    lines are copied (carry_boundary_context).
     """
     i = len(lines)
     while i > 0 and _is_leadin_line(lines[i - 1]):
         i -= 1
-    if not any(_boundary_text(l) for l in lines[i:]):
+    if not any(_boundary_text(l) for l in lines[i:]) and i > 0:
+        top = _bridge_run_top(lines, i - 1)
+        if top is not None:
+            i = top + 1
+            while i > 0 and _is_leadin_line(lines[i - 1]):
+                i -= 1
+    if not any(_is_dated_leadin(l) for l in lines[i:]):
         return None
     return i
 
@@ -1852,7 +1991,13 @@ def _governing_date_line(split, k, card):
                     return None
                 # What follows the date line may start in the next chunk.
                 following = itertools.chain(lines[i + 1:], split[j + 1])
-                return lines[i] if card in _opening_signatures(following) else None
+                return lines[i] if card in _opening_signatures(following, dated=True) else None
+            # A short line that names a date this module cannot read
+            # (`Thru Dec 20`, `Nov 27 & Dec 4`) is a nearer card's own date
+            # block: a date above it governs nothing below it (BL116).
+            text = _boundary_text(lines[i])
+            if len(text) <= LEADIN_BRIDGE_MAX_CHARS and _DATE_TOKEN_RE.search(text):
+                return None
             gap += len(lines[i]) + 1
             if gap > BOUNDARY_DATE_MAX_GAP:
                 return None
@@ -1882,8 +2027,8 @@ def carry_boundary_context(chunks, max_chars=MAX_CHUNK_CHARS,
         first = next((l for l in nxt if _boundary_text(l)), '')
         start = _boundary_tail(prev)
         if (start is not None and not _is_boundary_date_line(first)
-                and card in _opening_signatures(nxt)):
-            carried = [l for l in prev[start:] if l.strip()]
+                and card in _opening_signatures(nxt, dated=_is_dated_leadin(prev[-1]))):
+            carried = [l for l in prev[start:] if l.strip() and _is_leadin_line(l)]
 
         if (not any(_is_boundary_date_line(l) for l in carried)
                 and _opens_on_undated_record(nxt, card)):
@@ -2865,7 +3010,7 @@ def _looks_like_boilerplate_fabrication(desc):
 
 ENRICHMENT_PROMPT_TEMPLATE = '''For each event at {venue_name}, provide:
 - description: 1-3 sentence description built from words and sentences that actually appear in the event's own Context block. If there is no Context block, or it only has the name, date/time, venue, and links — with no descriptive prose — return EXACTLY "No description available." Do NOT paraphrase the event name. Do NOT write generic filler like "is a local community event" or "visit the official website for more details". Do NOT use background knowledge about the artist, venue, or topic. Each event's description must come from THAT event's Context block, not a neighbor's.
-- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 
 {SCHEDULE_EXCEPTIONS_RULE}
@@ -3006,7 +3151,7 @@ DETAIL_RULES = """CRITICAL — DESCRIPTION: The description MUST be derived from
 
 NOT A DESCRIPTION — admission boilerplate and venue marketing. Ticketing sites and venue pages pad every event with the same house copy. It is about the TICKET or the VENUE, not about this event, so it must never become the description. Ignore: door/show times and "front bar opens" notes; age limits and ID/passport policy; RSVP, capacity or door-discretion policy; ticket-tier, seating or lounge perks (e.g. "Preferred Mezzanine includes access to..."); bottle service, table sales and VIP contact addresses; refund, exchange and resale terms; minimum-purchase, tax and gratuity rules; dress code; and the venue's code of conduct or safer-space / anti-discrimination statement. Also ignore boilerplate that describes the PLACE or the promoter rather than this event — a venue's own blurb about its history, capacity, view, atmosphere, menu or lineup of "legends who played here", and an organizer's "we are the world's largest community of..." pitch. If everything on the page is that kind of text, return exactly "No description available." — no description is better than a description of the wrong thing.
 
-CRITICAL: Return explicitly stated calendar dates or occurrences justified by the EXPLICIT WEEKLY SCHEDULES rule. Otherwise, if the page describes a permanent exhibit, ongoing installation, vague recurrence, or has no date information, return occurrences=null. Do NOT fabricate dates, do NOT default to today, do NOT approximate from descriptive text like "spring 2026" or "ongoing". An approximate or invented date is worse than no date.
+CRITICAL: Return explicitly stated calendar dates or occurrences justified by the EXPLICIT WEEKLY SCHEDULES rule. Otherwise, if the page describes a permanent exhibit, ongoing installation, vague recurrence, or has no date information, return occurrences=null. Do NOT fabricate dates, do NOT default to today, do NOT approximate from descriptive text like "spring 2026" or "ongoing". An approximate or invented date is worse than no date. When occurrences=null for an exhibition or installation BECAUSE its listing is marked "Ongoing", "On view", "Now on view", "Permanent" or similar with no dates, keep that word in the description (e.g. "Ongoing installation of ...") — it never becomes a date, but it is the only record that the display is current.
 
 OCCURRENCES = WHEN THE EVENT ITSELF HAPPENS. If the page lists a multi-day schedule that mixes the actual event with preparatory or ancillary days (e.g. expo, packet/bib pickup, registration, vendor setup, rehearsal, soundcheck, load-in, after-party, awards ceremony), return ONLY the day(s) the event itself takes place. Pickup/expo/setup days are logistics, not occurrences of the event. Example: a race page showing "Wed-Fri Expo / Sat Race" should return only Saturday.
 
@@ -3175,7 +3320,7 @@ CRITICAL DATE RULES:
 - CLOSING DATE ONLY: if the page gives a closing date but NO opening date ("Through August 31, 2026", "Until Sept 4", "On view through June 30"), still return ONE occurrence — set end_date to that closing date and leave start_date null. An end-only occurrence is valid and expected here. Do NOT set occurrences=null just because the opening date is missing: the run is still on view, and nulling it drops the event entirely.
 - RECEPTION vs RUN: a timed opening/closing reception, opening night, or preview is a SEPARATE single-day event, NOT an occurrence of the exhibition. If a page lists both a dated+timed reception and a broader exhibition run, emit TWO events — the reception (one single-day occurrence: its date + time) and the exhibition (one start→end run occurrence) — never the full run as a second occurrence of the reception, and never the reception's time on the run. Separately scheduled gallery tours and curator/artist talks (including Coffee with a Curator) are also separate events. Retain each program's published label in its name and use its own format tag (Tour or Talk); do not give it only the exhibition's title and Exhibition tag.
 - A STATED DATE ALWAYS WINS OVER A RECURRENCE RULE. If the listing shows a specific calendar date for the event (e.g. "**When**: Sun, Aug 9 at 8:00pm"), emit that date as an occurrence — even when the event's name or description ALSO states a cadence ("Monthly", "Second Mondays", "second Sunday of every month", "every Tuesday", "weekly"). The date printed on the page is ground truth; the cadence is only extra context, and dropping the date deletes the event entirely. Emit ONLY the date(s) actually shown — never extrapolate the cadence into further dates the page does not list.
-- If an event is described as "monthly", "weekly", "ongoing", "permanent", or "recurring" AND no specific calendar date appears anywhere in its listing, set occurrences=null UNLESS it satisfies the EXPLICIT WEEKLY SCHEDULES rule below. Same for a listing with no date or qualifying schedule at all. Do NOT invent a next-occurrence date.
+- If an event is described as "monthly", "weekly", "ongoing", "permanent", or "recurring" AND no specific calendar date appears anywhere in its listing, set occurrences=null UNLESS it satisfies the EXPLICIT WEEKLY SCHEDULES rule below. Same for a listing with no date or qualifying schedule at all. Do NOT invent a next-occurrence date. When occurrences=null for an exhibition or installation BECAUSE its listing is marked "Ongoing", "On view", "Now on view", "Permanent" or similar with no dates, keep that word in the description (e.g. "Ongoing installation of ...") — it never becomes a date, but it is the only record that the display is current.
 - A LIST of specific calendar dates is NOT "recurring" — when the page enumerates actual dates (e.g. "June 18, June 19, June 20, ...", a film's showtimes across many days, or "Jan 11, 18, 25"), emit EACH listed date as its own occurrence. A missing start_time NEVER justifies dropping a date that IS shown — set start_time to null and keep the date.
 - NEVER collapse an enumerated list of dates into one start_date/end_date range. end_date is ONLY for something that genuinely runs every day in between (an exhibition run, a multi-day festival). A film playing on 12 listed dates is TWELVE occurrences with end_date null — NOT one occurrence spanning first-to-last. Collapsing is wrong even when the dates look contiguous, and it silently invents dates whenever the list has gaps (a film showing Aug 10-13 and Aug 17-20 must never become Aug 10 -> Aug 20).
 - ONE LISTING PER URL: two listings with DIFFERENT event URLs are DIFFERENT events — never fuse them into one, no matter how similar their titles are. Titles that differ only by a qualifier or suffix ("Early Access", "Fan Event", "Special Preview", "(Sensory)", "(Open Cap/Eng Sub)", "3D", "25th Anniversary", a screening-format or accessibility tag) are separate ticketed listings: emit EACH as its own event, using that listing's OWN url and ONLY the dates shown under that listing. Never move a date from one listing onto another, and never pair one listing's title with another listing's url. Only listings that share the SAME url may be combined into a single event.
@@ -3235,11 +3380,11 @@ Based on the website content below, extract all upcoming events. For each event,
   - start_time: Time like "4:00 PM" (optional)
   - end_date: End date if different from start (optional)
   - end_time: End time (optional)
-  EXHIBITIONS: For an art exhibition, gallery show, or installation that runs over a date range (e.g. "March 1 – July 5", "On view through June 30"), create ONE occurrence spanning the run: start_date = opening date, end_date = closing date. Do NOT collapse the run to a single day, and do NOT stamp today's date as the exhibition date. An exhibition whose OPENING date has already passed is STILL on view as long as its closing date is today or later — keep it, using the original (past) opening date as start_date; do NOT null it or skip it because it already opened. If the page gives a CLOSING date but no opening date ("Through August 31, 2026", "Until Sept 4"), still return ONE occurrence: end_date = that closing date, start_date = null. An end-only occurrence is valid and expected — do NOT set occurrences=null just because the opening date is missing. Only if the page gives no opening AND no closing date at all (a permanent / date-less display), set occurrences=null instead of inventing a single date.
+  EXHIBITIONS: For an art exhibition, gallery show, or installation that runs over a date range (e.g. "March 1 – July 5", "On view through June 30"), create ONE occurrence spanning the run: start_date = opening date, end_date = closing date. Do NOT collapse the run to a single day, and do NOT stamp today's date as the exhibition date. An exhibition whose OPENING date has already passed is STILL on view as long as its closing date is today or later — keep it, using the original (past) opening date as start_date; do NOT null it or skip it because it already opened. If the page gives a CLOSING date but no opening date ("Through August 31, 2026", "Until Sept 4"), still return ONE occurrence: end_date = that closing date, start_date = null. An end-only occurrence is valid and expected — do NOT set occurrences=null just because the opening date is missing. Only if the page gives no opening AND no closing date at all (a permanent / date-less display), set occurrences=null instead of inventing a single date. When occurrences=null for an exhibition or installation BECAUSE its listing is marked "Ongoing", "On view", "Now on view", "Permanent" or similar with no dates, keep that word in the description (e.g. "Ongoing installation of ...") — it never becomes a date, but it is the only record that the display is current.
   RECEPTION vs RUN: A timed opening/closing reception, opening night, or preview is a DISTINCT single-day event — NOT an occurrence of the exhibition it celebrates. When a page describes both a dated, timed reception AND a broader exhibition run (e.g. "Opening reception June 4, 6–8pm" for a show "on view June 4 – July 10"), emit TWO separate events: (1) the reception, with ONE single-day occurrence (its date + time), and (2) the exhibition, with ONE run occurrence (start_date = opening, end_date = closing). Never attach the exhibition's full run as a second occurrence of the reception event, and never put the reception's time on the exhibition run. Separately scheduled gallery tours and curator/artist talks (including Coffee with a Curator) are also separate events. Retain each program's published label in its name and use its own format tag (Tour or Talk); do not give it only the exhibition's title and Exhibition tag.
 - description: 1-3 sentence description based ONLY on what is stated in the source content. If the listing only has a name/date/time with no further details, use "No description available." Do NOT make up or infer descriptions.
 - url: Specific event URL if available
-- hashtags: Up to 7 CamelCase tags (e.g., ["Comedy", "StandUp", "Free"]), each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. {tag_avoidance} The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags (e.g., ["Comedy", "StandUp", "Free"]), each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). {tag_avoidance} The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 
 {note_section}{rid_section}
@@ -3247,7 +3392,7 @@ Rules:
 - {SCHEDULE_EXCEPTIONS_RULE}
 - {EVENT_STATUS_RULE}
 - Extract ALL events from the page - do not skip or summarize
-- Do NOT extract things that are not attendable public events. Skip: venue/program closures and holiday-closure notices ("Museum Closed", "Park Closes at 5pm", "Office Closed for Juneteenth"); calls for submissions, applications, or grants ("Open Call for Artists", "Submission Deadline", "Micro Grants Round 3"); casting calls and talent-recruitment notices ("Casting Call", "Models Wanted", "Dancers Needed"); civic date markers ("Election Day", "Primary Day", "Election Day 2026") — an attendable election-night watch party IS an event; venue marketing (space/room rentals, "Private Events", "Available for Booking", dining service like "Signature Breakfast"); season passes and ticketing placeholders ("Summer Pass 2026", "Showtimes"); fundraising campaigns and donation-match drives ("Match Campaign", "Giving Day") — an attendable benefit concert or gala IS an event; submit-your-work contests with an entry deadline ("Library Card Art Contest") — a contest held live in front of an audience (trivia, dance, pie-eating) IS an event; info-booth or vendor-table marketing listings inside a festival program ("Our Info Booths"); childcare offered as an amenity during another activity ("Nursery Care" during worship services, babysitting while parents attend) — a children's program or childcare-related class that is itself the event ("Toddler Storytime", "Babysitting 101 Training", "Preschool Open House") IS an event; members-only programming restricted to a venue's or club's own members ("Members-Only Tour", "Lunch | MEMBERS ONLY", "Fabrik Member Exclusive") — an event anyone can attend by buying a ticket IS an event; a school's orientations for its own enrolled students and their families ("New Student Orientation", "Parent/Family Orientation") — a volunteer orientation open to anyone who wants to volunteer IS an event; and content placeholders or unrelated spam. These are not events — leave them out entirely.
+- Do NOT extract things that are not attendable public events. Skip: venue/program closures and holiday-closure notices ("Museum Closed", "Park Closes at 5pm", "Office Closed for Juneteenth"); calls for submissions, applications, or grants ("Open Call for Artists", "Submission Deadline", "Micro Grants Round 3"); casting calls and talent-recruitment notices ("Casting Call", "Models Wanted", "Dancers Needed"); civic date markers ("Election Day", "Primary Day", "Election Day 2026") — an attendable election-night watch party IS an event; venue marketing (space/room rentals, "Private Events", "Available for Booking", dining service like "Signature Breakfast"); season passes and ticketing placeholders ("Summer Pass 2026", "Showtimes"); fundraising campaigns and donation-match drives ("Match Campaign", "Giving Day") — an attendable benefit concert or gala IS an event; submit-your-work contests with an entry deadline ("Library Card Art Contest") — a contest held live in front of an audience (trivia, dance, pie-eating) IS an event; info-booth or vendor-table marketing listings inside a festival program ("Our Info Booths"); childcare offered as an amenity during another activity ("Nursery Care" during worship services, babysitting while parents attend) — a children's program or childcare-related class that is itself the event ("Toddler Storytime", "Babysitting 101 Training", "Preschool Open House") IS an event; members-only programming restricted to a venue's or club's own members ("Members-Only Tour", "Lunch | MEMBERS ONLY", "Fabrik Member Exclusive") and supporter-only sessions restricted to an organization's donors or patrons ("Donor Rehearsal: <program>", "Patron Exclusive: Preview Dinner", "Patrons-only Preview") — an event anyone can attend by buying a ticket IS an event, including a benefit gala or fundraiser sold to the public, and so is a public open rehearsal; a school's orientations for its own enrolled students and their families ("New Student Orientation", "Parent/Family Orientation") — a volunteer orientation open to anyone who wants to volunteer IS an event; and content placeholders or unrelated spam. These are not events — leave them out entirely.
 - {region_rule}
 - Ignore unrelated event sections ("Hot Events", "Similar events", etc.)
 - ONE LISTING PER URL: two listings with DIFFERENT event URLs are DIFFERENT events — never fuse them into one, no matter how similar their titles are. Titles that differ only by a qualifier or suffix ("Early Access", "Fan Event", "Special Preview", "(Sensory)", "(Open Cap/Eng Sub)", "3D", "25th Anniversary", a screening-format or accessibility tag) are separate ticketed listings: emit EACH as its own event, using that listing's OWN url and ONLY the dates shown under that listing. Never move a date from one listing onto another, and never pair one listing's title with another listing's url. Only listings that share the SAME url may be combined into a single event.
@@ -3486,12 +3631,21 @@ async def prepare_extraction(cursor, crawl_result_id, website_name, notes="",
               f"recording 0 events without extraction")
         return prep
 
-    # Check for minimum content size to prevent hallucinations
+    # Check for minimum content size to prevent hallucinations. A small
+    # capture a custom fetcher marked as holding >= 1 event (BL91,
+    # crawler.mark_small_plugin_capture) is trusted plugin output, not a failed
+    # render, when the website really is plugin-crawled.
+    page_content, plugin_events = crawler.split_plugin_capture_marker(page_content)
     content_size = len(page_content)
     if content_size < MIN_CONTENT_SIZE:
-        prep.error = (f"Crawled content too small ({content_size} bytes < {MIN_CONTENT_SIZE} "
-                      f"minimum) - likely failed crawl, skipping to prevent hallucinations")
-        return prep
+        if plugin_events >= 1 and any(
+                site_profiles.custom_fetch_profile([u]) for u in profile_urls):
+            print(f"    - Small plugin capture ({content_size} bytes, fetcher reported "
+                  f"{plugin_events} event(s)); size guard skipped")
+        else:
+            prep.error = (f"Crawled content too small ({content_size} bytes < {MIN_CONTENT_SIZE} "
+                          f"minimum) - likely failed crawl, skipping to prevent hallucinations")
+            return prep
 
     # Content fingerprinting: if a prior crawl from this website produced
     # identical content (same SHA-256 hash), reuse its extraction instead of
@@ -3595,6 +3749,13 @@ async def prepare_extraction(cursor, crawl_result_id, website_name, notes="",
               "retaining complete source for agent extraction")
 
     # Decide extraction approach and build prompts
+    if (use_vision and not extract_image_urls(content_to_process, base_url or url)
+            and site_profiles.images_optional_for(profile_urls or [base_url])):
+        # SiteProfile.images_optional: this capture names no image at all, and
+        # its plugin says that is a legitimate state. Extract it as text.
+        print(f"    - No images in this capture and the source plugin marks them "
+              f"optional; using text extraction for {website_name}")
+        use_vision = False
     if use_vision:
         prep.extraction_type = 'vision'
         print(f"    - Preparing vision extraction for {website_name} ({len(content_to_process)} chars)...")

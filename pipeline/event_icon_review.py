@@ -4,7 +4,13 @@ prepare --output DIR writes an incremental queue in complete, bounded batches.
 apply --packet FILE --decisions FILE validates a complete batch (dry run by
 default). --apply --backup FILE writes under the shared lock; --init-schema
 allows the idempotent agent-origin migration. opportunities --output DIR builds
-a read-only discovery backlog from saved reviews. No command publishes site data.
+a read-only discovery backlog from saved reviews. record-revision adds the
+current catalog to config/event-icons/catalog-revisions.json. No command
+publishes site data.
+
+A saved agent review depends only on the catalog entries it used: an assigned
+review on its icon's entry, a fallback review on catalog coverage (ids and
+use_for). Editing one icon re-queues only that icon's reviews.
 """
 import argparse
 from collections import Counter
@@ -68,14 +74,97 @@ def validate_opportunities(value):
     return value
 
 
-def catalog_revision():
+SEMANTIC_FIELDS = ('id', 'label', 'fallback_emoji', 'use_for', 'avoid_for')
+# Frozen per-icon fingerprints of catalog revisions that reviews were saved
+# against before rows carried their own catalog_scope (2026-11-20).
+REVISION_LEDGER = ROOT / 'config/event-icons/catalog-revisions.json'
+_ledger = None
+
+
+def catalog_revision(icons=None):
     # Artwork-only edits do not require reassignment. Meaning and new IDs do.
-    return fingerprint(sorted([{key: icon.get(key) for key in
-        ('id', 'label', 'fallback_emoji', 'use_for', 'avoid_for')}
-        for icon in CATALOG['icons']], key=lambda i: i['id']))
+    return fingerprint(sorted([{key: icon.get(key) for key in SEMANTIC_FIELDS}
+        for icon in (CATALOG['icons'] if icons is None else icons)], key=lambda i: i['id']))
 
 
-def review_reason(event, row, revision):
+def _short(value):
+    return fingerprint(value)[:16]
+
+
+def catalog_view(icons=None):
+    """What a saved review can depend on, per catalog revision.
+
+    entries: each icon's own meaning (the fields of the global revision), which
+    an assigned review used. coverage: which icons exist and what each is for,
+    which a fallback review used to decide that nothing fits. Avoid-for, label
+    and fallback-emoji edits never change coverage; an added icon or a changed
+    use_for does.
+    """
+    icons = CATALOG['icons'] if icons is None else icons
+    return dict(revision=catalog_revision(icons),
+                entries={i['id']: _short({k: i.get(k) for k in SEMANTIC_FIELDS}) for i in icons},
+                coverage=_short(sorted([i['id'], i.get('use_for')] for i in icons)))
+
+
+def load_ledger():
+    global _ledger
+    if _ledger is None:
+        try:
+            _ledger = json.loads(REVISION_LEDGER.read_text()).get('revisions', {})
+        except FileNotFoundError:
+            _ledger = {}
+    return _ledger
+
+
+def record_revision(icons=None, path=None):
+    """Add a catalog revision's view to the ledger (idempotent); returns its revision."""
+    path = path or REVISION_LEDGER
+    view = catalog_view(icons)
+    data = json.loads(path.read_text()) if path.exists() else dict(version=1, revisions={})
+    data['revisions'].setdefault(view['revision'], dict(entries=view['entries'], coverage=view['coverage']))
+    path.write_text(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n')
+    global _ledger
+    _ledger = None
+    return view['revision']
+
+
+def resolve_view(catalog=None):
+    """A catalog view, from a view, a revision string (ledger), or the current catalog."""
+    if isinstance(catalog, dict):
+        return catalog
+    current = catalog_view()
+    if catalog is None or catalog == current['revision']:
+        return current
+    known = load_ledger().get(catalog)
+    return dict(revision=catalog, entries=known['entries'], coverage=known['coverage']) if known \
+        else dict(revision=catalog, entries={}, coverage=None)
+
+
+def catalog_scope(icon_id, view):
+    """The catalog entries a review with this outcome depends on (None: unknown)."""
+    if icon_id is None:
+        return dict(coverage=view['coverage']) if view.get('coverage') else None
+    entry = view['entries'].get(icon_id)
+    return dict(icon=icon_id, entry=entry) if entry else None
+
+
+def saved_scope(row, info):
+    scope = info.get('catalog_scope')
+    if isinstance(scope, dict):
+        return scope
+    known = load_ledger().get(info.get('catalog_revision'))
+    return catalog_scope(row['icon_id'], known) if known else None
+
+
+def catalog_changed(row, info, view):
+    """A review is stale only when an entry it actually used changed."""
+    if info.get('catalog_revision') == view['revision']:
+        return False
+    used = saved_scope(row, info)
+    return used is None or used != catalog_scope(row['icon_id'], view)
+
+
+def review_reason(event, row, catalog=None):
     if not row:
         return 'unreviewed'
     if review_hold(row) or not input_matches(event, row):
@@ -92,7 +181,7 @@ def review_reason(event, row, revision):
         return 'legacy-rule'
     if not context_matches(event, row):
         return 'changed-context'
-    if info.get('catalog_revision') != revision:
+    if catalog_changed(row, info, resolve_view(catalog)):
         return 'changed-catalog'
     if info.get('opportunity_review_version') != OPPORTUNITY_REVIEW_VERSION:
         return 'icon-opportunities'
@@ -128,12 +217,12 @@ def refresh_review_state(cursor, apply=False):
     if apply:
         require_lock(cursor)
     rows = load_assignments(cursor)
-    revision = catalog_revision()
+    view = catalog_view()
     stats = Counter()
     for event in fetch_review_events(cursor):
         old = rows.get(event['id'])
         new = retained_assignment(event, old)
-        reason = review_reason(event, old, revision)
+        reason = review_reason(event, old, view)
         if reason:
             stats['pending'] += 1
         if new and old['origin'] in ('agent','manual') and reason == 'changed-context':
@@ -206,11 +295,12 @@ def make_packets(events, rows, batch_size=100, max_review_chars=120000):
         raise ValueError('Batch size must be positive')
     if max_review_chars < 1:
         raise ValueError('Review character budget must be positive')
-    revision = catalog_revision()
+    view = catalog_view()
+    revision = view['revision']
     pending, reasons = [], Counter()
     for event in sorted(events, key=lambda e: e['id']):
         old = rows.get(event['id'])
-        reason = review_reason(event, old, revision)
+        reason = review_reason(event, old, view)
         if not reason:
             continue
         reasons[reason] += 1
@@ -240,7 +330,8 @@ def make_packets(events, rows, batch_size=100, max_review_chars=120000):
 
 
 def validate_decisions(packet, decisions, current_events, current_rows):
-    revision = catalog_revision()
+    view = catalog_view()
+    revision = view['revision']
     if packet.get('schema_version') != 1 or packet.get('catalog_revision') != revision:
         raise ValueError('Packet catalog changed; prepare a fresh review')
     if packet.get('icons') != CATALOG['icons']:
@@ -291,8 +382,10 @@ def validate_decisions(packet, decisions, current_events, current_rows):
             raise ValueError(f'{eid}: would replace a protected manual decision')
         approved = validate_tag_additions(choice.get('harmless_tag_additions', []))
         row = manual_assignment(event, icon, reason)
+        kept = old['icon_id'] if old and old['origin'] == 'manual' and action == 'defer' else icon
         row.update(origin='agent', review_required=int(action == 'defer'), evidence_json=json.dumps(dict(
-            reviewer='run-pipeline-agent', catalog_revision=revision, context_hash=context_hash(event),
+            reviewer='run-pipeline-agent', catalog_revision=revision,
+            catalog_scope=catalog_scope(kept, view), context_hash=context_hash(event),
             decision=action, evidence=evidence, opportunities=opportunities,
             opportunity_review_version=OPPORTUNITY_REVIEW_VERSION,
             tag_enrichment=review_baseline(event, approved)), ensure_ascii=False, sort_keys=True))
@@ -388,7 +481,12 @@ def main():
     apply.add_argument('--apply', action='store_true')
     apply.add_argument('--init-schema', action='store_true')
     apply.add_argument('--backup', type=Path)
+    modes.add_parser('record-revision', help='Add the current catalog revision to the review ledger '
+                     '(run before editing catalog meaning while older review code may still apply packets)')
     args = parser.parse_args()
+    if args.mode == 'record-revision':
+        print(record_revision())
+        return
     writing = args.mode == 'apply' and args.apply
     if args.mode == 'apply' and ((args.init_schema and not writing) or (writing and not args.backup)):
         parser.error('--init-schema requires --apply; writes require a unique --backup file')

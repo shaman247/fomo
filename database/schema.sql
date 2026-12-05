@@ -72,7 +72,6 @@ CREATE TABLE IF NOT EXISTS websites (
     crawl_frequency INT UNSIGNED DEFAULT NULL COMMENT 'Days between crawls',
     selector VARCHAR(500) DEFAULT NULL COMMENT 'CSS selector for click-to-load',
     num_clicks INT UNSIGNED DEFAULT NULL COMMENT 'Number of clicks for pagination',
-    js_code TEXT DEFAULT NULL COMMENT 'JavaScript code to execute before crawling',
     keywords VARCHAR(255) DEFAULT NULL COMMENT 'URL filter keywords',
     max_pages INT UNSIGNED DEFAULT 30 COMMENT 'Max pages for deep crawl',
     notes TEXT DEFAULT NULL,
@@ -117,6 +116,23 @@ CREATE TABLE IF NOT EXISTS websites (
     INDEX idx_parent_website (parent_website_id),
     FOREIGN KEY (parent_website_id) REFERENCES websites(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Editing a post-crawl extraction setting forces a fresh extraction: a content-fingerprint match
+-- (db.find_prior_crawl_with_same_content) never copies an extraction older than
+-- fresh_extraction_after, and the page hash cannot see these columns. Rationale and the columns
+-- left out: database/migrations/20261204_websites_fresh_extraction_trigger.sql.
+DROP TRIGGER IF EXISTS websites_extraction_settings_fresh;
+CREATE TRIGGER websites_extraction_settings_fresh
+BEFORE UPDATE ON websites FOR EACH ROW
+SET NEW.fresh_extraction_after = IF(
+       NOT (NEW.notes <=> OLD.notes)
+    OR NOT (NEW.process_images <=> OLD.process_images)
+    OR NOT (NEW.excluded_title_patterns <=> OLD.excluded_title_patterns)
+    OR NOT (NEW.force_chunked <=> OLD.force_chunked)
+    OR NOT (NEW.max_records_per_chunk <=> OLD.max_records_per_chunk)
+    OR NOT (NEW.blocked_location_names <=> OLD.blocked_location_names)
+    OR NOT (NEW.roving_organizer <=> OLD.roving_organizer),
+    NOW(), NEW.fresh_extraction_after);
 
 -- Website URLs (one website can have multiple URLs to crawl)
 CREATE TABLE IF NOT EXISTS website_urls (

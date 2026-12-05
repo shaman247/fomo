@@ -43,6 +43,14 @@ class ReviewedIdentityTests(unittest.TestCase):
         groups=classify_pairs([pair],{(1,2)},set())
         self.assertEqual(len(groups[1]),1)
         self.assertFalse(groups[0])
+    def test_hash_routed_page_is_a_specific_url(self):
+        # BL113 (d): The Bitter End routes each show in the fragment.
+        for url in ['https://bitterend.com/#/events/187498','https://x.test/#!/e/9',
+                    'https://x.test/event/1','https://x.test/?id=4']:
+            self.assertTrue(identity._specific_url(url),url)
+        for url in ['https://bitterend.com/','https://bitterend.com/#/','https://x.test/#tickets',
+                    'https://x.test/#top/','mailto:a@b.test','https://x.test']:
+            self.assertFalse(identity._specific_url(url),url)
     def test_normalized_film_versions_never_become_auto_duplicates(self):
         pair=(1,2,'Totoro (Dub)','Totoro (Sub)',10,'Cinema',7,7)
         self.assertEqual(classify_pairs([pair],{(1,2)},{(1,2)}),([],[],[],[],[]))
@@ -165,6 +173,33 @@ class ReviewedIdentitySQLTests(unittest.TestCase):
     def test_listing_url_is_not_recorded(self):
         self.cur.execute("INSERT INTO website_urls VALUES (7,'https://library.test/event/123')")
         self.merge();self.assertIsNone(self.result())
+    def test_hash_routed_source_url_writes_a_redirect(self):
+        # BL113 (d): urlsplit puts `#/events/<id>` in the fragment; the D06
+        # Bitter End merges wrote nothing while merge_pair reported success.
+        hashed='https://bitterend.com/#/events/187498'
+        self.cur.execute('UPDATE event_urls SET url=%s WHERE event_id=2',(hashed,))
+        self.cur.execute('UPDATE crawl_events SET url=%s WHERE id=202',(hashed,))
+        self.cur.execute("INSERT INTO website_urls VALUES (7,'https://bitterend.com/#/events')")
+        with patch('event_icon_assignments.merge_assignments'):
+            self.assertTrue(merge_pair(self.cur,1,2))
+        index=identity.load_index(self.cur)
+        self.assertEqual(identity.match(index,7,'Adult Craft',hashed,10,[('2026-10-03','3pm',None)]),1)
+        # Another show on the same hash-routed site stays unrouted.
+        self.assertIsNone(identity.match(index,7,'Adult Craft','https://bitterend.com/#/events/187502',
+                                         10,[('2026-10-03','3pm',None)]))
+    def test_merge_pair_reports_when_no_redirect_is_written(self):
+        import io
+        from contextlib import redirect_stderr
+        self.cur.execute("UPDATE event_urls SET url='https://library.test/#tickets' WHERE event_id=2")
+        self.cur.execute("UPDATE crawl_events SET url='https://library.test/' WHERE id=202")
+        err=io.StringIO()
+        with patch('event_icon_assignments.merge_assignments'),redirect_stderr(err):
+            self.assertFalse(merge_pair(self.cur,1,2))
+        self.assertIn('no merge redirect written',err.getvalue())
+        self.cur.execute('SELECT COUNT(*) FROM event_merge_redirects')
+        self.assertEqual(self.cur.fetchone()[0],0)
+        self.cur.execute('SELECT suppressed FROM events WHERE id=2')
+        self.assertEqual(self.cur.fetchone()[0],1)
 
 class RedirectMergePathTests(unittest.TestCase):
     def test_reviewed_identity_precedes_fuzzy_and_url_fallbacks(self):

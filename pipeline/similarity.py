@@ -129,17 +129,50 @@ def representatives(indices, vectors, limit, previous=()):
     return [indices[i] for i in selected]
 
 
-def previous_constituents(workspace, data):
+def saved_events(workspace, data):
+    """Current events, overlaid with the saved snapshot's records (how the saved model saw them)."""
+    old_events = {e['id']: e for e in data['events']}
+    snapshot = Path(workspace) / 'snapshot.json.gz'
+    if snapshot.exists():
+        with gzip.open(snapshot, 'rt', encoding='utf-8') as stream:
+            old_events.update({e['id']: e for e in json.load(stream)['events']})
+    return old_events
+
+
+def previous_outliers(workspace, data, old_events=None):
+    """{tag id: {(location id, normalized name)}} of the saved generation's outlier examples.
+
+    Examples are series identities, like stable constituents, so a series that moved
+    to a newer record keeps its decision. Reports before tagId match on the curated
+    tag name.
+    """
+    if workspace is None:
+        return {}
+    report = json.loads((Path(workspace) / 'report.json').read_text())
+    if old_events is None:
+        old_events = saved_events(workspace, data)
+    by_name = defaultdict(list)
+    for tag in data['tags']:
+        if tag['type'] == 'tag':
+            by_name[tag['name']].append(tag['id'])
+    result = defaultdict(set)
+    for example in report.get('outlierExamples', []):
+        event = old_events.get(example['event'])
+        if not event:
+            continue
+        for tid in ([example['tagId']] if 'tagId' in example else by_name.get(example['tag'], [])):
+            result[tid].add(series_key(event))
+    return dict(result)
+
+
+def previous_constituents(workspace, data, old_events=None):
     """Read identities only; every retained example is revalidated against new membership."""
     if workspace is None:
         return {}, None
     workspace = Path(workspace)
     report = json.loads((workspace / 'report.json').read_text())
-    old_events = {e['id']: e for e in data['events']}
-    snapshot = workspace / 'snapshot.json.gz'
-    if snapshot.exists():
-        with gzip.open(snapshot, 'rt', encoding='utf-8') as stream:
-            old_events.update({e['id']: e for e in json.load(stream)['events']})
+    if old_events is None:
+        old_events = saved_events(workspace, data)
     with np.load(workspace / 'vectors.npz', allow_pickle=False) as saved:
         if 'part_offsets' not in saved:
             raise ValueError('Refresh requires a constituent model')
@@ -258,7 +291,9 @@ def fit(data, geotags=(), dimensions=96, min_df=5, seed=17, max_constituents=12,
         encoder='lexical', workspace=None, model_cache=None, previous=None, topic_roots=()):
     if previous is not None and encoder != 'minilm':
         raise ValueError('Stable refresh requires the semantic encoder')
-    prior, previous_generation = previous_constituents(previous, data)
+    old_events = saved_events(previous, data) if previous is not None else None
+    prior, previous_generation = previous_constituents(previous, data, old_events)
+    prior_outliers = previous_outliers(previous, data, old_events)
     rows, attached, features, excluded = documents(data, set(map(normalize, geotags)))
     if not rows:
         raise ValueError('No training entities')
@@ -400,17 +435,22 @@ def fit(data, geotags=(), dimensions=96, min_df=5, seed=17, max_constituents=12,
                                          attached, excluded, ancestors)
     if topic_roots:
         active_rows = [i for i, (kind, item) in enumerate(rows) if kind == 'event' and item['id'] in active]
+        carried = {tag_positions[tid]: keys for tid, keys in prior_outliers.items() if tid in tag_positions}
         outliers = outlier_examples(rows, vectors, tag_vectors, tag_parts, result.topic_context, active_members,
                                     topic_tags(data, ancestors, excluded, topic_roots),
-                                    report['tagAnchorWeight'], active_rows)
+                                    report['tagAnchorWeight'], active_rows, previous=carried)
         result.topic_context = strengthen_outlier_context(data, rows, vectors, tag_vectors, result.topic_context,
                                                           outliers, attached, excluded, ancestors)
         report['aspectSuppression']['outliers'] = dict(
             OUTLIER_ASPECTS, topicRoots=sorted(topic_roots), tags=len(outliers),
-            examples=sum(map(len, outliers.values())))
+            examples=sum(map(len, outliers.values())),
+            previousExamples=sum(map(len, prior_outliers.values())) if previous is not None else None,
+            carried=sum(series_key(rows[part][1]) in carried.get(ti, ())
+                        for ti, found in outliers.items() for part in found))
         report['outlierExamples'] = [
-            {'tag': data['tags'][ti]['name'], 'event': rows[part][1]['id'], 'name': rows[part][1]['name'],
-             'share': round(share, 3), 'siblingMedian': round(median, 3)}
+            {'tag': data['tags'][ti]['name'], 'tagId': data['tags'][ti]['id'], 'event': rows[part][1]['id'],
+             'name': rows[part][1]['name'], 'share': round(share, 3), 'siblingMedian': round(median, 3),
+             'carried': series_key(rows[part][1]) in carried.get(ti, ())}
             for ti, found in sorted(outliers.items()) for part, (share, median) in sorted(found.items())]
     result.projection = semantic_projection or {'vocabulary': np.array(vocabulary), 'idf': idf, 'basis': basis}
     return result
@@ -545,8 +585,29 @@ NON_TOPIC_ROOTS = ('Free', 'Virtual')
 # Outlier examples: a topic's event example whose nearest active events mostly lack
 # that topic, relative to the topic's other examples. Only those examples get the
 # stronger suppression; every other example keeps the ordinary context above.
+# A share counts a few of 50 neighbors, so one neighbor more or less must not toggle
+# an example between generations (Architecture flipped 2026-11-11 and 11-18 as its
+# active set shrank). Decisions are sticky: a new outlier needs its count to be
+# clearly (one-sided binomial, `confidence`) below the cutoff, a previous outlier
+# stays one until its count is clearly above it, and a previous outlier's topic keeps
+# being judged while its median stays at or above `carryMedianShare`.
 OUTLIER_ASPECTS = {'neighbors': 50, 'relativeShare': .25, 'minMedianShare': .2, 'minActiveMembers': 50,
-                   'minExamples': 4, 'maxTopicCosine': .3, 'strength': 1.}
+                   'minExamples': 4, 'maxTopicCosine': .3, 'strength': 1.,
+                   'confidence': .1, 'carryMedianShare': .15}
+
+
+def series_key(event):
+    """A program's identity across generations: venue and normalized name."""
+    return event.get('location_id'), normalize(event['name'])
+
+
+def binomial_tail(count, trials, rate, upper=False):
+    """P(X <= count), or P(X >= count) when upper, for X ~ Binomial(trials, rate)."""
+    if upper and count <= 0:
+        return 1.
+    rate = min(max(rate, 0.), 1.)
+    terms = range(count, trials + 1) if upper else range(0, min(count, trials) + 1)
+    return min(1., sum(math.comb(trials, k) * rate ** k * (1 - rate) ** (trials - k) for k in terms))
 
 
 def topic_tags(data, ancestors, excluded, roots):
@@ -571,13 +632,33 @@ def tagged_neighbor_shares(examples, own_rows, active_rows, active_vectors, memb
     return shares
 
 
+def is_outlier(share, median, trials, carried, settings=OUTLIER_ASPECTS):
+    """Hysteresis around share < relativeShare x median, judged on neighbor counts.
+
+    A new outlier needs a coherent topic (median >= minMedianShare) and a count that
+    is clearly below the cutoff rate; a carried one keeps its status until its count
+    is clearly above that rate or the topic's median falls below carryMedianShare.
+    Counts in between keep the previous generation's decision.
+    """
+    cutoff = settings['relativeShare'] * median
+    count = round(share * trials)
+    if carried:
+        return (median >= settings['carryMedianShare']
+                and binomial_tail(count, trials, cutoff, upper=True) > settings['confidence'])
+    return (median >= settings['minMedianShare'] and share < cutoff
+            and binomial_tail(count, trials, cutoff) <= settings['confidence'])
+
+
 def outlier_examples(rows, vectors, tag_vectors, tag_parts, contexts, members, topics, weight, active_rows,
-                     settings=OUTLIER_ASPECTS):
+                     settings=OUTLIER_ASPECTS, previous=None):
     """{tag index: {part: (share, sibling median)}} for event examples far below their siblings.
 
     Measured on the vector as exported (context, then anchor conditioning), against
     active events only. Outliers stay constituents; only their suppression changes.
+    `previous` maps a tag index to the series keys that were outliers in the saved
+    generation (see is_outlier); without it every example is judged as new.
     """
+    previous = previous or {}
     active_rows = np.asarray(active_rows, dtype=np.int64)
     active_vectors = vectors[active_rows]
     result = {}
@@ -593,10 +674,12 @@ def outlier_examples(rows, vectors, tag_vectors, tag_parts, contexts, members, t
                                       tag_vectors[ti], weight)
         shares = tagged_neighbor_shares(examples, parts, active_rows, active_vectors, group, settings['neighbors'])
         median = float(np.median(shares))
-        if median < settings['minMedianShare']:
+        carried = previous.get(ti, set())
+        if median < settings['minMedianShare'] and not carried:
             continue  # siblings rarely find the topic either: no coherent norm to compare with
+        trials = max(1, min(settings['neighbors'], len(active_rows)))
         found = {p: (share, median) for p, share in zip(parts, shares)
-                 if share < settings['relativeShare'] * median}
+                 if is_outlier(share, median, trials, series_key(rows[p][1]) in carried, settings)}
         if found:
             result[ti] = found
     return result

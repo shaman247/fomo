@@ -44,7 +44,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from processor import is_obvious_non_event
+from processor import is_obvious_non_event, which_junk_rule
 
 BLANK = 'No description available.'
 
@@ -149,6 +149,89 @@ class TestStudentOrientation(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assertFalse(is_obvious_non_event(name, desc))
+
+
+class TestSupporterOnly(unittest.TestCase):
+    """Donor-only and patron-only sessions (added 2026-11-24).
+
+    The members-only rule for giving tiers: the title is the organization's own
+    access notice. The NY Philharmonic's "Donor Rehearsal: <program>" rows were
+    hand-suppressed one at a time (267310, 234301, 234305); two more reached the
+    map on 2026-11-24 (338300, 338302) in the run that also had to un-merge the
+    public concerts from them.
+
+    Measured over all 305,496 events (2026-11-24): 11 name matches, all true
+    (8 donor rehearsals, 2 "Patron Exclusive", 1 "Patrons-only Preview").
+
+    Boundaries, pinned below; do not loosen without re-measuring:
+
+    * NAME-ONLY. A public concert may thank its donors in the description.
+    * Bare "Donor" / "Patron" without only/exclusive stays editorial ("Alumni &
+      Donor Event", "Patron Week: …", "Young Patron programs").
+    * An OPEN rehearsal is a public event.
+    * A library's patrons are its cardholders: a title naming a library is spared.
+    """
+
+    def test_reported_donor_rehearsals(self):
+        for name, desc in (
+            ('Donor Rehearsal: John Adams & Víkingur Ólafsson',          # 338302
+             'Donor rehearsal at Wu Tsai Theater, David Geffen Hall; passes are '
+             'reserved through the NY Phil rehearsal-pass page.'),
+            ('Donor Rehearsal: Gražinytė-Tyla Leads Shostakovich, Elgar & Britten',  # 338300
+             BLANK),
+            ('Donor Rehearsal: Bruce Liu Performs Tchaikovsky',          # 267310
+             'Donor open rehearsal for Bruce Liu Performs Tchaikovsky; passes '
+             'reserved online.'),
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(is_obvious_non_event(name, desc))
+                self.assertEqual(which_junk_rule(name, desc), 'supporter_only')
+
+    def test_supporter_only_name_shapes_across_the_corpus(self):
+        for name in (
+            'Patron Exclusive: Shaver Hall Preview Party',               # 162771
+            'JBF Patron Exclusive: A Special Preview Dinner of L’Atelier Ébène',  # 122593
+            'Patrons-only Preview: Buddha and Shiva, Lotus and Dragon',  # 50706
+            'Patron-exclusive exhibition experiences',
+            'Donors Only: Backstage Tour',
+            'Holiday Toast (Donor Exclusive)',
+            'Donor Open Rehearsal: Mahler 5',
+            'Donor Dress Rehearsal - La Bohème',
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(is_obvious_non_event(name, BLANK))
+
+    def test_public_events_that_mention_donors_or_patrons_survive(self):
+        for name, desc in (
+            # The concert itself, and a public open rehearsal.
+            ('John Adams & Víkingur Ólafsson',
+             'New York Philharmonic concert at Wu Tsai Theater, David Geffen Hall.'),
+            ('Open Rehearsal: Marc-André Hamelin', 'A free open rehearsal.'),
+            ('La Bohème: Open Dress Rehearsal', 'Tickets $25.'),
+            # Description-only mentions are not an access notice.
+            ('Season Opening Concert',
+             'With thanks to our donors. A reception for donors only follows the '
+             'public performance.'),
+            # Bare donor / patron stays editorial.
+            ('Alumni & Donor Event: Nets vs. Knicks', BLANK),
+            ('Patron Week: In Conversation: Ed Ruscha', BLANK),
+            ('Young Patrons Printemps Party 2026', BLANK),
+            ('ANON: Patron Night & MCC Theater\'s 40th Anniversary Season Kickoff', BLANK),
+            # Public shapes that only contain the word.
+            ('National Blood Donor Month Blood Drive', BLANK),
+            ('Building Blocks: Networking and Maintaining Donor Relationships', BLANK),
+            ('Demystifying Donor-Advised Funds', BLANK),
+            ('The Donor: A Live Game Show to Find the Perfect Sperm Donor', BLANK),
+            ('Patron Picks Book Club', BLANK),
+            ('Patron & Public Appreciation Days', BLANK),
+            ('Great Patrons of the Italian Renaissance', BLANK),
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(is_obvious_non_event(name, desc))
+
+    def test_library_patrons_are_cardholders_not_a_giving_tier(self):
+        self.assertFalse(is_obvious_non_event(
+            'Ugly Sweater Bingo (Cranford Library Patrons Only)', BLANK))
 
 
 if __name__ == '__main__':

@@ -140,9 +140,64 @@ def preserve_session_details(event, rows):
     render_session_details(event, details)
 
 
+def shared_session_tags(rows):
+    """Tags most of a fused group's sessions carry; None when there is nothing to decide.
+
+    A group is seeded from its first row, so a series fused from sessions
+    with different content wore the first session's tags under another
+    session's description: "20s & 30s Book Club" carried Halloween and Horror
+    (October's The Amityville Horror) beside November's text, and "Coffee and
+    Conversations" Halloween and Folklore beside "Gratitude" (2026-11-18). A
+    tag stays when more than half of the sessions carry it, so two sessions
+    keep what both share. Ancestors need no special case: every row already
+    lists its own, and one only the minority session has is dropped with it.
+    Returns None for a group whose sessions agree, or share nothing (the
+    first row's tags then stand, as before).
+    """
+    sessions = {}
+    for row in rows:
+        tags = row.get('tags')
+        if not isinstance(tags, list):
+            continue
+        slot = tuple(row.get(k) or '' for k in
+                     ('start_date', 'start_time', 'end_date', 'end_time'))
+        sessions.setdefault(slot, {}).update(dict.fromkeys(t for t in tags if t))
+    if len(sessions) < 2:
+        return None
+    carried = [set(tags) for tags in sessions.values()]
+    if all(tags == carried[0] for tags in carried):
+        return None
+    order = list(dict.fromkeys(t for tags in sessions.values() for t in tags))
+    shared = [t for t in order if 2 * sum(t in tags for tags in carried) > len(carried)]
+    return shared or None
+
+
+def shared_session_emoji(event, rows):
+    """The emoji of the sessions whose text became the description, else None.
+
+    Same seeding problem as the tags: a pumpkin from the first session over a
+    description taken from another.
+    """
+    chosen = (event.get('description') or '').strip()
+    emoji = [row['emoji'] for row in rows
+             if row.get('emoji') and (row.get('description') or '').strip() == chosen]
+    return max(emoji, key=emoji.count) if emoji else None
+
+
 # Shown when sessions name more distinct rooms than fit in one label.
 MANY_ROOMS = 'Varies by session'
 _MAX_LISTED_ROOMS = 3
+# events.sublocation / crawl_events.sublocation are VARCHAR(255). A joined room
+# label longer than that (three long room lists, e.g. Pace's SBCC listing on
+# 2026-11-25) aborted the whole merge tail with MySQL error 1406.
+SUBLOCATION_MAX_CHARS = 255
+
+
+def _fit_room_label(label):
+    """A joined room label that would overflow the column reads MANY_ROOMS."""
+    if label and len(label) > SUBLOCATION_MAX_CHARS:
+        return MANY_ROOMS
+    return label
 
 
 def _variant_rank(variant, today):
@@ -177,8 +232,8 @@ def render_session_details(event, details, today=None):
         if variant['sublocation'] and variant['sublocation'] not in rooms:
             rooms.append(variant['sublocation'])
     if len(rooms) > 1:
-        event['sublocation'] = (' / '.join(rooms) if len(rooms) <= _MAX_LISTED_ROOMS
-                                else MANY_ROOMS)
+        event['sublocation'] = _fit_room_label(
+            ' / '.join(rooms) if len(rooms) <= _MAX_LISTED_ROOMS else MANY_ROOMS)
 
 
 def refresh_source_session_details(cursor, event_id, crawl_event_id, raw_data):
@@ -207,7 +262,8 @@ def refresh_source_session_details(cursor, event_id, crawl_event_id, raw_data):
     if cursor.fetchone() is None:
         return False
     cursor.execute('UPDATE events SET description=%s,sublocation=%s WHERE id=%s',
-                   (data['description'], data.get('sublocation') or None, event_id))
+                   (data['description'], _fit_room_label(data.get('sublocation')) or None,
+                    event_id))
     return True
 
 
@@ -239,9 +295,15 @@ _SCHEDULE_NOISE = re.compile(
     r'|\b(?:week|session|class|part|day|lesson|meeting|module|unit|chapter|night)\s*#?\s*\d+\b'
     r'|\bthe\s+\d{1,2}(?:st|nd|rd|th)\b'
     # Volatile or approximate counts: "Spots left: 3", "only 4 seats left",
-    # "Only 2 left!", "over 130 comics".
-    r'|\b(?:spots?|seats?|tickets?|places?)\s+(?:left|remaining|available)\W*\d+'
-    r'|\b\d+\s+(?:spots?|seats?|tickets?|places?)\s+(?:left|remaining|available)\b'
+    # "Only 2 left!", "over 130 comics". One qualifier may sit between the
+    # number and the noun: "5 public seats remaining" (Abigail's Kitchen
+    # w6451), "3 spaces remaining" (Pearl Studios) split one class by its live
+    # seat count (BL25, 2026-11-17). A price is never a count: "$20 physical
+    # tickets available".
+    r'|\b(?:spots?|seats?|tickets?|places?|spaces?|openings?|slots?)\s+'
+    r'(?:left|remaining|available)\W*\d+'
+    r'|(?<![$£€])\b\d+\s+(?:[a-z]+\s+)?(?:spots?|seats?|tickets?|places?|spaces?|openings?|slots?)\s+'
+    r'(?:left|remaining|available)\b'
     r'|\bonly\s+\d+\s+left\b'
     # Durations and intervals: "1 hour 40 minutes", "every 10 minutes", "2.5-hour".
     r'|\b\d+(?:\.\d+)?\s*-?\s*(?:minutes?|mins?|hours?|hrs?|hr)\b'

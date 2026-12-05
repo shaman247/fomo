@@ -174,6 +174,11 @@ def _parse_url_data(url_string):
     return urls
 
 
+# In-page scripts belong on `website_urls.js_code` (the `urls` column below).
+# There is no site-level script column: `websites.js_code` was never selected
+# here, the crawler's fallback read was removed 2026-11-20 (BL10), and the
+# column itself was dropped the same day
+# (database/migrations/20261120_drop_websites_js_code.sql).
 _WEBSITES_DUE_SELECT = """
     SELECT w.id, w.name, w.crawl_frequency, w.selector, w.num_clicks,
            w.keywords, w.max_pages, w.max_batches, w.notes,
@@ -2962,6 +2967,155 @@ def _untimed_session_span_ids(cursor, rows):
     return selected
 
 
+# Formats whose single listed day is legitimately clockless (a gallery day, a
+# self-paced challenge, an election day), plus unclassified rows. Their page
+# would not add a time, so the untimed-day arm leaves them alone.
+UNTIMED_DAY_SKIP_TYPES = frozenset({'Exhibition', 'Self-Paced Challenge', 'Voting', 'UNKNOWN'})
+
+
+def _untimed_single_day(rows):
+    """Return the day when the schedule is one untimed single day, else None.
+
+    One row only, like _untimed_short_spans: processor.apply_crawled_details
+    replaces listing occurrences with the detail page's only when the row
+    holds at most one.
+    """
+    from schedule_envelopes import occurrence
+    if len(rows) != 1:
+        return None
+    sd, st, ed, et = occurrence(rows[0])
+    if st or et or not sd or ed not in (None, sd):
+        return None
+    return sd
+
+
+def _untimed_single_day_ids(cursor, rows):
+    """Crawl_event IDs whose one untimed upcoming day needs its own page's clock.
+
+    Bruce Museum w4759 (2026-11): the calendar prints each program's date but
+    not its time, and each program has its own page that does ("Sunday,
+    December 20, 2026, 2–4pm"). The rows carry a date, a venue and, through the
+    URL's live event, a description, so the known-complete skip kept 29 of 31
+    rows of one crawl from ever being fetched and 273682 / 310976 stayed
+    untimed.
+
+    `rows` are (ce_id, url) pairs. A row qualifies when its whole schedule is
+    one untimed day from today on, the URL has a visible event, none of the
+    URL's visible events is an UNTIMED_DAY_SKIP_TYPES format or unclassified,
+    and none of them already holds a timed occurrence on that day. Bounded like
+    _untimed_session_span_ids: a row whose page an earlier crawl event already
+    fetched for the same single untimed day, without getting a time back, is
+    left out, so a page that never prints a time costs one fetch, not one per
+    listing crawl.
+    """
+    from datetime import date as _date
+    today = _date.today()
+    days = {}
+    ids = [ce_id for ce_id, _url in rows]
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT crawl_event_id, start_date, start_time, end_date, end_time
+            FROM crawl_event_occurrences WHERE crawl_event_id IN ({placeholders})
+        """, chunk)
+        for ce_id, *occ in cursor.fetchall():
+            days.setdefault(ce_id, []).append(occ)
+    days = {ce_id: day for ce_id, day in
+            ((ce_id, _untimed_single_day(occ)) for ce_id, occ in days.items())
+            if day and day >= today}
+    urls = sorted({url for ce_id, url in rows if ce_id in days})
+    if not urls:
+        return set()
+
+    exhausted = {}
+    for i in range(0, len(urls), 500):
+        chunk = urls[i:i + 500]
+        placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT ce.id, ce.url, ceo.start_date, ceo.start_time, ceo.end_date, ceo.end_time
+            FROM crawl_events ce JOIN crawl_event_occurrences ceo ON ceo.crawl_event_id = ce.id
+            WHERE ce.url IN ({placeholders}) AND ce.detail_crawl_attempts > 0
+        """, chunk)
+        tried = {}
+        for ce_id, url, *occ in cursor.fetchall():
+            tried.setdefault((ce_id, url), []).append(occ)
+        for (ce_id, url), occ in tried.items():
+            day = _untimed_single_day(occ)
+            if day:
+                exhausted.setdefault((url, day), set()).add(ce_id)
+
+    events_by_url = {}
+    for i in range(0, len(urls), 500):
+        chunk = urls[i:i + 500]
+        placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT eu.url, e.id, e.event_type FROM event_urls eu JOIN events e ON e.id = eu.event_id
+            WHERE eu.url IN ({placeholders}) AND e.archived = 0 AND e.suppressed = 0
+        """, chunk)
+        for url, event_id, event_type in cursor.fetchall():
+            events_by_url.setdefault(url, {})[event_id] = event_type
+
+    timed_days = {}
+    event_ids = sorted({e for events in events_by_url.values() for e in events})
+    for i in range(0, len(event_ids), 500):
+        chunk = event_ids[i:i + 500]
+        placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT event_id, start_date, start_time FROM event_occurrences
+            WHERE event_id IN ({placeholders})
+              AND start_time IS NOT NULL AND start_time <> ''
+        """, chunk)
+        for event_id, start_date, _start_time in cursor.fetchall():
+            if start_date:
+                timed_days.setdefault(event_id, set()).add(_date.fromisoformat(str(start_date)))
+
+    selected = set()
+    for ce_id, url in rows:
+        events = events_by_url.get(url)
+        day = days.get(ce_id)
+        if not day or not events:
+            continue
+        if any(not event_type or event_type in UNTIMED_DAY_SKIP_TYPES
+               for event_type in events.values()):
+            continue
+        if exhausted.get((url, day), set()) - {ce_id}:
+            continue
+        if any(day in timed_days.get(event_id, ()) for event_id in events):
+            continue
+        selected.add(ce_id)
+    return selected
+
+
+# Instagram and its read-only mirrors (picnob, renamed pixnoy.com 2026-08-15).
+# An IG-sourced crawl_event whose caption gave no post permalink carries the
+# account's PROFILE URL; a detail fetch of that grid never describes one event,
+# and the fix1204 picnob run queued two empty packets for each of Rough Draft
+# "Holiday Fun with CLOTH" (instagram.com/roughdraftharlem/) and ErF "Solvent".
+# A post permalink (/p/<id>, /reel/<id>, /tv/<id>, picnob /post/<id>) stays
+# eligible, including the /<handle>/p/<id> form.
+_SOCIAL_PROFILE_HOST_RE = re.compile(
+    r'^(?:www\.|m\.)?(?:instagram\.com|instagr\.am|picnob\.com|pixnoy\.com)$', re.I)
+_SOCIAL_POST_SEGMENTS = frozenset({'p', 'reel', 'reels', 'tv', 'post'})
+
+
+def is_social_profile_url(url):
+    """True for an Instagram / picnob URL that is not a single post's permalink."""
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit((url or '').strip())
+    except ValueError:
+        return False
+    host = (parts.hostname or '').lower()
+    if not _SOCIAL_PROFILE_HOST_RE.match(host):
+        return False
+    segs = [seg for seg in parts.path.split('/') if seg]
+    for seg in segs[:-1]:
+        if seg.lower() in _SOCIAL_POST_SEGMENTS:
+            return False
+    return True
+
+
 def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skips=None,
                                crawl_event_ids=None):
     """Find crawl_events needing a detail crawl, filtered to individual event URLs.
@@ -2999,6 +3153,7 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
     """
     if crawl_event_ids is not None and not crawl_event_ids:
         return []
+    from merger import is_placeholder_location_label  # merger imports db
     generic_locations = _load_generic_location_names()
 
     # Alternate names that already resolve a suffixed generic string, so the
@@ -3075,7 +3230,10 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
             return False
         if description == 'No description available.':
             return True
-        if not location_name or location_name == 'Not specified':
+        # "TBA"/"TBD"/"Location to be announced" say the listing has no venue;
+        # the detail page usually names it (archny, 2026-12-04: six rows landed
+        # unmapped because "TBA" read as a real venue and skipped the fetch).
+        if is_placeholder_location_label(location_name):
             return True
         lowered = location_name.strip().lower()
         if lowered in generic_locations:
@@ -3125,12 +3283,16 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
     # listing gave only an untimed short run of a session format. This
     # overrides the known-complete skip: completeness there covers prose and
     # venue, never clocks.
-    untimed_spans = _untimed_session_span_ids(cursor, [
+    # The same holds for one untimed upcoming day whose URL's live event has no
+    # clock on that day (Bruce Museum w4759; _untimed_single_day_ids).
+    clockless = [
         (ce_id, url)
         for ce_id, _name, url, website_id, location_name, description, has_occurrences, known_complete in screened
         if has_occurrences and (known_complete or not needs_detail_crawl(
             location_name, description, has_occurrences, website_id))
-    ])
+    ]
+    untimed_spans = (_untimed_session_span_ids(cursor, clockless)
+                     | _untimed_single_day_ids(cursor, clockless))
 
     candidates = []
     skipped_known = 0
@@ -3179,6 +3341,7 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
     skipped_shared = 0
     skipped_dup_url = 0
     skipped_profile = 0
+    skipped_social = 0
     # Crawl each distinct (website_id, url) at most once. After the listing-page
     # filter below, every remaining URL maps to a single event name, so any
     # duplicates here are the SAME recurring event captured across multiple crawl
@@ -3191,6 +3354,9 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
         norm_url = url.rstrip('/')
         if site_profiles.skip_detail_url(url):
             skipped_profile += 1
+            continue
+        if is_social_profile_url(url):
+            skipped_social += 1
             continue
         # Skip URLs that have multiple distinct event names (real listing pages)
         if len(url_name_sets.get((website_id, norm_url), set())) > 1:
@@ -3220,6 +3386,8 @@ def get_detail_crawl_candidates(cursor, website_ids=None, *, known_complete_skip
         print(f"  Skipped {skipped_profile} detail URLs excluded by source profiles")
     if skipped_dup_url:
         print(f"  Skipped {skipped_dup_url} duplicate same-URL events (one fetch per URL)")
+    if skipped_social:
+        print(f"  Skipped {skipped_social} Instagram/picnob profile URLs (not a post permalink)")
 
     # Per-site ceiling: one site's backlog must not monopolize the phase. Rows
     # left out are untouched (detail_crawl_attempts stays 0), so they are the

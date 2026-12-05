@@ -124,6 +124,9 @@ document.addEventListener('DOMContentLoaded', () => {
             TAG_CONFIG_URL: 'data/tags.json',
             TAG_HIERARCHY_URL: 'data/tag_hierarchy.json',
             ORGANIZERS_URL: 'data/organizers.json',
+            // SHA-256 of every data file (pipeline/query_snapshot.py, build.js);
+            // lets the background refresh skip unchanged files.
+            INVENTORY_URL: 'data/query-manifest.json',
 
             // Calendar days (device-local midnight Dates) counted from the
             // city's today; FilterManager maps them to the city's day bounds.
@@ -1009,35 +1012,91 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Fetch manifest + every data file of the current server generation.
-         * Throws if ANY file fails — a partial snapshot is never applied.
+         * Collect every data file of the current server generation, downloading
+         * only what changed. Throws if ANY download fails: a partial snapshot is
+         * never applied.
+         *
+         * The published inventory (`query-manifest.json`: the SHA-256 of every
+         * data file, written by the uploader and by build.js) names the files
+         * whose bytes match the cached copy. Those are not downloaded: their
+         * entry carries the hash only, and _applyFreshSnapshot reads the bytes
+         * from IndexedDB if another file did change. So an unchanged refresh
+         * costs the inventory, the 158-byte manifest and tags.json (which the
+         * inventory doesn't list). Without this, every refresh re-downloaded all
+         * ~135 files: WebKit never revalidates them (0 of ~7,900 Safari/iOS data
+         * responses were a 304 in Dec 2026), so each one cost ~12.5 MB.
+         *
+         * The inventory is trusted only when its manifest.json hash matches the
+         * manifest just downloaded. Every export rewrites the manifest
+         * (`exportedAt`), so a stale inventory or a publish in progress shows up
+         * there, and the refresh then downloads every file as before.
          * @returns {Promise<{manifest: Object, chunks: string[], files: Map}>}
          * @private
          */
         async _fetchFreshSnapshot() {
+            const cfg = this.config;
             const files = new Map();
             const cachedHashes = DataCache.getMeta()?.hashes || {};
-            // EVERY file bypasses the 1-hour HTTP data cache: a same-day
-            // re-export changes the chunk files but NOT the manifest, so a
-            // plain fetch would hash stale HTTP-cache bytes and the refresh
-            // would wrongly conclude nothing changed. no-cache still sends
-            // conditional requests — unchanged files cost a 304, not a body.
-            // Files identical to the cached copy are not parsed (data stays
-            // undefined until _applyFreshSnapshot needs it).
-            const fetchOne = async (url, knownHash) => {
-                const result = await DataManager.fetchDataHashed(url, 30000, { cache: 'no-cache' }, knownHash);
-                files.set(url, result);
-                return result.data;
-            };
-            const manifest = await fetchOne(this.config.MANIFEST_URL);
-            const chunks = this._dataChunks(manifest);
-            const urls = [this.config.TAG_CONFIG_URL, this.config.TAG_HIERARCHY_URL, this.config.ORGANIZERS_URL];
-            for (const c of chunks) {
-                urls.push(`${this.config.DATA_DIR}events.${c}.json`);
-                urls.push(`${this.config.DATA_DIR}locations.${this._locationChunk(c)}.json`);
-                urls.push(`${this.config.DATA_DIR}events.${c}.desc.json`);
+            // EVERY download bypasses the 1-hour HTTP data cache: a same-day
+            // re-export changes the chunk files but NOT their URLs, so a plain
+            // fetch could hash stale HTTP-cache bytes. Files identical to the
+            // cached copy are not parsed (data stays undefined until
+            // _applyFreshSnapshot needs it). quiet: the refresh warns once on
+            // failure; the visitor never sees it, so nothing goes to the
+            // client error reporter.
+            const download = (url, knownHash) => DataManager.fetchDataHashed(
+                url, 30000, { cache: 'no-cache' }, knownHash, { quiet: true });
+
+            let inventory = null;
+            try {
+                const { data } = await download(cfg.INVENTORY_URL);
+                if (data && data.version === 1 && data.files && typeof data.files === 'object') inventory = data.files;
+            } catch (error) {
+                // A server answer (a 404 on a deployment without an inventory)
+                // means a full refresh; a network failure means try again later.
+                if (!error.status) throw error;
             }
-            await Promise.all([...new Set(urls)].map(u => fetchOne(u, cachedHashes[u])));
+            const sha = (url) => {
+                const name = url.startsWith(cfg.DATA_DIR) ? url.slice(cfg.DATA_DIR.length) : url;
+                return inventory && typeof inventory[name] === 'string' ? `sha256:${inventory[name]}` : null;
+            };
+
+            const manifestFile = await download(cfg.MANIFEST_URL);
+            files.set(cfg.MANIFEST_URL, manifestFile);
+            const manifest = manifestFile.data;
+            if (inventory && manifestFile.hash !== sha(cfg.MANIFEST_URL)) inventory = null;
+
+            const chunks = this._dataChunks(manifest);
+            const urls = [cfg.TAG_CONFIG_URL, cfg.TAG_HIERARCHY_URL, cfg.ORGANIZERS_URL];
+            for (const c of chunks) {
+                urls.push(`${cfg.DATA_DIR}events.${c}.json`);
+                urls.push(`${cfg.DATA_DIR}locations.${this._locationChunk(c)}.json`);
+                urls.push(`${cfg.DATA_DIR}events.${c}.desc.json`);
+            }
+            const unique = [...new Set(urls)];
+            const reusable = inventory ? unique.filter(u => sha(u) && sha(u) === cachedHashes[u]) : [];
+            const present = reusable.length ? await DataCache.hasKeys(reusable) : new Set();
+            for (const url of present) {
+                files.set(url, { data: undefined, bytes: undefined, hash: cachedHashes[url], unchanged: true });
+            }
+
+            // Four downloads at a time, like Phase 2: a refresh that wakes on a
+            // flaky connection doesn't queue ~135 requests behind each other
+            // (each with its own stall timer), and stops at the first failure.
+            const queue = unique.filter(u => !files.has(u));
+            let failure = null;
+            const worker = async () => {
+                while (queue.length && !failure) {
+                    const url = queue.shift();
+                    try {
+                        files.set(url, await download(url, cachedHashes[url]));
+                    } catch (error) {
+                        failure = failure || error;
+                    }
+                }
+            };
+            await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
+            if (failure) throw failure;
             return { manifest: manifest || { days: [] }, chunks, files };
         },
 
@@ -1051,10 +1110,23 @@ document.addEventListener('DOMContentLoaded', () => {
          */
         async _applyFreshSnapshot(fresh) {
             const cfg = this.config;
-            // Files identical to the cached copy arrived unparsed; parse them
-            // one per task (a single loop would be one multi-second task).
-            for (const file of fresh.files.values()) {
+            // Files identical to the cached copy arrived unparsed, and files the
+            // inventory showed unchanged weren't downloaded at all (their bytes
+            // are in IndexedDB); parse them one per task (a single loop would be
+            // one multi-second task).
+            for (const [url, file] of fresh.files) {
                 if (file.data !== undefined) continue;
+                if (!file.bytes) {
+                    const entry = await DataCache.get(url);
+                    if (entry && entry.bytes) {
+                        file.bytes = entry.bytes;
+                    } else {
+                        // The record went missing since the hash check: download it.
+                        Object.assign(file, await DataManager.fetchDataHashed(
+                            url, 30000, { cache: 'no-cache' }, undefined, { quiet: true }));
+                        if (file.data !== undefined) continue;
+                    }
+                }
                 file.data = DataCache.parseBytes(file.bytes);
                 await new Promise(resolve => setTimeout(resolve, 0));
             }
@@ -1188,7 +1260,13 @@ document.addEventListener('DOMContentLoaded', () => {
          */
         async _persistFreshSnapshot(fresh) {
             const hashes = {};
+            const cachedHashes = DataCache.getMeta()?.hashes || {};
             for (const [url, file] of fresh.files) {
+                // The stored record already holds these exact bytes.
+                if (cachedHashes[url] === file.hash) {
+                    hashes[url] = file.hash;
+                    continue;
+                }
                 const ok = await DataCache.put(url, file.bytes, file.hash);
                 if (!ok) return; // cache broken/full — snapshot stays incomplete
                 hashes[url] = file.hash;
@@ -1216,8 +1294,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             const REFRESH_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+            // A tab that becomes visible again is often a laptop waking up, whose
+            // network isn't back yet (2026-12-02/04: a refresh started the moment
+            // a Mac Safari tab woke never reached the server). Give it a few
+            // seconds, and skip it if the tab is hidden again by then: the next
+            // visibilitychange will try again.
+            const REFRESH_AFTER_VISIBLE_MS = 5000;
             if (Date.now() - (this._lastRefreshCheck || 0) > REFRESH_CHECK_INTERVAL_MS) {
-                this._backgroundRefresh();
+                clearTimeout(this._visibleRefreshTimer);
+                this._visibleRefreshTimer = setTimeout(() => {
+                    if (document.visibilityState === 'visible') this._backgroundRefresh();
+                }, REFRESH_AFTER_VISIBLE_MS);
                 if ('serviceWorker' in navigator) {
                     navigator.serviceWorker.getRegistration()
                         .then(reg => reg && reg.update())

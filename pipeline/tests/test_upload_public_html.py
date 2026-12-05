@@ -83,6 +83,17 @@ class AtomicUploadTests(unittest.TestCase):
         upload_directory(ftp, root, '')
         self.assertEqual(published, [('/vendor', 'library.js'), ('/', self.path.name)])
 
+    def test_query_manifest_is_published_after_every_other_data_file(self):
+        root = Path(self.directory.name)
+        for name in ('query-manifest.json', 'query.schema.json', 'tag_hierarchy.json', 'tags.json'):
+            (root / name).write_bytes(b'{}')
+        ftp = Mock()
+        published = []
+        ftp.rename.side_effect = lambda source, target: published.append(target)
+        upload_directory(ftp, root, '')
+        self.assertEqual(published[-1], 'query-manifest.json')
+        self.assertEqual(sorted(published), sorted(p.name for p in root.iterdir()))
+
 
 if __name__ == '__main__':
     unittest.main()

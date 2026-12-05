@@ -48,6 +48,7 @@ tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
 - **Self-Paced Challenge** — a program you complete **on your own time across a published window**, with no session to attend: library reading challenges and reading logs, film challenges, "1,000 Books Before Kindergarten", Inktober drop-in prompts, decorate-at-home-and-return contests, photo challenges. The venue supplies the prompt, sheet, log or materials; the dates bound the window, not a gathering.
   - **The occurrence shape is the tell.** These rows carry a date span or bare dates with **no clock time**. A row with a start *time* is a scheduled session — type it `Workshop`/`Game`/`Class` by what happens in the room, however "Challenge" its name is ("Lego Challenge", "Engineering Challenge: Bridge Builders", "Chess Challenge").
   - **Boundary with the junk filter (they must agree):** an entry you simply *send in* — an open call with a submission deadline and nothing to do at the venue — is **not an event at all**; `processor.is_obvious_non_event`'s `open_call_contest` rule drops it upstream and it should never reach classification. The line is venue-side participation: "grab a challenge sheet at the library", "pick up your reading log", "stop by every day in October" → `Self-Paced Challenge`; "submit your ideas by December", "deadline to enter" → junk.
+  - **Pick-up kits** (a craft, STEAM or "Alphabits" kit collected at a desk and done at home, no session; BL90, 315432/315478) → `Self-Paced Challenge`, never `Workshop`: nobody instructs and nothing happens in the room. A kit handed out *at* a timed, instructed session is that session's type (`Workshop`/`Class`). Most "Grab & Go" / "Take-Home Kit" titles never get here: `processor._is_take_home_kit` drops them upstream.
 - **Voting** — **in-person voting at a designated poll site**: early-voting days, Election Day poll hours. A genuine dated civic occurrence with posted hours. Different from `Civic Meeting` (a poll site has no agenda and convenes nobody), `Drop-In Service` (a civic transaction you perform, not a service delivered to you), and `Volunteer` (poll-worker *shifts* are `Volunteer`). Voter-registration drives, candidate forums and "know your ballot" sessions are **not** Voting — they are `Drop-In Service`/`Civic Meeting`/`Talk`.
   - Prefer **one event with one occurrence per voting day** over one event per day. Nine consecutive "Early Voting Oct 24th … Nov 1st" rows for a single poll site is an extraction defect, not nine events.
 
@@ -188,6 +189,7 @@ For these, output `UNKNOWN` and flag for upstream extractor cleanup.
    mtime is older than the batch file). Then bulk-update:
    `UPDATE events SET event_type=%s WHERE id=%s` for each row.
 4. Repeat until `event_type IS NULL` count is 0.
+5. Then run `./venv/bin/python pipeline/medium_variants.py --apply`. The new types decide which medium variant a split genre carries (Horror / Film, / Literature, / Theater …; see tag-system.md "Medium variants").
 
 ### Mode B: Pipeline integration
 

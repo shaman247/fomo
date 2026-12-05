@@ -15,6 +15,7 @@ Two shapes from the 2026-10-18 / 10-30 runs:
 """
 import sys
 import unittest
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -101,6 +102,65 @@ class StreetSiteGroupingTests(unittest.TestCase):
         self.assertEqual(len(groups([QBG, b])), 1)
 
 
+NYC_GOV = 'https://www.nyc.gov/main/events/'
+
+
+def outreach(location, record_id, day, location_id=None):
+    row = {'name': 'Delivery Worker Outreach', 'location': location, 'sublocation': '',
+           'url': NYC_GOV + '?permalinkName=delivery-worker-outreach&id=%d&sequence=1' % record_id,
+           'start_date': day, 'start_time': '10:30am', 'end_date': '', 'end_time': '',
+           'tags': []}
+    if location_id:
+        row['location_id'] = location_id
+    return row
+
+
+class SameSeriesHouseNumberedSiteTests(unittest.TestCase):
+    """BL75(a): nyc.gov w1 cr 148278 fused "Delivery Worker Outreach" at 246
+    Grand Avenue with 22 Linden Blvd (Flatbush Library l297) once the Linden
+    row resolved, because the per-record ?permalinkName=…&id=<n> URLs share a
+    digit-free stem and the same-series exemption skipped the street test."""
+
+    ADDR = {297: '22 Linden Blvd, Brooklyn, NY 11226, USA'}
+
+    def run_rows(self, rows, addresses=None):
+        return group_event_occurrences([dict(r) for r in rows], NYC_GOV,
+                                       location_refs={297: ['Flatbush Library']},
+                                       location_addresses=self.ADDR if addresses is None else addresses)
+
+    def test_unresolved_first_then_resolved_site_stays_apart(self):
+        rows = [outreach('246 Grand Avenue', 1350016, '2026-12-01'),
+                outreach('22 Linden Blvd', 1350036, '2026-12-03', 297)]
+        self.assertEqual(len(self.run_rows(rows)), 2)
+
+    def test_resolved_first_then_unresolved_site_stays_apart(self):
+        rows = [outreach('22 Linden Blvd', 1350036, '2026-12-03', 297),
+                outreach('246 Grand Avenue', 1350016, '2026-12-01')]
+        self.assertEqual(len(self.run_rows(rows)), 2)
+
+    def test_both_unresolved_stay_apart(self):
+        rows = [outreach('25-69 38th Street', 1350056, '2026-12-08'),
+                outreach('891 Amsterdam Avenue', 1350076, '2026-12-15')]
+        self.assertEqual(len(self.run_rows(rows)), 2)
+
+    def test_the_venues_own_address_on_a_series_date_still_groups(self):
+        rows = [outreach('22 Linden Blvd', 1350036, '2026-12-03', 297),
+                outreach('22 Linden Boulevard', 1350096, '2026-12-10')]
+        self.assertEqual(len(self.run_rows(rows)), 1)
+
+    def test_a_room_on_a_series_date_still_groups(self):
+        rows = [outreach('22 Linden Blvd', 1350036, '2026-12-03', 297),
+                outreach('Play Area', 1350096, '2026-12-10')]
+        self.assertEqual(len(self.run_rows(rows)), 1)
+
+    def test_without_the_venue_address_the_rows_own_text_decides(self):
+        # No address for l297 known: the resolved row's own "22 Linden Blvd"
+        # still names its street.
+        rows = [outreach('22 Linden Blvd', 1350036, '2026-12-03', 297),
+                outreach('246 Grand Avenue', 1350016, '2026-12-01')]
+        self.assertEqual(len(self.run_rows(rows, addresses={})), 2)
+
+
 class _SharedPageCursor:
     """apply_crawled_details stub: the row lives at `own`, siblings share its URL."""
 
@@ -149,10 +209,15 @@ LOCMAP = {
     'alternate_names': {}, 'short_names': {}, 'addresses': {}, 'website_scoped': {},
     'website_linked': {}, 'city_states': {},
 }
+# The detail-crawl path drops slots that started more than PAST_START_GRACE_DAYS
+# ago, so the two screenings are dated from today: literal November 2026 dates
+# aged out from 2026-11-21 and the insert assertions below failed with no code change.
+SVA_DAY = (date.today() + timedelta(days=30)).isoformat()
+IFC_DAY = (date.today() + timedelta(days=32)).isoformat()
 DETAIL = {'description': 'Screens at SVA Theatre (Nov 13) and IFC Center (Nov 15).',
           'hashtags': [], 'emoji': '', 'location': 'SVA Theatre',
-          'occurrences': [{'start_date': '2026-11-13', 'start_time': '6:30pm'},
-                          {'start_date': '2026-11-15', 'start_time': '11:45am'}]}
+          'occurrences': [{'start_date': SVA_DAY, 'start_time': '6:30pm'},
+                          {'start_date': IFC_DAY, 'start_time': '11:45am'}]}
 
 
 class SharedDetailPageTests(unittest.TestCase):
@@ -167,10 +232,10 @@ class SharedDetailPageTests(unittest.TestCase):
         return update, inserts
 
     def test_union_town_keeps_ifc_and_only_its_own_screening(self):
-        update, inserts = self.apply([(1603076, 1436, 'SVA Theatre', '2026-11-13', '6:30pm')])
+        update, inserts = self.apply([(1603076, 1436, 'SVA Theatre', SVA_DAY, '6:30pm')])
         self.assertNotIn('location_id = %s', update[0])
         self.assertNotIn('location_name = %s', update[0])
-        self.assertEqual([(p[1], p[2]) for p in inserts], [('2026-11-15', '11:45am')])
+        self.assertEqual([(p[1], p[2]) for p in inserts], [(IFC_DAY, '11:45am')])
 
     def test_without_a_sibling_the_detail_page_still_decides(self):
         update, inserts = self.apply([])
@@ -179,13 +244,13 @@ class SharedDetailPageTests(unittest.TestCase):
         self.assertEqual(len(inserts), 2)
 
     def test_a_same_venue_sibling_is_not_another_venue(self):
-        _, inserts = self.apply([(1603200, 407, 'IFC Center', '2026-11-13', '6:30pm')])
+        _, inserts = self.apply([(1603200, 407, 'IFC Center', SVA_DAY, '6:30pm')])
         self.assertEqual(len(inserts), 2)
 
     def test_detail_dates_all_belonging_to_siblings_keep_the_listing_rows(self):
         cursor = _SharedPageCursor((407, 'IFC Center'),
-                                   [(1603076, 1436, 'SVA Theatre', '2026-11-13', '6:30pm')])
-        data = dict(DETAIL, occurrences=[{'start_date': '2026-11-13', 'start_time': '6:30pm'}])
+                                   [(1603076, 1436, 'SVA Theatre', SVA_DAY, '6:30pm')])
+        data = dict(DETAIL, occurrences=[{'start_date': SVA_DAY, 'start_time': '6:30pm'}])
         apply_crawled_details(cursor, _Conn(), 1603122, data, TAGS,
                               locations_map=LOCMAP, event_name='Union Town')
         self.assertFalse([s for s in cursor.statements

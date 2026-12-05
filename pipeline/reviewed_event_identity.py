@@ -52,12 +52,35 @@ def _untimed_days(rows):
         return None
 
 
+def _fragment_route(fragment):
+    """The route of a hash-routed single-page app (`#/events/123`, `#!/e/9`).
+
+    Such sites put the whole page address in the fragment, so `urlsplit` gives
+    path "/" and no query: The Bitter End's `bitterend.com/#/events/<id>` was
+    therefore read as the homepage and its D06 redirects were never written
+    (BL113 d). A plain page anchor (`#tickets`, `#top`) is not a route.
+    """
+    route = fragment[1:] if fragment.startswith('!') else fragment
+    return route.strip('/') if route.startswith('/') else ''
+
+
+def _specific_url(url):
+    """An http(s) URL that addresses something below the site root."""
+    try:
+        parsed = urlsplit(url or '')
+    except ValueError:
+        return False
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return False
+    return bool(parsed.path.strip('/') or parsed.query or _fragment_route(parsed.fragment))
+
+
 def _program_url(url, website_id, listing, allow_listing=False):
     try:
         parsed = urlsplit(url or '')
         if parsed.scheme not in ('http', 'https') or not parsed.hostname:
             return False
-        return allow_listing or bool((parsed.path.strip('/') or parsed.query)
+        return allow_listing or bool(_specific_url(url)
                                      and (website_id, url.rstrip('/')) not in listing)
     except ValueError:
         return False
@@ -85,6 +108,11 @@ def record_merge(cursor, keep_id, duplicate_id, *, reviewed_source_ids=()):
     verify their historical association with this duplicate; we never infer
     that association from all sources currently attached to the survivor.
     Venue and reviewed-slot bounds apply equally to these source identities.
+
+    Returns the source identities this call stored ([] when it stored none:
+    the loser has no venue, no dates, a cross-venue survivor without one, or
+    no specific source URL). `find_duplicate_events.merge_pair` reports a
+    merge that leaves no redirect row.
     """
     if keep_id == duplicate_id:
         raise ValueError('An event cannot redirect to itself')
@@ -129,15 +157,15 @@ def record_merge(cursor, keep_id, duplicate_id, *, reviewed_source_ids=()):
     # merger's cross-location guard still holds for every other source. It is
     # recorded as a location bridge, limited to the loser's exact venue.
     if not duplicate['location_id']:
-        return
+        return []
     bridge = duplicate['location_id'] != keep['location_id']
     if bridge and not keep['location_id']:
-        return
+        return []
     dates = _rows(cursor, '''SELECT start_date,start_time,end_date FROM event_occurrences
         WHERE event_id=%s''', (duplicate_id,))
     reviewed_slots = {slot((r['start_date'],r['start_time'],r['end_date'])) for r in dates}
     if not reviewed_slots:
-        return
+        return []
     sources = _rows(cursor, '''SELECT ce.id,ce.name,ce.url,ce.location_id,cr.website_id,
         o.start_date,o.start_time,o.end_date FROM event_sources es
         JOIN crawl_events ce ON ce.id=es.crawl_event_id
@@ -147,11 +175,7 @@ def record_merge(cursor, keep_id, duplicate_id, *, reviewed_source_ids=()):
     def add(name, url, website_id, location_id, slots):
         if not website_id or location_id != duplicate['location_id'] or not name_key(name):
             return
-        try:
-            parsed = urlsplit(url or '')
-            if parsed.scheme not in ('http','https') or not parsed.hostname or not (parsed.path.strip('/') or parsed.query):
-                return
-        except ValueError:
+        if not _specific_url(url):
             return
         key = (website_id, url, name_key(name), location_id)
         identities.setdefault(key, set()).update(slots & reviewed_slots)
@@ -183,6 +207,7 @@ def record_merge(cursor, keep_id, duplicate_id, *, reviewed_source_ids=()):
             VALUES (%s,%s,%s,%s) ON DUPLICATE KEY UPDATE survivor_id=VALUES(survivor_id),
             survivor_name=VALUES(survivor_name),source_identities=VALUES(source_identities)''',
             (duplicate_id,keep_id,keep['name'],json.dumps(scopes,ensure_ascii=False)))
+    return scopes
 
 
 def record_unmapped_aliases(cursor, keep_id, duplicate_id, *, reviewed_source_ids,

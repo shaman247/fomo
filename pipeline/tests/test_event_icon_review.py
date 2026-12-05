@@ -14,7 +14,9 @@ from event_icon_assignments import (desired_assignment, export_icon, manual_assi
 from event_icon_review import (catalog_revision, make_packets, review_reason,
                                validate_decisions, refresh_review_state,
                                collect_opportunities, metadata, validate_opportunities)
-from event_icon_review import fetch_review_events
+from event_icon_review import (fetch_review_events, catalog_view, load_ledger, record_revision)
+from event_icons import CATALOG
+import tempfile
 
 EVENT = dict(id=1, name='Community Games', description='A night of Go with boards and stones.',
              tags=['Games'], venue='Community Center', urls=['https://example.com/go'])
@@ -76,6 +78,64 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(make_packets([EVENT], {1:row})[0], [])
         self.assertIsNone(export_icon(EVENT, row))
         self.assertEqual(review_reason(EVENT, row, 'new-catalog'), 'changed-catalog')
+
+    def edited_view(self, icon_id, **changes):
+        icons = [dict(i, **changes) if i['id'] == icon_id else i for i in CATALOG['icons']]
+        return catalog_view(icons)
+
+    def test_catalog_edit_requeues_only_reviews_that_used_the_entry(self):
+        go, bingo, fallback = self.reviewed(), self.reviewed('bingo'), self.reviewed(None, 'fallback')
+        self.assertEqual(metadata(go)['catalog_scope']['icon'], 'game-go')
+        avoid = self.edited_view('game-go', avoid_for='Anything but Go.')
+        self.assertEqual(review_reason(EVENT, go, avoid), 'changed-catalog')
+        self.assertIsNone(review_reason(EVENT, bingo, avoid))
+        self.assertIsNone(review_reason(EVENT, fallback, avoid))
+        # A display-only fallback emoji is still the icon's own entry.
+        emoji = self.edited_view('game-go', fallback_emoji='⚪')
+        self.assertEqual(review_reason(EVENT, go, emoji), 'changed-catalog')
+        self.assertIsNone(review_reason(EVENT, fallback, emoji))
+
+    def test_widened_use_for_or_new_icon_requeues_fallback_reviews(self):
+        go, fallback = self.reviewed(), self.reviewed(None, 'fallback')
+        widened = self.edited_view('bingo', use_for='Bingo and any numbers game.')
+        self.assertEqual(review_reason(EVENT, fallback, widened), 'changed-catalog')
+        self.assertIsNone(review_reason(EVENT, go, widened))
+        added = catalog_view(CATALOG['icons'] + [dict(id='game-new', label='New', fallback_emoji='🎲',
+                                                     use_for='A new game.', avoid_for='')])
+        self.assertEqual(review_reason(EVENT, fallback, added), 'changed-catalog')
+        self.assertIsNone(review_reason(EVENT, go, added))
+
+    def test_legacy_rows_resolve_their_scope_through_the_revision_ledger(self):
+        row = self.reviewed()
+        info = metadata(row); del info['catalog_scope']
+        legacy = dict(row, evidence_json=json.dumps(info))
+        current = catalog_view()
+        avoid = self.edited_view('game-go', avoid_for='Anything but Go.')
+        other = self.edited_view('bingo', avoid_for='Anything but bingo.')
+        ledger = {current['revision']: dict(entries=current['entries'], coverage=current['coverage'])}
+        with patch('event_icon_review.load_ledger', return_value=ledger):
+            self.assertIsNone(review_reason(EVENT, legacy, current))
+            self.assertIsNone(review_reason(EVENT, legacy, other))
+            self.assertEqual(review_reason(EVENT, legacy, avoid), 'changed-catalog')
+        with patch('event_icon_review.load_ledger', return_value={}):
+            # Same global revision needs no ledger; an unknown one stays conservative.
+            self.assertIsNone(review_reason(EVENT, legacy, current))
+            self.assertEqual(review_reason(EVENT, legacy, other), 'changed-catalog')
+
+    def test_ledger_records_revisions_idempotently(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'ledger.json'
+            self.assertEqual(record_revision(path=path), catalog_revision())
+            record_revision(path=path)
+            data = json.loads(path.read_text())
+            self.assertEqual(list(data['revisions']), [catalog_revision()])
+            self.assertEqual(data['revisions'][catalog_revision()]['entries'], catalog_view()['entries'])
+
+    def test_repo_ledger_is_well_formed(self):
+        ledger = load_ledger()
+        self.assertTrue(ledger)
+        for view in ledger.values():
+            self.assertTrue(view['coverage'] and view['entries'])
 
     def test_context_and_content_changes_return_to_queue(self):
         row = self.reviewed()

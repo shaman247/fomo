@@ -488,12 +488,25 @@ def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True, allow_multi_branc
     (`multi_branch_conflict`): fix the mis-pinned row or dismiss the pair. Pass
     allow_multi_branch=True only after verifying on the live source that both
     rows are one session.
+
+    Returns True when a merge redirect (`event_merge_redirects`) now exists for
+    the pair. False means the merge succeeded but nothing will steer the
+    loser's source back to keep_id on a later crawl (the loser has no venue,
+    no dates or no specific source URL), so a note is printed to stderr; check
+    whether the duplicate needs another fix.
     """
     if not allow_multi_branch:
         reason = multi_branch_conflict(cursor, keep_id, delete_id)
         if reason:
             raise ValueError(f'Multi-branch pair {keep_id}/{delete_id}, not a duplicate: {reason}')
     record_merge(cursor, keep_id, delete_id)
+    cursor.execute('SELECT 1 FROM event_merge_redirects WHERE duplicate_id = %s AND survivor_id = %s',
+                   (delete_id, keep_id))
+    redirect_written = bool(cursor.fetchall())
+    if not redirect_written:
+        print(f'NOTE merge_pair({keep_id}, {delete_id}): no merge redirect written '
+              '(loser has no venue, no dates or no specific source URL); a later crawl '
+              'of its source can re-create the duplicate', file=sys.stderr)
     cursor.execute("""
         SELECT start_date, start_time, end_date, end_time, sort_order
         FROM event_occurrences WHERE event_id = %s
@@ -556,6 +569,7 @@ def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True, allow_multi_branc
            AND o1.id > o2.id
         WHERE o1.event_id = %s
     """, (keep_id,))
+    return redirect_written
 
 
 def print_pairs(pairs, label):

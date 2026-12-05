@@ -40,6 +40,15 @@ from math import cos, radians
 # (0.47 km, Columbus Circle) passes, which is harmless: a JALC pin should not
 # be pulled back to the campus either.
 MAX_CONTAINMENT_KM = 0.6
+# The same test for a generic AREA row (a park, a district) whose extent is far
+# larger than 0.6 km: Central Park 192 is 4 km long, and its Naumburg
+# Bandshell 1536 (1.19 km) and North Meadow 8916 (1.23 km) name it but sit
+# beyond the campus gate (BL122 (a), 2026-12-04). Read ONLY by the merger's
+# area-page tier (`merger._match_by_page_in_area`), which also needs the same
+# publisher page, the exact title and a shared slot. It is not a containment
+# signal on its own: hotels named "... Central Park" on Central Park South sit
+# 2.1-2.5 km from the centroid, as far as the park's own southern edge.
+LARGE_AREA_MAX_KM = 2.5
 
 _CONNECTORS = {'the', 'at', 'of', 'and', 'a', 'an', 'in', 'on', 'for', 's'}
 # Words that name a KIND of place; a key made only of these (plus connectors)
@@ -149,14 +158,14 @@ class LocationContainment:
                 return True
         return False
 
-    def _near(self, a, b):
+    def _near(self, a, b, max_km=MAX_CONTAINMENT_KM):
         ca, cb = self._coords.get(a), self._coords.get(b)
         if not ca or not cb or None in ca or None in cb:
             return False
         lat_a, lng_a, lat_b, lng_b = float(ca[0]), float(ca[1]), float(cb[0]), float(cb[1])
         dy = (lat_a - lat_b) * 111.0
         dx = (lng_a - lng_b) * 111.0 * cos(radians((lat_a + lat_b) / 2))
-        return (dx * dx + dy * dy) ** 0.5 <= MAX_CONTAINMENT_KM
+        return (dx * dx + dy * dy) ** 0.5 <= max_km
 
     def _cell(self, loc_id):
         lat, lng = self._coords.get(loc_id) or (None, None)
@@ -178,6 +187,40 @@ class LocationContainment:
                                 found.add(other)
             self._related[loc_id] = frozenset(found)
         return self._related[loc_id]
+
+    def names_place(self, loc_id, text):
+        """True when a free-text venue label could name location `loc_id`.
+
+        Word-boundary containment either way against the row's name, its
+        global alternate names and its address: "Slattery's" names 4211
+        "Slattery's Midtown Pub", "8 E 36th St" names it through its address.
+        Unknown on either side counts as naming it (no evidence of another
+        place). Read by the merger's same-capture venue veto (BL25 (f)), which
+        only acts on a label that names something else.
+        """
+        label = normalize(text)
+        if not label or loc_id not in self._texts:
+            return True
+        padded = f' {label} '
+        for other in list(self._texts.get(loc_id, ())) + [self._addresses.get(loc_id) or '']:
+            if not other:
+                continue
+            other_padded = f' {other} '
+            if padded in other_padded or other_padded in padded:
+                return True
+        return False
+
+    def contains_wide(self, outer, inner):
+        """`contains` for a generic AREA `outer` with the distance gate widened
+        to LARGE_AREA_MAX_KM (see there). False for a non-generic outer."""
+        if outer is None or inner is None or outer == inner:
+            return False
+        if not self._generic.get(outer):
+            return False
+        return (outer in self._keys and inner in self._keys
+                and self._mentions(outer, inner)
+                and not self._mentions(inner, outer)
+                and self._near(outer, inner, LARGE_AREA_MAX_KM))
 
     def contains(self, outer, inner):
         """True when location `inner` is a venue inside location `outer`."""

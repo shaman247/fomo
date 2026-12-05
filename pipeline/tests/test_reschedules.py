@@ -168,12 +168,18 @@ class Cursor:
 
     def execute(self, sql, params):
         self.calls.append((sql, params))
+        self.last_sql = sql
 
     def fetchone(self):
         return EVENT['name'], EVENT['location_id'], False
 
     def fetchall(self):
-        return [(s['id'], s['name'], s['description'], s['location_id'], s['website_id'],
+        # reconcile_reschedules reads the source ids first, then their rows led by
+        # source_rows.ORDER_COLUMNS (website, crawl result, crawl event).
+        if 'FROM event_sources' in self.last_sql:
+            return [(s['id'],) for s in self.sources]
+        return [(s['website_id'], s['id'], s['id'],
+                 s['id'], s['name'], s['description'], s['location_id'], s['website_id'],
                  s['crawled_at'], *o) for s in self.sources for o in s['occurrences']]
 
 

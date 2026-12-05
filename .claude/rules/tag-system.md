@@ -1,6 +1,16 @@
 ---
 paths:
-  - "pipeline/**"
+  - "pipeline/processor.py"
+  - "pipeline/db.py"
+  - "pipeline/merger.py"
+  - "pipeline/exporter.py"
+  - "pipeline/extractor.py"
+  - "pipeline/session_details.py"
+  - "pipeline/medium_variants.py"
+  - "pipeline/occasion_tags.py"
+  - "pipeline/event_types.py"
+  - "pipeline/geographic_hierarchy.py"
+  - "pipeline/tag_*.py"
   - "scripts/populate_tag_hierarchy.py"
   - "scripts/backfill_category_tags.py"
   - "scripts/export_tag_hierarchy_html.py"
@@ -73,7 +83,9 @@ Curated tags are organized into a DAG (directed acyclic graph) via the `tag_hier
 The "what is the event *about*?" (content/genre) axis. Each root has 2-4 levels of specificity beneath it. Roots, roughly largest-subtree first (exact descendant counts drift constantly — don't treat these as authoritative):
 - **Music**, **Community**, **Art**, **Education**, **Wellness**, **Nightlife**, **Theater**, **Film**, **Literature**, **Sports**, **Outdoor**, **Comedy**, **Dance**, **Family**, **Games**
 
-**Audience and occasion facets (BL23 ruling, 2026-10-12).** **Age** 🪪 is eligibility — who may attend: All Ages, Young Adults, 18+, 21+. **Family** is intent — programming designed for children/families (Kids, Storytime, Family Program …). Eligibility never derives Family; Beginner Friendly sits under Education. A reviewed Family removal is an `event_tag_blocks` row, because crawl history (the extractor often emits "Family" next to "All Ages") would re-add it on the next merge. **Occasion** 🗓️ holds Halloween 🎃 (not under Holiday → Community, which would make horror screenings Community). LEGO stays a search keyword: 137 of 143 members already carry Family, and Creative Play would add Family to the adult/teen/robotics rest. Movies was consolidated into Film (redirect kept); "Womens History" was renamed "Women's History" by consolidation, so the old name redirects.
+**Audience and occasion facets (BL23 ruling, 2026-10-12).** **Age** 🪪 is eligibility — who may attend: All Ages, Young Adults, 18+, 21+. **Family** is intent — programming designed for children/families (Kids, Storytime, Family Program …). Eligibility never derives Family; Beginner Friendly sits under Education. A reviewed Family removal is an `event_tag_blocks` row, because crawl history (the extractor often emits "Family" next to "All Ages") would re-add it on the next merge. **Occasion** 🗓️ holds Halloween 🎃 (not under Holiday → Community, which would make horror screenings Community). **Occasion tags expire with their season (2026-11-18, `pipeline/occasion_tags.py`):** tags are event-level, so a recurring series that absorbed one themed edition (Baby + Me: Costume Storytime, Candela Fridays' costume party) wore Halloween on every later date. On 11-18, 37 events still had it, mid-November through February. A tag in `tag_hierarchy.occasion_seasons` (city config, MM-DD window; Halloween 09-01..11-02) stays only while a remaining date is in season, the event's own title names it, or the event has no remaining date. Otherwise it is dropped with its descendants and orphaned ancestors (Occasion), and an event left rootless gets Other. Enforced where the merge writes tags (`gate_event_tags`, matched and new events) and by a global sweep at the end of every merge (log `OCCASION-EXPIRED`). Preview/repair by hand: `./venv/bin/python pipeline/occasion_tags.py [--apply]`. Dated holidays under Holiday → Community (Valentines Day, St. Patricks Day, New Years Eve …) are not gated until they get a reviewed window in the config. LEGO stays a search keyword: 137 of 143 members already carry Family, and Creative Play would add Family to the adult/teen/robotics rest. Movies was consolidated into Film (redirect kept); "Womens History" was renamed "Women's History" by consolidation, so the old name redirects.
+
+**Instance tags do not define a series (2026-11-18, decisions.md).** Tags are stored per event, so three layers keep one date's theme off the whole event: the processor gives a record fused from several sessions the tags most sessions share (`session_details.shared_session_tags`); the merge vote ignores instance records, i.e. a record listing a strict minority of the days its own capture gives the event, beside a series record, under a title that adds a word to the series title ("… (Open Cap/Eng Sub)", "…: Holiday Concert", "Opening Reception: …"; `merger.instance_records`, log `INSTANCE-RECORD`); and the extraction prompts require each tag to hold for every listed date. Occasion seasons are the net for whatever still gets through. Narrowing the vote by time (live-only, windowed, page-anchored, firmer keep threshold) was measured and rejected: it mostly strips Free / Community / Education.
 
 ### Format (1 root → 6 categories → 39 types)
 The "what is the attendee *doing*?" (structural) axis — mirrors `events.event_type` (see `.claude/rules/database-schema.md` and `pipeline/event_types.py`). One `Format` 🎫 root → six category tags (Performance, Participatory, Browsable, Social, Gathering, **Outings**) → the 39 type leaves (Concert, Workshop, Tour, …). Category tag names match the taxonomy category names exactly, with one unavoidable exception: the `Outing` category would collide with the `Outing` leaf (`(tags.name, tags.scope)` is UNIQUE), so the category tag is **"Outings"** (plural) while the leaf stays "Outing".
@@ -134,7 +146,7 @@ The geographic place names live in `config/<FOMO_CITY>.yaml` under `geotags` (th
 
 Some tag names have genuinely distinct meanings depending on context (e.g. "Pool" = swimming or billiards; "Drama" = stage or film). Rather than forcing one meaning or multi-parenting (which causes filter pollution since events get *all* parent ancestors), these are split into named variants like `Drama / Theater` and `Drama / Film`. The pipeline picks the right variant by inspecting an event's other tags.
 
-- **Storage**: variants are sibling rows in `tags` with names of the form `Foo / Bar`. The frontend strips the ` / Bar` suffix for display via `Utils.getTagDisplayName()` — only the filter tree's parent path conveys which variant a user clicked.
+- **Storage**: variants are sibling rows in `tags` with names of the form `Foo / Bar`. The frontend strips the ` / Bar` suffix for display via `Utils.getTagDisplayName()` (chips, popups, quick filters, the venue selector). The topic selector (`src/js/ui/tagSelector.js`) has its own contextual rule: in the tree a variant drops the half its parent row already says (Film › "Horror", but Opera › "Film"), and where there is no parent row (button, active list, aria labels) it reads "Horror (Film)".
 - **Disambiguation rules** live in the `tag_disambiguations` table:
   - `ambiguous_alias` — normalized form of the AI-emitted tag (e.g. `drama`)
   - `context_tag_id` — the rule fires if this tag (or any of its descendants) is among the event's co-tags. NULL means unconditional fallback.
@@ -143,7 +155,108 @@ Some tag names have genuinely distinct meanings depending on context (e.g. "Pool
 - **Pipeline integration**: `process_tags()` in `pipeline/processor.py` defers ambiguous aliases during the main loop and resolves them in a second pass once co-tags are known. Rules are loaded via `db.get_tag_disambiguations()`.
 - **Default fallback**: every alias should have one rule with `context_tag_id=NULL` and `priority=0` — this is the variant chosen when no co-tag matches.
 
-Currently split: Avant Garde (Art / Music), Pool (Swimming / Billiards), Open Mic (Music / Comedy / Poetry), Biography (Film / Literature), Musical (Theater / Film), Drama (Theater / Film), Storytelling (Theater / Literature / Community). Context-only rules (2026-10-07): `qa` → Q&A with Film, `rb` → R&B with Music, `indianclassical` → Indian Dance keyword with Dance; each falls back to the plain name.
+Currently split: Avant Garde (Art / Music), Pool (Swimming / Billiards), Open Mic (Music / Comedy / Poetry), Storytelling (Theater / Literature / Community), and the medium splits below. Context-only rules (2026-10-07): `qa` → Q&A with Film, `rb` → R&B with Music, `indianclassical` → Indian Dance keyword with Dance; each falls back to the plain name.
+
+### Medium variants (user ruling 2026-11-20; `pipeline/medium_variants.py`)
+
+The user rejected genre roots (Horror and Mystery as top-level topics) and asked for one consistent rule.
+
+- **R1. Media roots.** Film, Theater and Literature are *media roots*: Film = screenings, Theater = live stage
+  performance, Literature = books and reading. A tag may imply a media root only when its members are events in that
+  medium, or practice of that craft (classes and workshops). Every other topic root is content and is not governed by
+  this rule.
+- **R2. An event's medium**, in order:
+  1. `event_type`: Screening → Film, Theater Show → Theater, Reading → Literature.
+  2. Practice types (Class, Workshop, Camp, Open Practice): never a mislabel, never a reason to split.
+  3. Otherwise a medium-marker co-tag (Cinema, Movie Night … / Live Theater, New Play … / Book Club, Author Talk …).
+  4. Otherwise none.
+- **R3. Split, re-home or leave.** Count a tag's live upcoming members per medium.
+  - **Split** when two or more media each have ≥ 5 members and ≥ 5 % of the medium-known members.
+  - **Re-home** to the one qualifying medium when it differs from the current parent.
+  - **Leave** the tag otherwise.
+  - The 2026-11-20 measurement was bimodal: ≥ 9 % or ≤ 3 events. Strays below the floor stay with the weekly
+    audit's blocks. Re-measure at the 90-day hierarchy check.
+- **R4. Naming.** Variants are `<Tag> / <Media root>` and display as the bare word under their medium. A curated tag
+  that already names the concept in one medium is consolidated into the variant (Horror Cinema → Horror / Film, Film
+  Premiere → Premiere / Film). Medium-named keyword children become aliases of their variant.
+- **R5. Parents.**
+  - A variant's parent is its media root.
+  - The bare tag stays curated only when it has a non-media parent (Opera → Music, Disney → Family); its variants
+    then also sit under it.
+  - Otherwise the bare tag is demoted to a keyword: id, aliases and search are kept.
+- **R6. Selection.**
+  1. The event's own `event_type` wins. A media type whose medium has no variant gets the bare tag, never another
+     medium's variant.
+  2. Otherwise exactly one co-tag implying one of the family's roots. The roots themselves and family members are
+     not evidence.
+  3. Otherwise the **bare tag**: a search keyword, with no chip and no media root (user ruling F1). The older
+     Drama, Musical and Biography splits follow the same rule, including the keyword fallback (F2).
+  4. Old links and Favorites to a bare split name are not redirected (F3).
+- **R7. Children of a split tag.**
+  - A curated child with < 5 live members is demoted to a keyword (2026-11-20: Body Horror, Supernatural, Vampire,
+    Crime Thriller, Psychological Thriller).
+  - A child that has another parent keeps that parent (Espionage → Film).
+  - Keyword children lose their inference edge.
+- **R8. Never:**
+  - new top-level roots for genres or attributes;
+  - one tag under several media roots (the old Sci-fi → Film + Literature);
+  - a media root implied for members that are not in that medium.
+
+**Mechanism.** `event_type` is assigned after the merge, by `/classify-event-types`, so extraction cannot see it.
+- **Extraction.** `tag_disambiguations` holds only co-tag rules (the media root or any descendant, priority 100)
+  and the bare fallback (NULL context, priority 0). Families are listed in the city config
+  `tag_hierarchy.medium_splits`.
+- **Event level.** `medium_variants.resolve` applies R6.
+  - The merge calls `gate_event_tags` for a matched typed event, beside the occasion gate. It also rewrites that
+    source's `crawl_event_tags` to the same name, so the tag vote never splits one genre across bare and variant
+    spellings.
+  - The end-of-merge occasion sweep also runs `medium_variants.sweep`.
+  - `/classify-event-types` step 5 runs `pipeline/medium_variants.py --apply` once new types are written.
+  - Untyped events (between their first merge and classification) keep what extraction chose.
+  - A replaced tag's ancestors that no remaining tag implies are dropped. The event's own medium root is never
+    dropped. Blocks are honoured, and a second run changes nothing.
+- **Audit.** `audit_tag_facets.py` reports, without failing, `medium_variant_contradicts_event_type` and
+  `medium_split_bare_on_typed_media_event`.
+
+**Split 2026-11-20:**
+
+| Family | Variants | Bare tag after the split |
+|---|---|---|
+| Horror | Film, Literature, Theater | keyword |
+| Mystery, Sci-fi, Fantasy, Thriller, Romance, Anime | Film, Literature | keyword |
+| Premiere | Film, Theater | keyword |
+| Opera | Film, Theater | curated under Music |
+| Disney | Film, Theater | curated under Family |
+| Drama, Musical | Film, Theater | keyword |
+| Biography | Film, Literature | keyword |
+
+Re-homed: Repertory, Matinee and Crime → Film; Spoken Word → Literature only. Broadway sits under Theater only.
+
+**Comedy (2026-11-27):** bare **Comedy** stays the curated live-comedy root. Screenings carry **Comedy / Film**, which
+sits under Film only, so the Comedy chip holds no films. Theater Shows and Readings keep bare Comedy.
+- Theater was not split, although it cleared the floor (203 of 443 medium-known members). Most of those Theater
+  Shows are drag, cabaret, variety or solo comic acts, not plays.
+- Two extensions:
+  - A family may list a single media root when its bare tag keeps a curated non-media home (a filter root, or a
+    non-media parent).
+  - `tag_hierarchy.medium_split_home_types` (`Comedy: [Comedy Show]`) lists event types that are the bare tag's own
+    home. They keep the bare tag and ignore film co-tags.
+- Rom Com is re-homed under Comedy / Film.
+- Numbers and the blocks: decisions.md, "Cross-medium genre tags".
+- **Child conflicts (2026-12-04).** A screening resolved to Comedy / Film that keeps a curated Comedy child (Dark
+  Comedy, Slapstick, Physical Comedy) still implies bare Comedy, so the facet audit's ancestor repair would re-add it
+  and the next sweep remove it. `medium_variants.sweep` now blocks the bare base on such an event (reason
+  `medium_variant_child_conflict`, `child_conflicts()`), as the 11-27 ruling did by hand for its four screenings.
+
+**Visual-art subjects (2026-12-04).** Painting, Photography, Drawing, Sculpture, Printmaking, Ceramics … are visual
+media under Visual Arts. A tag under one visual medium must be that medium's own technique, material, movement or
+medium-named form (Watercolor, Oil Painting, Landscape Painting, Handbuilding, Letterpress, Nature Photography). A
+subject any medium can depict sits under **Visual Arts**, like Landscape Art and Botanical Art: Still Life,
+Portraiture, Cityscape and Sunset Art moved off Painting (config `tag_hierarchy.parents.event`). This is the R3 "leave
+under a neutral home" outcome, not a split: no second medium reached the 5-member floor (Still Life: Painting 8,
+Drawing 2, Photography 2; Portraiture: Painting 8, Drawing 3, Photography 2, Collage 2, plus 10 past film-portrait
+screenings). Re-measure at the 90-day hierarchy check (`.scratch/fix1204/taxonomy/measure_visual.py`).
+Evidence and the inventory are in `.scratch/backlog-1120/taxonomy/POLICY.md` and `RESULT-phase2.md`.
 
 ## Tag Aliases
 

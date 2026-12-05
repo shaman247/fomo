@@ -47,16 +47,43 @@ const DataManager = (() => {
      * @returns {Promise<string>} The raw response body text
      * @throws {Error} Network, timeout, or HTTP errors with user-friendly messages
      */
+    // Reads the body as a stream, calling onProgress for every chunk received.
+    // Falls back to response.text() where streams are unavailable.
+    async function _readBody(response, onProgress) {
+        if (!response.body || typeof response.body.getReader !== 'function' || typeof TextDecoder === 'undefined') {
+            return response.text();
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let text = '';
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            onProgress();
+            text += decoder.decode(value, { stream: true });
+        }
+        return text + decoder.decode();
+    }
+
     async function _fetchText(url, timeout, fetchOptions) {
         for (let attempt = 0; ; attempt++) {
             const attemptTimeout = timeout * 2 ** attempt;
-            // The timeout covers the body as well: a stalled body read times out too.
+            // The timeout is a stall timeout: it restarts whenever headers or body
+            // bytes arrive, so a slow download that keeps progressing is never
+            // aborted and restarted from zero (2026-11-21: on a slow host, clients
+            // re-downloaded a 618 KB chunk three times and gave up, while the
+            // server logged every attempt as a complete 200).
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), attemptTimeout);
+            let timeoutId = setTimeout(() => controller.abort(), attemptTimeout);
+            const restartTimer = () => {
+                clearTimeout(timeoutId);
+                timeoutId = setTimeout(() => controller.abort(), attemptTimeout);
+            };
             let response;
             try {
                 response = await fetch(url, { ...(fetchOptions || {}), signal: controller.signal });
-                if (response.ok) return await response.text();
+                restartTimer();
+                if (response.ok) return await _readBody(response, restartTimer);
             } catch (error) {
                 if (attempt < RETRY_DELAYS_MS.length) {
                     await _whenVisible();
@@ -75,16 +102,18 @@ const DataManager = (() => {
             }
 
             // HTTP errors are answers from the server, not dropped connections: no retry.
+            // `status` tells callers an answer arrived (e.g. a 404 for an optional file).
+            const httpError = message => Object.assign(new Error(message), { status: response.status });
             if (response.status === 404) {
-                throw new Error(`Data file not found (404). The requested resource may have been moved or deleted.`);
+                throw httpError(`Data file not found (404). The requested resource may have been moved or deleted.`);
             } else if (response.status === 500) {
-                throw new Error(`Server error (500). Please try again later.`);
+                throw httpError(`Server error (500). Please try again later.`);
             } else if (response.status >= 400 && response.status < 500) {
-                throw new Error(`Client error (${response.status}). Please refresh the page and try again.`);
+                throw httpError(`Client error (${response.status}). Please refresh the page and try again.`);
             } else if (response.status >= 500) {
-                throw new Error(`Server error (${response.status}). Please try again later.`);
+                throw httpError(`Server error (${response.status}). Please try again later.`);
             } else {
-                throw new Error(`HTTP error! status: ${response.status}`);
+                throw httpError(`HTTP error! status: ${response.status}`);
             }
         }
     }
@@ -147,10 +176,13 @@ const DataManager = (() => {
      * @param {number} timeout - Timeout in milliseconds (default: 10000ms)
      * @param {Object} [fetchOptions] - Extra fetch() options (e.g. {cache: 'no-cache'})
      * @param {string} [knownHash] - hash of a cached copy; skips the parse on a match
+     * @param {{quiet?: boolean}} [options] - quiet: don't console.error a failure (the
+     *   background refresh reports its own failures as warnings: the visitor never
+     *   sees them, so they must not reach the client error reporter)
      * @returns {Promise<{data: (Object|undefined), bytes: Uint8Array, hash: string, unchanged: boolean}>}
      * @throws {Error} Network, timeout, or parsing errors with user-friendly messages
      */
-    async function fetchDataHashed(url, timeout = 10000, fetchOptions, knownHash) {
+    async function fetchDataHashed(url, timeout = 10000, fetchOptions, knownHash, options) {
         try {
             // Distinguish incompatible payloads in the browser HTTP cache as well as IndexedDB.
             const versionedUrl = `${url}${url.includes('?') ? '&' : '?'}schema=${DataCache.schemaVersion}`;
@@ -161,7 +193,7 @@ const DataManager = (() => {
             });
             return { data, bytes, hash, unchanged: skipParse };
         } catch (error) {
-            console.error(`Failed to fetch data from ${url}:`, error);
+            if (!(options && options.quiet)) console.error(`Failed to fetch data from ${url}:`, error);
             throw error;
         }
     }

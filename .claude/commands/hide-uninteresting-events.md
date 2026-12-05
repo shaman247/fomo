@@ -37,7 +37,8 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 **Key distinctions**:
 - A "Sunday Jazz Brunch" with live performers is an event. A "Sunday Brunch" that's just a restaurant's regular menu is not.
 - "Venue Closed for Private Event" is not an event — it's a closure notice.
-- Members-only events at museums and similar institutions (where membership is easily available to the public for a fee) **are fine to keep**. But invite-only events with no public access should be suppressed.
+- Members-only programming (member previews, member mornings/evenings, member tours, members' parties, "Free Member Event") **is suppressed**, even at museums where membership is sold publicly: attending requires buying a membership, not a ticket. This matches the extractor's rule and `decisions.md` "Members-only events: one ruling (2026-11-20)". Keep events anyone can attend by buying a ticket (member discounts or priority booking don't matter), members' exhibitions open to the public, and public events merely *hosted* by a members' group. Invite-only events with no public access are suppressed too.
+- **Supporter-only sessions follow the same rule (2026-11-24):** donor rehearsals, donor-only or patron-only previews, "Patron Exclusive" dinners and patron-week events require giving at some level, not a ticket, so they are suppressed. Titles that say so ("Donor Rehearsal: …", "Donors Only", "Patron Exclusive", "Patrons-only Preview") are dropped at processing by the `supporter_only` junk rule; bare "Donor …" / "Patron …" titles reach this review (pattern 8) and are judged on their text. Keep benefit galas and fundraisers anyone can buy a ticket to, public OPEN rehearsals, blood-donor drives, workshops *about* donors, and a library's programs for its "patrons" (cardholders).
 - Community board meetings and public hearings **are events** — we want to encourage civic engagement. But internal organizational meetings (staff meetings, working group meetings for a specific org) are not.
 - Support groups and 12-step meetings (AA, NA, Al-Anon) **are events** — they're open to anyone who needs them. Niche is fine; closed is not.
 - Open dress rehearsals and comedy audition shows **are events** — the public can attend. But closed company auditions and professional development sessions for industry professionals are not.
@@ -85,6 +86,10 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 - Internal campus events (class fundraisers, student-only activities not open to the public)
 - Websites whose events are entirely non-public (e.g., arts education nonprofits that only list school residencies) — disable the website and suppress all events
 - Calendar-widget leakage: `HOLD:` / `Hold for ...` / `Hold - ...` placeholders, `Copy of ...` duplicates, internal admin notes ("collect info", "quarter over", "payroll"), and personal appointments at unrelated venues. When a site embeds a shared iCal/Google Calendar, member-added private entries can leak through. Common giveaways: bare lowercase noun names ("electrolysis", "haircut", "physical"), venue address completely unrelated to the host website, names of individuals in parens (e.g., "(Maurice)", "(Host Karen)") that signal an internal scheduling hold.
+- Passive programs nobody attends (2026-11-27, run1127): library take-&-make / grab-&-go kits and take-home craft bags (processor's `take_home_kit` junk rule drops most at ingest; pattern 48 surfaces the rest), **at-home volunteer projects** (NENPL "<project> Volunteers" at "Offsite Location" with a month-long all-day window: teens collect materials and turn the work in), and on-demand streaming picks ("Kanopy Flick of the Month": an all-day online listing recommending a film to stream). Same ruling as BPL "Grab and Go" kits (decisions.md). In-library volunteer shifts with a clock time (Chess Club Volunteers, Noon Year's Eve Volunteers) stay KEPT as volunteer opportunities.
+- Bare private bookings on a venue's calendar (2026-11-27, run1127; decisions.md "Skip bare/private bookings"): a renter's room booking or trial run ("Zoukphoria … test run for four Mondays … greet new renter"), first-name parties and screenings with no description ("Daniella holiday party", "Zach Film screening part 1"), and a school-community buyout listed only as "SOLD OUT" with no lineup, weeks ahead ("PS 87 Benefit", "School fundraiser PO-H"). A sold-out PUBLIC show with a lineup or description stays KEPT.
+- Closed-cohort training sessions whose enrollment has closed (a 200-hour yoga teacher training mid-course): enrolled students only, like an in-school residency. Keep its public info sessions and open workshops.
+- Congregational small groups and youth ministry ("Meet a Friend/Bring a Friend Groups" filed under Congregational Events, a parish "Youth Program" listed under Ministries - Youth, "Pub Theology", "Theology in the Garden", Tot Shabbat services): ongoing congregational activities, same ruling as worship. Pattern 47 surfaces liturgical names pattern 4 misses. Jazz Vespers with a named artist stays KEPT (Spiritual Music ruling). **12-step and support-group meetings hosted by a church stay KEPT** (Keep list below): the host being a church does not make them congregational.
 - Organizational news/updates/letters that the crawler treats as events: `^Update on ...`, `^An update from ...`, `^A Letter from the ...`, `^A Note from ...`, `^From Our Director ...`, `^Statement on ...`, `^Open Letter ...`. Description reads as prose about org news (a sangha splitting off, a director's farewell, a policy stance) with no scheduled programming. Keep "Notice of Meeting" — that's a real public meeting. Keep titled artworks/shows that happen to use these words ("Message from the Mud", "Remembering the U.S. Colored Troops" — both real events). Note: source pages assign these announcements an "as-of" date that the extractor then mistakes for recurring occurrences (e.g. 121905 got 3 weekly occurrences).
 
 **Keep** if:
@@ -95,7 +100,7 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 - Open mic, comedy show, or any performance element
 - Volunteer opportunities (food rescue, community service, garden workdays)
 - One official row per citywide/townwide food occasion (NYC Restaurant Week, Hoboken Restaurant Week); per-restaurant participation rows are suppressed (decisions.md, 2026-11-14)
-- Members-only at museums/gardens/art centers/cultural institutions (membership is publicly available for a fee)
+- Members' exhibitions and member-discounted events that the public can attend (members-only programming itself is suppressed; see Key distinctions)
 - Special programming during school recess (art camps, family workshops — the programming is an event even if the recess itself is not)
 - Sold-out events (they were public events, just no more tickets)
 - Community board meetings, committee meetings, and public hearings (civic engagement)
@@ -118,7 +123,7 @@ fomo.nyc shows events - things with programming, performances, or specific activ
 ./venv/bin/python scripts/find_review_candidates.py --count
 ```
 
-This runs 32 pattern checks (brunch/happy hour, closures, auditions, high-occurrence, shared-calendar leakage, off-region location_name, municipal-service notices, organizational announcements, academic-calendar deadlines, restaurant holiday menus, job postings, calendar negative-space, commercial drop-in bowling, etc.) and shows how many unreviewed events match each pattern. Events matching multiple patterns are most likely to need suppression.
+This runs the pattern checks (ids up to 48; 47 = liturgical names, 48 = take-home kits and on-demand streaming picks; brunch/happy hour, closures, auditions, high-occurrence, shared-calendar leakage, off-region location_name, municipal-service notices, organizational announcements, academic-calendar deadlines, restaurant holiday menus, job postings, calendar negative-space, commercial drop-in bowling, etc.) and shows how many unreviewed events match each pattern. Events matching multiple patterns are most likely to need suppression.
 
 ### Step 2: Get a batch of candidates
 
@@ -203,6 +208,8 @@ Most rows will be legit cross-venue partnerships (Knitting Factory shows at "The
 | **Private** | 17224 | Private Party | Bar reserved for private group |
 | **Invite-Only** | 12998 | WATERWORKS Works-in-Process I Invite-Only | No public access |
 | **Internal** | 27044 | Salmagundi members meeting | Internal org business meeting |
+| **Members Only** | 3329 | Member Early Hour (MoMA) | Requires a membership, not a ticket (ruling 2026-11-20) |
+| **Members Only** | 258590 | Member Preview Days for artport (Whitney) | Requires a membership, not a ticket |
 | **Not Event** | 24707 | Spring I Programs Member Registration Start | Registration date, not an event |
 | **Store Promo** | 14349 | Heartfelt gifts at Pandora | Shopping promotion |
 | **Store Promo** | 14343 | Tumi Semi-Annual Sale | Sale event |
@@ -236,6 +243,8 @@ Most rows will be legit cross-venue partnerships (Knitting Factory shows at "The
 | **Off-Region Trip** | 111866 | Maccabi Games 2026 | Kansas City sports tournament listed on JCC of Staten Island |
 | **Exclusive** | 28603 | Finding the Issues: A Member Exclusive Webinar | PEN America members only |
 | **Exclusive** | 26586 | Open Rehearsal: Marc-André Hamelin | Donors/subscribers only |
+| **Exclusive** | 338302 | Donor Rehearsal: John Adams & Víkingur Ólafsson | Donors only (NY Philharmonic); the public concerts are a separate event |
+| **Exclusive** | 332717 | Patron Holiday Toast (MoMA) | Patrons only |
 | **Not Event** | 23603 | West Village Rehearsal Co-Op Availability | Space rental listing |
 | **Not Event** | 23449 | Audition Workshop 2026 Application Deadline | Application deadline |
 | **Schedule** | 21876 | Flex Day | Music conservatory schedule notice |
@@ -270,6 +279,15 @@ Most rows will be legit cross-venue partnerships (Knitting Factory shows at "The
 | **Hour Change** | 139396 | OS Nyc Will Open at 1 PM | Late-opening notice |
 | **Hour Change** | 97820 | Bookstore Closing Early | Early-close announcement |
 | **Op Notice** | 139328 | Saturday Parking Pass Required | Visitor parking rule, not a public event |
+| **Take-Home** | 340809 | Suncatcher Wind Chime - Take and Make | NENPL kit, body is only an eligibility line |
+| **At-Home Volunteer** | 340813 | Snowflake Volunteers | NENPL Offsite Location, month-long all-day window: an at-home project |
+| **On-Demand** | 340611 | Silence is a Falling Body--Queer Lives on Film: Kanopy Flick of the Month | All-day online recommendation to stream a film |
+| **Private Booking** | 340488 | Zoukphoria | Renter's four-Monday trial run in a church chapel; facilities notes, no public program |
+| **Private Booking** | 340887 | Daniella holiday party | First-name private party on a bar's calendar, no description |
+| **Private Booking** | 312684 | School fundraiser PO-H | Sold out weeks ahead, no lineup: a school's buyout |
+| **Closed Cohort** | 340955 | 200-hour Yoga Teacher Training | Enrollment closed Sept 16; sessions for enrolled trainees |
+| **Postponed** | 341030 | Nyc Live Talent & Comedy - MR. Bell's | Eventbrite series page reads "Postponed", no new date |
+| **Religious** | 323068 | Youth Program (Our Lady of Sorrows) | Parish youth ministry |
 
 ### Should Keep
 
@@ -286,8 +304,8 @@ Most rows will be legit cross-venue partnerships (Knitting Factory shows at "The
 | **Activity** | 2991 | Origami Workshop | Educational class |
 | **Celebration** | 14342 | Lunar New Year at Hudson Yards | Community celebration with performances |
 | **Broadway** | 5676 | All Out: Comedy About Ambition | Theatrical run (high occurrence OK) |
-| **Museum Members** | 3329 | Member Early Hour (MoMA) | Museum membership available to public |
-| **Museum Members** | 13072 | Member Star Party (AMNH) | Museum membership available to public |
+| **Members' Show** | — | Annual Members' Exhibition (art society) | Public exhibition of members' work |
+| **Members Ticketed** | — | Member Day Pass program (NY Society Library) | Nonmembers can attend with a $20 day pass |
 | **Recess Event** | 26480 | Mid-Winter Recess Art Camp! | Real programming during recess |
 | **Recess Event** | 3901 | Midwinter Recess – Family Art Workshops | Real programming during recess |
 | **Sold Out** | 12484 | SOLD OUT - Haley Pham + Alex Aster | Was public, just no more tickets |
@@ -304,7 +322,6 @@ Most rows will be legit cross-venue partnerships (Knitting Factory shows at "The
 | **Open Choir** | 30905 | Sing in Solidarity Rehearsal | "All voices welcome" |
 | **Student Show** | 19243 | MPS Art Therapy Spring 2026 Exhibition | Public exhibition |
 | **Info Session** | 23269 | Virtual Info Session: Scholarships at Usdan | Open to prospective families |
-| **Museum Member** | 3329 | Member Early Hour (MoMA) | Membership available to anyone |
 | **False Positive** | 26628 | A Private Life | Movie title, not a private event |
 | **False Positive** | 25683 | Charlie and the Darlings @ Private Curtain | KGB Bar series name |
 | **False Positive** | 26313 | Maintenance Artist | Movie title, not maintenance |

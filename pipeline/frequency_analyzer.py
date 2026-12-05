@@ -97,6 +97,23 @@ HORIZON_BUFFER_DAYS = 1
 # and relax frequency. Prevents 1 event in 40 crawls from keeping freq at 1d.
 MIN_USEFUL_EVENT_RATE = 0.1
 
+# ---- Span sources (BL110, 2026-11-24) ----
+# A source whose listings are mostly multi-week spans (gallery and museum
+# exhibitions, theatre runs) is blind to every other signal: an exhibition that
+# opened before the crawl has start_date < crawl date, so it yields no lead
+# time, no horizon, no "new event" and no "upcoming" — the site scores "No new
+# events" on every crawl and the x1.5 relaxation walks it to MAX_FREQUENCY. At
+# 40-90 days the next five-week show is found late or never (Gagosian w268 66d,
+# Hauser & Wirth w989 44d, Howard Greenberg w3601 40d, each missing its
+# current show on 2026-11-24). Such a source gets a CEILING on its interval.
+SPAN_MIN_DAYS = 14                 # an occurrence running >= 2 weeks is a span
+SPAN_SOURCE_MIN_SHARE = 0.5        # >= half of the distinct listed names are spans
+SPAN_SOURCE_MIN_SPANS = 2          # ...and at least two of them, unless EVERY listed
+                                   # name is a span (a one-show gallery qualifies;
+                                   # one long run beside a one-night event does not)
+SPAN_SOURCE_MAX_FREQUENCY = 14     # crawl at least this often: a 5-week show is
+                                   # seen >= twice and found <= 2 weeks after opening
+
 # ---- Periodicity detection ----
 # Won't trigger until we accumulate enough history. Annual patterns need ~1+ year
 # of data; shorter cycles (60-180d) can be detected sooner.
@@ -211,6 +228,41 @@ def _load_new_event_rates(cursor, website_ids, window):
     return out
 
 
+def _load_span_profiles(cursor, website_ids, window):
+    """website_id -> {'dated_names', 'span_names'} over the window's processed
+    crawls: distinct listed names with any occurrence, and those of them with an
+    occurrence running SPAN_MIN_DAYS or more (end_date - start_date)."""
+    cursor.execute(f"""
+        SELECT t.website_id, COUNT(*), SUM(t.is_span) FROM (
+            SELECT cr.website_id, ce.name,
+                   MAX(COALESCE(DATEDIFF(ceo.end_date, ceo.start_date), 0) >= %s) AS is_span
+            FROM crawl_results cr
+            JOIN crawl_events ce ON ce.crawl_result_id = cr.id
+            JOIN crawl_event_occurrences ceo ON ceo.crawl_event_id = ce.id
+            WHERE cr.website_id IN ({_in_clause(website_ids)})
+              AND cr.status = 'processed'
+              AND cr.crawled_at >= DATE_SUB(NOW(), INTERVAL %s DAY)
+            GROUP BY cr.website_id, ce.name
+        ) t
+        GROUP BY t.website_id
+    """, (SPAN_MIN_DAYS, *website_ids, window))
+    return {wid: {'dated_names': int(names), 'span_names': int(spans or 0)}
+            for wid, names, spans in cursor.fetchall()}
+
+
+def _is_span_source(span_profile):
+    """True when most of a source's listings are multi-week spans."""
+    if not span_profile:
+        return False
+    names = span_profile.get('dated_names', 0)
+    spans = span_profile.get('span_names', 0)
+    if names <= 0 or spans <= 0:
+        return False
+    if spans == names:
+        return True
+    return spans >= SPAN_SOURCE_MIN_SPANS and spans / names >= SPAN_SOURCE_MIN_SHARE
+
+
 def _load_content_staleness(cursor, website_ids, window, recent=30):
     """website_id -> number of consecutive recent crawls whose content size
     equals the most recent crawl's (counting back from the newest, up to the
@@ -319,7 +371,7 @@ def _load_latest_evidence(cursor, website_ids):
 
 
 def _load_metrics(cursor, website_ids, window=ANALYSIS_WINDOW_DAYS, histories=None):
-    """Run the six per-metric queries once over all analyzed websites.
+    """Run the seven per-metric queries once over all analyzed websites.
 
     Replaces six queries per website (~13k round trips per run) with six
     GROUP BY / IN(...) queries. Returns website_id -> dict of raw metric inputs.
@@ -332,6 +384,7 @@ def _load_metrics(cursor, website_ids, window=ANALYSIS_WINDOW_DAYS, histories=No
     horizons = _load_event_horizons(cursor, website_ids, window)
     new_event_rates = _load_new_event_rates(cursor, website_ids, window)
     staleness = _load_content_staleness(cursor, website_ids, window)
+    span_profiles = _load_span_profiles(cursor, website_ids, window)
     has_upcoming = _load_has_upcoming(cursor, website_ids)
     if histories is None:
         histories = _load_crawl_histories(cursor, website_ids)
@@ -341,6 +394,7 @@ def _load_metrics(cursor, website_ids, window=ANALYSIS_WINDOW_DAYS, histories=No
             'horizons': horizons.get(wid, []),
             'new_event_data': new_event_rates[wid],
             'content_staleness': staleness.get(wid, 0),
+            'span_profile': span_profiles.get(wid),
             'has_upcoming': wid in has_upcoming,
             'crawl_history': histories.get(wid, []),
         }
@@ -531,7 +585,28 @@ def _detect_periodicity_from_history(crawl_history, today):
 
 
 def _recommend_frequency(lead_times, horizons, new_event_data, stability,
-                         has_upcoming, current_frequency, content_staleness=0):
+                         has_upcoming, current_frequency, content_staleness=0,
+                         span_profile=None):
+    """Recommend a crawl frequency; a span source (see _is_span_source) is then
+    held at or below SPAN_SOURCE_MAX_FREQUENCY, including the 'Insufficient
+    data' answer, and the ceiling bypasses the 2x change clamp."""
+    rec = _recommend_frequency_base(lead_times, horizons, new_event_data, stability,
+                                    has_upcoming, current_frequency, content_staleness)
+    if _is_span_source(span_profile) and rec['frequency'] > SPAN_SOURCE_MAX_FREQUENCY:
+        current = current_frequency or DEFAULT_FREQUENCY
+        note = (f"Span source ({span_profile['span_names']}/{span_profile['dated_names']} "
+                f"listings run >= {SPAN_MIN_DAYS}d): {rec['frequency']}d -> "
+                f"{SPAN_SOURCE_MAX_FREQUENCY}d")
+        rec = dict(rec)
+        rec['frequency'] = SPAN_SOURCE_MAX_FREQUENCY
+        rec['reason'] = f"{rec['reason']}; {note}" if rec['reason'] else note
+        rec['changed'] = SPAN_SOURCE_MAX_FREQUENCY != current
+        rec['metrics'] = dict(rec['metrics'], span_source=True)
+    return rec
+
+
+def _recommend_frequency_base(lead_times, horizons, new_event_data, stability,
+                              has_upcoming, current_frequency, content_staleness=0):
     """
     Recommend a crawl frequency based on analyzed metrics.
 
@@ -804,7 +879,7 @@ def analyze_frequencies(cursor, connection, website_ids=None, dry_run=False, ver
 
         recommendation = _recommend_frequency(
             lead_times, horizons, new_event_data, stability, has_upcoming, current_freq,
-            content_staleness=content_staleness
+            content_staleness=content_staleness, span_profile=m_in.get('span_profile'),
         )
 
         results['analyzed'] += 1

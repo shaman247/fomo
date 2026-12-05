@@ -68,6 +68,7 @@ _LOGISTICS = ('sold', 'cancel', 'postpon', 'reschedul', 'waitlist', 'regist', 'r
               'donat', 'livestream', 'zoom', 'virtual', 'online', 'hybrid', 'relocat', 'capacity')
 _LOGISTICS_WORDS = frozenset({'free', 'full', 'limited', 'closed', 'moved'})
 _STATUS = ('sold', 'cancel', 'postpon', 'reschedul', 'waitlist')
+_DELIVERY = ('livestream', 'zoom', 'virtual', 'online', 'hybrid')
 
 
 def _tokens(text):
@@ -110,6 +111,43 @@ def _paraphrase(old, new):
         return True
     union = words[0] | words[1]
     return bool(words[0] and words[1]) and len(words[0] & words[1]) / len(union) >= _PARAPHRASE_OVERLAP
+
+
+def _name_words(name):
+    return {_stem(w) for w in _tokens(name) if len(w) > 2 and w not in _STOP_WORDS
+            and not any(c.isdigit() for c in w)}
+
+
+def _less_specific(old, new, name=None):
+    """A shorter text that says less about THIS event than the stored one
+    (12-04 verify merge 43262a84; restored from `edits` 523761-523829).
+
+    Listing templates re-extract as one line shared by a whole calendar
+    ("Part of the Under the Radar Festival.", "Exhibition at Dia Beacon.",
+    "Starring Hugh Jackman."), and `_abridges` guards only texts of 200+
+    characters. A shorter new text is refused when
+    - it adds no content word and no fact (number, logistics or status word)
+      to the stored text and drops no status marker, so it can only be a
+      fragment of it; or
+    - the stored text names the event (a content word of its title) and the
+      new one does not.
+    """
+    before, after = _tokens(old), _tokens(new)
+    if len(_label(new)) >= len(_label(old)):
+        return False
+    old_facts, new_facts = _facts(before), _facts(after)
+    # A new fact, a dropped status marker ("Sold out.") or a dropped delivery
+    # word ("Virtual Meeting." -> in person) is a real change.
+    if new_facts - old_facts or {p for p in _STATUS + _DELIVERY if p in old_facts} - new_facts:
+        return False
+    old_words = {_stem(w) for w in before if len(w) > 2 and w not in _STOP_WORDS
+                 and not any(c.isdigit() for c in w)}
+    new_words = {_stem(w) for w in after if len(w) > 2 and w not in _STOP_WORDS
+                 and not any(c.isdigit() for c in w)}
+    if new_words <= old_words:
+        return True
+    title = _name_words(name)
+    return bool(title & old_words) and not (title & new_words)
 
 
 def _same_page(a, b):
@@ -231,6 +269,7 @@ def plan_source_metadata_refresh(event, incoming, sources, occurrences,
     owners = [s for s in prior if s.get('description') == old]
     if (not event.get('reviewed') and _description(old) and _substantive_description(new)
             and old != new and owners and not _abridges(old, new)
+            and not _less_specific(old, new, event.get('name'))
             and not any(_grouped(s.get('raw_data')) for s in prior)
             # A re-extraction of the page that supplied the stored text,
             # reworded, says nothing new (BL21).
@@ -244,11 +283,11 @@ def refresh_source_metadata(cursor, event_id, crawl_event_id, today=None,
                             edit_logger=None):
     """Plan and apply a refresh inside the merger's existing transaction/lock."""
     event_keys = ('id', 'website_id', 'reviewed', 'suppressed', 'location_id',
-                  'location_name', 'sublocation', 'description')
+                  'location_name', 'sublocation', 'description', 'name')
     source_keys = ('id', 'website_id', 'crawled_at', 'location_id', 'location_name',
                    'sublocation', 'description', 'raw_data', 'url')
     cursor.execute('''SELECT e.id,e.website_id,e.reviewed,e.suppressed,e.location_id,
-        e.location_name,e.sublocation,e.description,
+        e.location_name,e.sublocation,e.description,e.name,
         ce.id,cr.website_id,cr.crawled_at,ce.location_id,ce.location_name,
         ce.sublocation,ce.description,ce.raw_data,ce.url
         FROM events e JOIN crawl_events ce ON ce.id=%s

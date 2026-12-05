@@ -140,8 +140,8 @@ entitlement. Choose the project's signing team. To finish Universal Links, run:
 
 Supply the real ten-character Team ID (not the placeholder above); the script
 writes the local `.well-known/apple-app-site-association` artifact. Publish it
-with the site and verify association on a signed device. No Team ID was available
-in this checkout, so that site association has not been generated or deployed.
+with the site and verify association on a signed device. The generated file is
+committed at `src/.well-known/apple-app-site-association` and served with the site.
 
 **Android:** `AssistantSearch.kt` uses the ML Kit Prompt API with explicit model
 availability/download handling, bounded JSON generation and the same canonical

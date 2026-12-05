@@ -313,6 +313,7 @@ class FakeSite:
                 x[2] for x in site.crawls if x[0] < w and x[2] is not None)}),
             patch.object(fa, '_load_new_event_rates', rates),
             patch.object(fa, '_load_content_staleness', lambda c, ids, w: {}),
+            patch.object(fa, '_load_span_profiles', lambda c, ids, w: {}),
             patch.object(fa, '_load_has_upcoming', lambda c, ids: set()),
         ]
 

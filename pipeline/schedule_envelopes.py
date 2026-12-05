@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 from occurrence_times import standardize_time
 from occurrence_provenance import entry_slots, sidecar_from_raw
+from source_rows import ORDER_COLUMNS, in_source_order, placeholders, source_ce_ids
 
 # These formats describe scheduled attendance. Browsable runs, festivals,
 # camps and unknown types can contain sessions without replacing their span.
@@ -158,17 +159,18 @@ def reconcile_envelopes(cursor, event_id, crawl_event_id, existing, incoming):
     if not row or row[0] not in SESSION_TYPES or not row[1]:
         return existing, incoming
     event = dict(event_type=row[0], location_id=row[1])
-    cursor.execute('''SELECT ce.id,cr.website_id,w.source_type,ce.location_id,ce.url,ce.raw_data,
+    # Source ids first, then a primary-key IN list (see source_rows: the one-statement
+    # `ce.id=%s OR ce.id IN (SELECT ...)` scanned every crawl_event, 2-3 s a call).
+    source_ids = source_ce_ids(cursor, event_id, crawl_event_id)
+    cursor.execute(f'''SELECT {ORDER_COLUMNS}, ce.id,cr.website_id,w.source_type,ce.location_id,ce.url,ce.raw_data,
         co.start_date,co.start_time,co.end_date,co.end_time
         FROM crawl_events ce JOIN crawl_results cr ON cr.id=ce.crawl_result_id
         JOIN websites w ON w.id=cr.website_id
         JOIN crawl_event_occurrences co ON co.crawl_event_id=ce.id
-        WHERE ce.id=%s OR ce.id IN
-            (SELECT crawl_event_id FROM event_sources WHERE event_id=%s)''',
-                   (crawl_event_id, event_id))
+        WHERE ce.id IN ({placeholders(source_ids)})''', tuple(source_ids))
     sources = {}
     all_day_spans = set()
-    for ce, website, source_type, location, url, raw, *occ in cursor.fetchall():
+    for ce, website, source_type, location, url, raw, *occ in in_source_order(cursor.fetchall()):
         if ce not in sources:
             all_day_spans |= entry_slots(sidecar_from_raw(raw), True)
         source = sources.setdefault(ce, dict(id=ce, website_id=website,

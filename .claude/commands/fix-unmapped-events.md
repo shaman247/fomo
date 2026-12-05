@@ -35,6 +35,7 @@ Output is grouped by issue class then website. Pass `--offset N` to paginate.
 - **NO_LOCATION** — `events.location_id IS NULL`. The matcher couldn't place these. `--suggest-fixes` will report when the current matcher *would* now find a location (e.g. because we added the venue since the event was first crawled).
 - **GENERIC** — mapped to a neighborhood/borough/region placeholder (`locations.generic_location = 1`). The event is on the map but pinned to the centroid; a specific venue would be better.
 - **MISMATCHED** — mapped to a specific venue, but the normalized `location_name` doesn't substring-match the venue's name / address / alternate names. Subset of these are real mis-maps (AI extracted a specific venue but the matcher fell back to the website's tied default); others are sublocation references (e.g. `"The Spare Room"` is the bar area inside `"The Gutter"` bowling alley) where the reviewer just needs to move the descriptor into `events.sublocation` or add a website-scoped alt name.
+  Verdicts and `--suggest-fixes` use the newest linked crawl_event's label and sublocation, not only `events.location_name`, which goes stale after a manual re-pin (fix1204). A `! newest source … verify` line means the pin may be a reviewed re-pin: check the live page before re-routing.
 
 ### Tuning the skip list
 

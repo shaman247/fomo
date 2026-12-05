@@ -139,7 +139,26 @@ contexts, two topics' top-50 shares fell); and half or three-quarter strength, w
 left the Spanish gallery talks at #45/#25 or #447/#183 for Architecture rather than
 #5,186/#2,242. Many outliers are mis-tagged events. That is tag-data work; this rule
 only limits how far one example can spread a topic. The report records the
-settings and an `outlierExamples` list.
+settings and an `outlierExamples` list (with `tagId` and `carried`).
+
+**Outlier decisions are sticky across refreshes** (since generation `d9a0396f6ea60141`,
+`similarity.is_outlier`). A share is a count of 50 neighbors, so one neighbor more
+or less used to flip an example, and the outlier set churned ~35–45 of ~110
+examples each week. Architecture failed two refreshes this way as its active set
+shrank 172 → 155 → 110: 25199 entered at 3 of 50 vs a cutoff of 4.1 (11-11), then
+156727 entered at 1 of 50 vs 2.5 (11-18) and pulled grade-2 249775 below two grade 0s.
+`--previous-model` now carries the saved report's outliers by series identity
+(venue + normalized name, like stable constituents). A **new** outlier needs
+`share < 0.25 × median`, median ≥ 0.2 and a count that is clearly below the cutoff
+rate (one-sided binomial P(X ≤ count) ≤ `confidence` 0.1). A **carried** outlier
+stays one until its count is clearly above the cutoff (P(X ≥ count) ≤ 0.1) or the
+topic's median falls below `carryMedianShare` 0.15. Counts in between keep the
+previous decision. Replayed over the six saved generations 10-14 to 11-18 (shares
+do not depend on the rule), weekly churn fell to 3–13 additions and 5–17 removals,
+most of them examples leaving the constituents. Seeded with fd7cfa5c, the rule keeps
+Architecture's {139640, 25199} and does not admit 156727; the 11-11 entry of 25199
+would not have happened either. A build without `--previous-model` judges every
+example as new, so it selects fewer outliers than the old rule did.
 
 Conditioning happens before signed-int8 quantization in both the exporter and
 evaluator. The public schema stays version 2 because its packed vectors already

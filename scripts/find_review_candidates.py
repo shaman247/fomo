@@ -394,6 +394,24 @@ PATTERNS = [
                 OR e.name LIKE '%Member Only%'
                 OR e.name LIKE '%Member-Only%'
                 OR e.name LIKE '%Members Event%'
+                -- Supporter tiers (2026-11-24): titles that say only/exclusive or
+                -- "Donor Rehearsal" are dropped by processor's supporter_only
+                -- rule; these bare shapes need a reviewer.
+                OR e.name LIKE '%Donor Event%'
+                OR e.name LIKE '%Donor Reception%'
+                OR e.name LIKE '%Donor Preview%'
+                OR e.name LIKE '%Donor Appreciation%'
+                OR e.name LIKE '%Patron Event%'
+                OR e.name LIKE '%Patron Week%'
+                OR e.name LIKE '%Patron Preview%'
+                OR e.name LIKE '%Patron Night%'
+                OR e.name LIKE '%Patron Dinner%'
+                OR e.name LIKE '%Patron Holiday%'
+                OR e.name LIKE '%Patrons Trip%'
+                OR e.name LIKE '%Young Patron%'
+                OR e.description LIKE '%donor-only%'
+                OR e.description LIKE '%donors only%'
+                OR e.description LIKE '%rehearsal for donors%'
                 OR e.description LIKE '%member-exclusive%'
                 OR e.description LIKE '%members only%'
                 OR e.description LIKE '%members-only%'
@@ -1306,6 +1324,48 @@ PATTERNS = [
               AND e.name REGEXP {_sql_regex(SERVICE_DESK_TOPIC_NAME)}
               AND e.name NOT REGEXP {_sql_regex(SERVICE_DESK_TOPIC_NAME_VETO)}
               AND COALESCE(e.description, '') NOT REGEXP {_sql_regex(SERVICE_DESK_TOPIC_DESC_VETO)}
+        """,
+    },
+    {
+        # run1127 (2026-11-27): pattern 4 only knows a handful of literal
+        # titles, so liturgical rows ("Christmas Eve Family Service",
+        # "Thanksgiving Eve Service", "Sunday Service: <lecture>", "Theology in
+        # the Garden", "Tot Shabbat …", "… During Kabbalat Shabbat") reached the
+        # map unreviewed. Worship stays suppressed (decisions.md 2026-11-12);
+        # this net only SURFACES the shape. Known keeps it also surfaces:
+        # concerts and parties named after a service ("Sunday Service With
+        # Tauceti", "Hanukkah Havdalah Concert"). "Jazz Vespers" is excluded:
+        # reviewed history keeps it (named-artist jazz liturgy, decisions.md
+        # Spiritual Music ruling). Measured 2026-11-27: 40 unreviewed live hits.
+        'id': 47,
+        'name': 'Liturgical names (service/eucharist/theology/minyan/tot shabbat)',
+        'query': r"""
+            SELECT DISTINCT e.id FROM events e
+            WHERE e.archived = 0 AND e.reviewed = 0
+              AND e.name NOT REGEXP '(jazz vespers|music for the masses|day of service|community service)'
+              AND (
+                e.name REGEXP '[[:<:]](Eucharist|Holy Communion|Vespers|Compline|Minyan|Divine Liturgy|Theology|Rosary|Novena|Lectio Divina|Youth Ministry|Kabbalat Shabbat|Tot Shabbat|Worship)[[:>:]]'
+                OR e.name REGEXP '[[:<:]]Sunday Service[[:>:]]'
+                OR e.name REGEXP '(Christmas|Easter|Thanksgiving|Advent|Choral|Family|Candlelight|Healing|Gift|Evening|Simple)( Eve| Day)? Service'
+                OR e.name REGEXP '^(Mass|Misa|Holy Mass|Daily Mass|Midnight Mass)$'
+              )
+        """,
+    },
+    {
+        # run1127 (2026-11-27): passive programs nobody attends — library
+        # take-&-make / grab-&-go kits, take-home craft bags, and on-demand
+        # streaming picks ("Kanopy Flick of the Month", an all-day online
+        # listing that just recommends a film). processor's `take_home_kit`
+        # junk rule drops most kits at ingest (widened the same day); this
+        # catches rows that predate it or slip its vetoes. NENPL's at-home
+        # "<project> Volunteers" (Offsite Location, month-long all-day window)
+        # carry no text signal and are judged by hand.
+        'id': 48,
+        'name': 'Take-home kits and on-demand streaming picks',
+        'query': r"""
+            SELECT DISTINCT e.id FROM events e
+            WHERE e.archived = 0 AND e.reviewed = 0
+              AND e.name REGEXP '(take ?(&|and|n|-n-) ?(make|create|craft|bake)|grab ?(&|and|n|-n-|-and-) ?go|take[- ]home (kit|craft)|kanopy|flick of the month)'
         """,
     },
 ]
