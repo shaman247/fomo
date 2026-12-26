@@ -28,7 +28,8 @@ missing weights require a download. NumPy/SciPy-only experiments remain availabl
 `./venv/bin/python pipeline/similarity.py --encoder lexical`, but that challenger
 regressed in the initial evaluation and is not the recommended release model.
 
-The build exports `src/data/similarity/`; the normal frontend build copies it to
+The build exports `src/data/similarity/`; the normal frontend build copies the
+generations in use (the manifest's and the two of the last publication) to
 `dist/data/similarity/`. Building does not deploy, and neither does the full-site
 upload: `scripts/upload_public_html.py` skips `data/similarity/`. Only the gated
 `pipeline/similarity_publish.py` changes the served model (see the release procedure). A checkout without artifacts still supports exact preferences.

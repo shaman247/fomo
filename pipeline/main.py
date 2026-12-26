@@ -9,7 +9,7 @@ Orchestrates the complete event processing workflow:
 4. Detail Crawl - Crawl individual event URLs for missing descriptions
 5. Merge - Deduplicate crawl_events into final events table
 6. Export - Generate JSON files from events table for website
-7. Upload - Push JSON files to FTP server
+7. Upload - Send the changed JSON files to the web server over SSH
 
 Usage:
     python main.py                     # Process all websites due for crawling
@@ -49,6 +49,7 @@ import shlex
 import processor
 import merger
 import exporter
+import page_data
 import uploader
 import frequency_analyzer
 import dblock
@@ -61,6 +62,14 @@ NUM_WORKERS = 10
 # (600s); retry a few times before giving up so a busy-but-progressing
 # concurrent session doesn't strand this run's merge.
 PUBLISH_LOCK_ATTEMPTS = 3
+
+# Custom-fetch plugins run in threads (crawler.run_custom_fetcher)
+# and never touch the browser, so a long one (queens_complete ~6
+# min) with every other worker finished is not a wedge. While ONLY
+# plugin fetches are in flight the Step 2 watchdog waits longer before
+# aborting — still bounded, since a hung plugin would otherwise
+# hang the run.
+PLUGIN_STALL_TIMEOUT = 1800
 
 
 def crawl_idle_seconds(last_site_finished, now=None):
@@ -114,22 +123,13 @@ def acquire_publish_lock(connection, attempts=PUBLISH_LOCK_ATTEMPTS,
     holds the lock between attempts. The lock is MySQL-connection-scoped, so
     closing `connection` releases it on every exit path. Returns True/False.
     """
-    lock_cur = connection.cursor()
     for attempt in range(1, attempts + 1):
-        lock_cur.execute(dblock.LOCK_WAIT_PREFIX + "SELECT GET_LOCK(%s, %s)",
-                         (dblock.LOCK_NAME, timeout))
-        if (lock_cur.fetchone() or [0])[0] == 1:
-            try:
-                dblock._set_holder(connection, dblock.LOCK_NAME, "run_pipeline")
-            except Exception:
-                pass
-            lock_cur.close()
+        if dblock.acquire(connection, timeout, label="run_pipeline"):
             return True
         holder = dblock.acquired_by(connection)
         more = "; retrying..." if attempt < attempts else ""
         print(f"  Write lock busy (held by {holder or 'another session'}) — "
               f"attempt {attempt}/{attempts} timed out after {timeout}s{more}")
-    lock_cur.close()
     return False
 
 
@@ -206,12 +206,6 @@ def run_export_dataset_only():
     finally:
         cursor.close()
         connection.close()
-
-
-def _merge_only_hint(website_ids):
-    """The recovery command to print when the merge tail couldn't run."""
-    ids_arg = f" --ids {','.join(map(str, website_ids))}" if website_ids else ""
-    return f"python pipeline/main.py --merge-only{ids_arg}"
 
 
 def resume_command(work_dir):
@@ -304,17 +298,342 @@ def report_isolated_failures(state):
     return True
 
 
-async def run_pipeline(website_ids=None, limit=None, use_batch=None, *, work_dir=None, resume=False):
+async def run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=False,
+                       allow_event_drop=False):
     """Run one resumable phase. None means agent work is pending (CLI exit 2)."""
     if not run_disk_preflight():
         return False
-    if use_batch:
-        raise ValueError('Model API batch mode was removed; use agent extraction packets')
     with agent_run.singleton():
-        return await _run_pipeline(website_ids, limit, work_dir=work_dir, resume=resume)
+        return await _run_pipeline(website_ids, limit, work_dir=work_dir, resume=resume,
+                                   allow_event_drop=allow_event_drop)
 
 
-async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=False):
+def _start_run(work_dir, website_ids):
+    """Create the durable state of a new run."""
+    if (work_dir / 'run.json').exists():
+        raise ValueError(f'Run already exists; use --resume {work_dir}')
+    state = {'version': 1, 'city': os.environ.get('FOMO_CITY', 'nyc'),
+             'reference_date': datetime.now().date().isoformat(),
+             'prompt_snapshot': agent_extraction.snapshot_prompts(extractor.prompt_templates()),
+             'phase': 'crawling', 'website_ids': website_ids}
+    agent_run.save(work_dir, state)
+    return state
+
+
+def _print_incomplete_status(results, action_needed):
+    """Print status summary for a list of incomplete results."""
+    retry_count = sum(1 for r in results if r.get('original_status') == 'failed')
+    incomplete_count = len(results) - retry_count
+    status_parts = []
+    if incomplete_count:
+        status_parts.append(f"{incomplete_count} incomplete")
+    if retry_count:
+        status_parts.append(f"{retry_count} failed retries")
+    print(f"  - {len(results)} need {action_needed} ({', '.join(status_parts)})")
+    for r in results:
+        suffix = " [retry]" if r.get('original_status') == 'failed' else ""
+        print(f"      {r['name']} (run: {r['run_date']}){suffix}")
+
+
+def _with_status(results, status):
+    return [r for r in results if r['status'] == status]
+
+
+def _report_unfinished_work(cursor, incomplete_results, website_ids):
+    """Step 0: list stored results this run will pick up."""
+    if incomplete_results:
+        print(f"Found {len(incomplete_results)} crawl result(s) to process:")
+        for status, action_needed in (('crawled', 'extraction'), ('extracted', 'processing')):
+            results = _with_status(incomplete_results, status)
+            if results:
+                _print_incomplete_status(results, action_needed)
+    else:
+        print("No incomplete crawl results found.")
+
+    # Stranded merges: extraction/processing succeeded in a prior run but the
+    # merge tail never ran (interrupted run or lost lock race). This run's
+    # merge picks them up automatically — surfacing them here so a sudden
+    # batch of "old" events in the merge isn't a surprise.
+    stranded = db.get_stranded_merge_summary(cursor, website_ids=website_ids)
+    if stranded:
+        total_unmerged = sum(r[4] for r in stranded)
+        print(f"  - {len(stranded)} processed crawl result(s) from prior runs still have "
+              f"{total_unmerged} unmerged event(s) — this run's merge will include them:")
+        for cr_id, w_id, w_name, processed_at, n in stranded[:10]:
+            print(f"      cr={cr_id} w={w_id} {w_name} (processed {processed_at}, {n} unmerged)")
+        if len(stranded) > 10:
+            print(f"      ... and {len(stranded) - 10} more")
+
+
+def _crawled_here(website):
+    """False when all of a site's URLs are handled out-of-band (Instagram via /picnob-scrape)."""
+    return not site_profiles.all_skip([u['url'] if isinstance(u, dict) else u for u in website['urls']])
+
+
+def _select_websites(cursor, website_ids, limit, incomplete_results):
+    """Step 1: (websites to crawl, stored results that stay in this run's scope)."""
+    websites = db.get_websites_due_for_crawling(cursor, website_ids)
+    # Automatic runs finish stored crawls first. Explicit --ids retains its
+    # force-recrawl contract (needed after a crawl/source fix); the new run
+    # supersedes that site's old web captures in this extraction scope.
+    # Separately ingested captures are independent of the web crawl.
+    pending_website_ids = {r['website_id'] for r in incomplete_results}
+    if not website_ids:
+        websites = [w for w in websites if w['id'] not in pending_website_ids]
+    if limit and len(websites) > limit:
+        # Sites whose URLs are ALL handled out-of-band (Instagram via
+        # /picnob-scrape) are skipped by the crawler anyway, so they must
+        # not consume the bounded budget: on 2026-09-20 they took 136 of
+        # 180 slots (2,478 enabled IG-only sites sort oldest-first) and
+        # only 44 real sites were crawled. Explicit --ids is unaffected.
+        crawlable = [w for w in websites if _crawled_here(w)]
+        if len(crawlable) != len(websites):
+            print(f"Found {len(websites)} website(s) due; {len(websites) - len(crawlable)} are "
+                  f"out-of-band-only (Instagram) and excluded from the --limit budget")
+        websites = crawlable
+    if limit and len(websites) > limit:
+        print(f"Found {len(websites)} website(s) due, limiting to {limit}")
+        websites = websites[:limit]
+    elif website_ids:
+        print(f"Found {len(websites)} website(s) matching specified IDs")
+    else:
+        print(f"Found {len(websites)} website(s) due for crawling")
+    if website_ids:
+        # A site whose URLs are ALL handled out-of-band (Instagram via
+        # /picnob-scrape) is never recrawled here, so its stored 'crawled'
+        # rows must stay in scope: `--ids <ig sites>` is exactly how those
+        # ingested rows get extracted. Dropping them left 20 of 22 picnob
+        # bundles stranded as 'crawled' on 2026-09-17.
+        recrawling = {w['id'] for w in websites if _crawled_here(w)}
+        # Mixed web/Instagram sites are recrawled too, but the crawler
+        # skips their Instagram URL. Keep imported Picnob bundles using
+        # the same filename partition as the coverage-drop report.
+        incomplete_results = [r for r in incomplete_results
+                              if r['website_id'] not in recrawling
+                              or (r.get('filename') or '').startswith('picnob_')]
+    return websites, incomplete_results
+
+
+async def crawl_websites(websites, crawl_run_id):
+    """Step 2: crawl the websites; returns [(crawl_result_id, website)] for those stored."""
+    # Group websites by browser settings so each group shares a browser instance
+    website_batches = {}
+    for website in websites:
+        key = get_browser_key(website)
+        website_batches.setdefault(key, []).append(website)
+
+    crawl_results = []
+    for (text_mode, light_mode, use_stealth, headed, user_agent), batch_websites in website_batches.items():
+        if len(website_batches) > 1:
+            stealth_str = ", stealth=True" if use_stealth else ""
+            headed_str = ", headed=True" if headed and not use_stealth else ""
+            ua_str = ", user_agent=..." if user_agent else ""
+            print(f"\n  Batch: text_mode={text_mode}, light_mode={light_mode}{stealth_str}{headed_str}{ua_str} ({len(batch_websites)} sites)")
+
+        browser_config = crawler.get_browser_config(text_mode=text_mode, light_mode=light_mode, use_stealth=use_stealth, headed=headed, user_agent=user_agent)
+        crawl_results.extend(await _crawl_batch(browser_config, batch_websites, crawl_run_id))
+    return crawl_results
+
+
+async def _crawl_batch(browser_config, websites, crawl_run_id):
+    """Crawl one browser-settings group with NUM_WORKERS concurrent workers.
+
+    Stall protection: a single wedged site can hang Playwright's shared browser
+    and poison it for every queued worker (see crawler.gather_with_watchdog).
+    The watchdog kills the browser so the batch aborts instead of hanging the
+    whole pipeline. Workers append to a shared list as they finish, so an abort
+    keeps already-completed crawls.
+    """
+    heartbeat = {'last': time.monotonic(), 'active': 0}
+    batch_results = []
+
+    def stall_limit():
+        plugin_only = (heartbeat['active'] > 0 and
+                       crawler.custom_fetches_in_flight() >= heartbeat['active'])
+        return PLUGIN_STALL_TIMEOUT if plugin_only else crawler.STALL_TIMEOUT
+
+    def on_stall(idle):
+        print(
+            f"  ⚠️ WATCHDOG: crawl stalled — no progress for "
+            f"{int(idle)}s ({len(batch_results)}/{len(websites)} done). "
+            f"Killing wedged browser and aborting this batch."
+        )
+        processor._kill_crawl_browsers()
+
+    try:
+        async with processor.managed_crawler(browser_config) as web_crawler:
+            # Worker pool pattern: maintain N concurrent crawlers at all times
+            queue = asyncio.Queue()
+            for website in websites:
+                await queue.put(website)
+
+            async def worker():
+                """Worker that continuously pulls from queue until empty."""
+                while True:
+                    try:
+                        website = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+
+                    conn = db.create_connection()
+                    if not conn:
+                        print(f"    - {website['name']} (w{website['id']}) not crawled: "
+                              f"no database connection. It stays due.")
+                        queue.task_done()
+                        continue
+                    cur = conn.cursor(buffered=True)
+                    heartbeat['active'] += 1
+                    try:
+                        result_id = await crawler.crawl_website(
+                            web_crawler, website, cur, conn, crawl_run_id
+                        )
+                        if result_id:
+                            batch_results.append((result_id, website))
+                    except Exception as e:
+                        print(f"    - Error crawling {website['name']}: {e}")
+                    finally:
+                        heartbeat['active'] -= 1
+                        heartbeat['last'] = time.monotonic()
+                        cur.close()
+                        conn.close()
+                        queue.task_done()
+
+            try:
+                await crawler.gather_with_watchdog(
+                    [worker() for _ in range(NUM_WORKERS)],
+                    idle_seconds=lambda: crawl_idle_seconds(heartbeat['last']),
+                    on_stall=on_stall, stall_limit=stall_limit)
+            except (crawler.CrawlStalled, asyncio.CancelledError):
+                print("  Crawl batch aborted; continuing with remaining batches.")
+    except Exception as e:
+        # managed_crawler bounds startup/teardown (and SIGKILLs a wedged
+        # browser); this catches a re-raised startup failure so remaining
+        # batches still run.
+        print(f"  Crawl batch error ({type(e).__name__}: {e}); continuing with remaining batches.")
+    return batch_results
+
+
+async def _extract_listings(cursor, connection, saved_results):
+    """Step 3: prepare or apply extraction packets for every 'crawled' result.
+
+    Returns (extracted, failed, pending, errors): results now extracted; results
+    whose extraction failed (extract_events returned False: isolated, not fatal);
+    AgentExtractionPending exceptions; and crawl-result ids that must stop the run.
+    """
+    extracted, failed, pending, errors = [], [], [], []
+    # Extraction now does local file I/O and validation. Serialize DB mutation
+    # while independently reviewable requests accumulate across all websites.
+    for item in saved_results:
+        if item['status'] != 'crawled':
+            continue
+        try:
+            with dblock.write_lock(connection, label='agent_extraction'):
+                connection.commit()
+                current = agent_run.read_results(cursor, [item['crawl_result_id']])
+                if current[0]['source_hash'] != item['source_hash']:
+                    raise ValueError('Crawl source/context changed while preparing extraction')
+                success = await extractor.extract_events(
+                    cursor, connection, item['crawl_result_id'], item['name'], item['notes'],
+                    use_vision=item.get('use_vision', False))
+            (extracted if success else failed).append(item)
+        except agent_extraction.AgentExtractionPending as exc:
+            connection.rollback()
+            pending.append(exc)
+        except Exception as exc:
+            connection.rollback()
+            errors.append(item['crawl_result_id'])
+            print(f"  Extraction error for {item['name']}: {exc}")
+    return extracted, failed, pending, errors
+
+
+def _process_responses(cursor, connection, state, incomplete_extracted, extracted_results, run_date_str):
+    """Step 4: turn extracted responses into crawl_events; returns the event count."""
+    total_events = 0
+
+    # Build the per-run processing context ONCE and thread it through every
+    # process_events call — locations/websites/tag data are immutable during
+    # Step 4, so this avoids rebuilding all of them per crawl_result.
+    context = dict(locations_map=None, websites_map=None, tag_context=None)
+    if incomplete_extracted or extracted_results:
+        context = dict(locations_map=processor.build_locations_map(cursor),
+                       websites_map=processor.build_websites_map(cursor),
+                       tag_context=processor.load_tag_context(cursor))
+
+    def process(result, result_run_date_str):
+        nonlocal total_events
+        event_count = processor.process_events(
+            cursor, connection, result['crawl_result_id'], result['name'], result_run_date_str, **context)
+        total_events += event_count
+        print(f"    - {event_count} events processed")
+
+    with dblock.write_lock(connection, label='agent_pipeline_process'):
+        connection.commit()
+        agent_run.verify_sources(state, agent_run.read_results(cursor, state['crawl_result_ids']))
+        # First, process incomplete 'extracted' results from previous runs
+        if incomplete_extracted:
+            print(f"\n  Processing {len(incomplete_extracted)} incomplete 'extracted' result(s)...")
+            for r in incomplete_extracted:
+                print(f"  Processing {r['name']} (from {r['run_date']})...")
+                # Use the run date from the original crawl
+                process(r, r['run_date'].strftime('%Y%m%d'))
+
+        # Then process newly extracted results
+        for r in extracted_results:
+            print(f"  Processing {r['name']}...")
+            process(r, r['run_date'].strftime('%Y%m%d') if r.get('run_date') else run_date_str)
+
+        processed_results = agent_run.read_results(cursor, state['crawl_result_ids'])
+        if any(r['status'] != 'processed' for r in processed_results):
+            raise ValueError('Processing did not finish every saved crawl result; publication stopped')
+    return total_events
+
+
+async def _crawl_details(cursor, connection, state, work_dir):
+    """Step 5: detail-crawl individual event URLs for missing descriptions.
+
+    Returns the number crawled. Raises AgentExtractionPending when packets
+    still need review; the saved candidates and sources survive for a resume.
+    """
+    if 'detail_candidates' not in state:
+        state['detail_known_complete_skips'] = []
+        state['detail_candidates'] = (db.get_detail_crawl_candidates(
+            cursor, website_ids=state['website_ids'],
+            known_complete_skips=state['detail_known_complete_skips'])
+                                      if state['website_ids'] else [])
+        state['phase'] = 'details'
+        agent_run.save(work_dir, state)
+    connection.commit()  # See corrections committed while extraction was reviewed.
+    refresh_detail_skips(cursor, state, work_dir)
+    completed_details = set(state.get('detail_completed_ids', []))
+    candidates = [row for row in state['detail_candidates'] if row[0] not in completed_details]
+    if candidates and not state.get('details_complete'):
+        detail_crawled = await processor.crawl_event_details(
+            cursor, connection, candidates, NUM_WORKERS, extraction_dir=work_dir)
+    else:
+        print("  No pending detail extraction")
+        detail_crawled = 0
+    state['details_complete'] = True
+    state['detail_completed_ids'] = sorted(row[0] for row in state['detail_candidates'])
+    agent_run.save(work_dir, state)
+    return detail_crawled
+
+
+def _print_coverage_drops(cursor, crawl_run_id):
+    """Relative-drop detector: a partial crawl (a cold-start/hydration race
+    on the first URL, a CF challenge, an extraction outage) stores as
+    'processed' and looks healthy — only the count against the previous
+    crawl gives it away. REPORT ONLY: ~1 in 5 hits is a legitimate drop
+    (season ended, calendar cleared), so this must never fail closed."""
+    try:
+        drops = db.get_coverage_drop_report(cursor, crawl_run_id=crawl_run_id)
+        for line in db.format_coverage_drop_report(drops):
+            print(line)
+    except Exception as e:
+        print(f"  (coverage-drop check skipped: {e})")
+
+
+async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=False,
+                        allow_event_drop=False):
     """Execute the complete event processing pipeline.
 
     Args:
@@ -323,6 +642,7 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
         limit: Optional maximum number of websites to crawl.
         work_dir: Durable agent requests, responses, and run scope.
         resume: Continue exact saved crawl IDs without crawling listing pages again.
+        allow_event_drop: Publish even if the export lost many events (see run_publish_tail).
     """
     work_dir = Path(work_dir or agent_run.new_work_dir()).resolve()
     if resume:
@@ -333,32 +653,29 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
             report_isolated_failures(state)
             return True
     else:
-        if (work_dir / 'run.json').exists():
-            raise ValueError(f'Run already exists; use --resume {work_dir}')
-        state = {'version': 1, 'city': os.environ.get('FOMO_CITY', 'nyc'),
-                 'reference_date': datetime.now().date().isoformat(),
-                 'prompt_snapshot': agent_extraction.snapshot_prompts(extractor.prompt_templates()),
-                 'phase': 'crawling', 'website_ids': website_ids}
-        agent_run.save(work_dir, state)
+        state = _start_run(work_dir, website_ids)
     agent_extraction.configure(work_dir)
     if resume and 'prompt_snapshot' not in state:
         print('Legacy run has no prompt snapshot; instruction edits may invalidate packets.')
     print(f'Agent extraction workspace: {work_dir}')
     timer = logging_utils.StepTimer()
 
-    def step(title):
-        """Print a step header, reporting how long the previous step took."""
+    def print_elapsed():
         result = timer.stop()
         if result is not None:
             name, elapsed = result
             print(f"  {name} took {logging_utils.format_duration(elapsed)}")
+
+    def step(title):
+        """Print a step header, reporting how long the previous step took."""
+        print_elapsed()
         print(f"\n{'='*60}")
         print(title)
         print(f"{'='*60}")
         timer.start(title)
 
     print(f"{'='*60}")
-    print(f"EVENT PROCESSING PIPELINE")
+    print("EVENT PROCESSING PIPELINE")
     if website_ids:
         print(f"  Filtering to website IDs: {', '.join(map(str, website_ids))}")
     print(f"{'='*60}\n")
@@ -389,102 +706,20 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
                 raise ValueError('Saved crawl results are not ready for extraction')
         else:
             incomplete_results = db.get_incomplete_crawl_results(cursor, website_ids=website_ids)
-        incomplete_crawled = [r for r in incomplete_results if r['status'] == 'crawled']
-        incomplete_extracted = [r for r in incomplete_results if r['status'] == 'extracted']
-
-        def print_incomplete_status(results, action_needed):
-            """Print status summary for a list of incomplete results."""
-            retry_count = sum(1 for r in results if r.get('original_status') == 'failed')
-            batch_count = sum(1 for r in results if r.get('batch_job_name'))
-            incomplete_count = len(results) - retry_count
-            status_parts = []
-            if incomplete_count:
-                status_parts.append(f"{incomplete_count} incomplete")
-            if retry_count:
-                status_parts.append(f"{retry_count} failed retries")
-            if batch_count:
-                status_parts.append(f"{batch_count} with in-flight batch")
-            print(f"  - {len(results)} need {action_needed} ({', '.join(status_parts)})")
-            for r in results:
-                suffix = " [retry]" if r.get('original_status') == 'failed' else ""
-                if r.get('batch_job_name'):
-                    suffix += " [batch pending]"
-                print(f"      {r['name']} (run: {r['run_date']}){suffix}")
-
-        if incomplete_results:
-            print(f"Found {len(incomplete_results)} crawl result(s) to process:")
-            if incomplete_crawled:
-                print_incomplete_status(incomplete_crawled, "extraction")
-            if incomplete_extracted:
-                print_incomplete_status(incomplete_extracted, "processing")
-        else:
-            print("No incomplete crawl results found.")
-
-        # Stranded merges: extraction/processing succeeded in a prior run but the
-        # merge tail never ran (interrupted run or lost lock race). This run's
-        # merge picks them up automatically — surfacing them here so a sudden
-        # batch of "old" events in the merge isn't a surprise.
-        stranded = db.get_stranded_merge_summary(cursor, website_ids=website_ids)
-        if stranded:
-            total_unmerged = sum(r[4] for r in stranded)
-            print(f"  - {len(stranded)} processed crawl result(s) from prior runs still have "
-                  f"{total_unmerged} unmerged event(s) — this run's merge will include them:")
-            for cr_id, w_id, w_name, processed_at, n in stranded[:10]:
-                print(f"      cr={cr_id} w={w_id} {w_name} (processed {processed_at}, {n} unmerged)")
-            if len(stranded) > 10:
-                print(f"      ... and {len(stranded) - 10} more")
+        _report_unfinished_work(cursor, incomplete_results, website_ids)
 
         # STEP 1: Get websites due for crawling
         step("STEP 1: Finding Websites Due for Crawling")
 
-        websites = [] if resume else db.get_websites_due_for_crawling(cursor, website_ids)
-        # Automatic runs finish stored crawls first. Explicit --ids retains its
-        # force-recrawl contract (needed after a crawl/source fix); the new run
-        # supersedes that site's old web captures in this extraction scope.
-        # Separately ingested captures are independent of the web crawl.
-        pending_website_ids = {r['website_id'] for r in incomplete_results}
-        if not website_ids:
-            websites = [w for w in websites if w['id'] not in pending_website_ids]
-        if limit and len(websites) > limit:
-            # Sites whose URLs are ALL handled out-of-band (Instagram via
-            # /picnob-scrape) are skipped by the crawler anyway, so they must
-            # not consume the bounded budget: on 2026-09-20 they took 136 of
-            # 180 slots (2,478 enabled IG-only sites sort oldest-first) and
-            # only 44 real sites were crawled. Explicit --ids is unaffected.
-            crawlable = [w for w in websites
-                         if not site_profiles.all_skip([u['url'] if isinstance(u, dict) else u for u in w['urls']])]
-            if len(crawlable) != len(websites):
-                print(f"Found {len(websites)} website(s) due; {len(websites) - len(crawlable)} are "
-                      f"out-of-band-only (Instagram) and excluded from the --limit budget")
-            websites = crawlable
-        if limit and len(websites) > limit:
-            print(f"Found {len(websites)} website(s) due, limiting to {limit}")
-            websites = websites[:limit]
-        elif website_ids:
-            print(f"Found {len(websites)} website(s) matching specified IDs")
+        if resume:
+            websites = []
+            print(f"Found 0 website(s) {'matching specified IDs' if website_ids else 'due for crawling'}")
         else:
-            print(f"Found {len(websites)} website(s) due for crawling")
-        if website_ids and not resume:
-            # A site whose URLs are ALL handled out-of-band (Instagram via
-            # /picnob-scrape) is never recrawled here, so its stored 'crawled'
-            # rows must stay in scope: `--ids <ig sites>` is exactly how those
-            # ingested rows get extracted. Dropping them left 20 of 22 picnob
-            # bundles stranded as 'crawled' on 2026-09-17.
-            recrawling = {w['id'] for w in websites
-                          if not site_profiles.all_skip([u['url'] if isinstance(u, dict) else u for u in w['urls']])}
-            # Mixed web/Instagram sites are recrawled too, but the crawler
-            # skips their Instagram URL. Keep imported Picnob bundles using
-            # the same filename partition as the coverage-drop report.
-            incomplete_results = [r for r in incomplete_results
-                                  if r['website_id'] not in recrawling
-                                  or (r.get('filename') or '').startswith('picnob_')]
-            incomplete_crawled = [r for r in incomplete_results if r['status'] == 'crawled']
-            incomplete_extracted = [r for r in incomplete_results if r['status'] == 'extracted']
+            websites, incomplete_results = _select_websites(cursor, website_ids, limit, incomplete_results)
+        incomplete_crawled = _with_status(incomplete_results, 'crawled')
+        incomplete_extracted = _with_status(incomplete_results, 'extracted')
 
-        # Check if there's any work to do
-        has_work = resume or len(websites) > 0 or len(incomplete_results) > 0
-
-        if not has_work:
+        if not (resume or websites or incomplete_results):
             print("\nNo websites need crawling and no incomplete results to process.")
             print("Pipeline completed (no work to do).")
             state.update(phase='complete', crawl_result_ids=[], source_hashes={})
@@ -506,115 +741,7 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
 
         # STEP 2: Crawl websites
         step("STEP 2: Crawling Websites")
-
-        # Group websites by browser settings so each group shares a browser instance
-        website_batches = {}
-        for website in websites:
-            key = get_browser_key(website)
-            website_batches.setdefault(key, []).append(website)
-
-        crawl_results = []
-
-        for (text_mode, light_mode, use_stealth, headed, user_agent), batch_websites in website_batches.items():
-            if len(website_batches) > 1:
-                stealth_str = ", stealth=True" if use_stealth else ""
-                headed_str = ", headed=True" if headed and not use_stealth else ""
-                ua_str = f", user_agent=..." if user_agent else ""
-                print(f"\n  Batch: text_mode={text_mode}, light_mode={light_mode}{stealth_str}{headed_str}{ua_str} ({len(batch_websites)} sites)")
-
-            browser_config = crawler.get_browser_config(text_mode=text_mode, light_mode=light_mode, use_stealth=use_stealth, headed=headed, user_agent=user_agent)
-
-            # Stall protection: a single wedged site can hang Playwright's shared
-            # browser below the asyncio layer, where crawl_website's own
-            # wait_for cannot cancel it — poisoning the browser so every queued
-            # worker also hangs and gather() never returns. A heartbeat-driven
-            # watchdog SIGKILLs the wedged browser on stall so the batch aborts
-            # instead of hanging the whole pipeline. Workers append to a shared
-            # list as they finish, so an abort keeps already-completed crawls.
-            STALL_TIMEOUT = 300  # 5 minutes with zero progress => kill browser & abort batch
-            # Custom-fetch plugins run in threads (crawler.run_custom_fetcher)
-            # and never touch the browser, so a long one (queens_complete ~6
-            # min) with every other worker finished is not a wedge. While ONLY
-            # plugin fetches are in flight the watchdog waits longer before
-            # aborting — still bounded, since a hung plugin would otherwise
-            # hang the run.
-            PLUGIN_STALL_TIMEOUT = 1800
-            heartbeat = {'last': time.monotonic(), 'active': 0}
-            batch_results = []
-
-            try:
-                async with processor.managed_crawler(browser_config) as web_crawler:
-                    # Worker pool pattern: maintain N concurrent crawlers at all times
-                    queue = asyncio.Queue()
-
-                    # Fill the queue with batch websites
-                    for website in batch_websites:
-                        await queue.put(website)
-
-                    async def worker():
-                        """Worker that continuously pulls from queue until empty."""
-                        while True:
-                            try:
-                                website = queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                break
-
-                            conn = db.create_connection()
-                            if not conn:
-                                queue.task_done()
-                                continue
-                            cur = conn.cursor(buffered=True)
-                            heartbeat['active'] += 1
-                            try:
-                                result_id = await crawler.crawl_website(
-                                    web_crawler, website, cur, conn, crawl_run_id
-                                )
-                                if result_id:
-                                    batch_results.append((result_id, website))
-                            except Exception as e:
-                                print(f"    - Error crawling {website['name']}: {e}")
-                            finally:
-                                heartbeat['active'] -= 1
-                                heartbeat['last'] = time.monotonic()
-                                cur.close()
-                                conn.close()
-                                queue.task_done()
-
-                    async def crawl_watchdog(gather_task):
-                        """Kill the wedged browser if no fetch returns for STALL_TIMEOUT."""
-                        while not gather_task.done():
-                            await asyncio.sleep(30)
-                            idle = crawl_idle_seconds(heartbeat['last'])
-                            plugin_only = (heartbeat['active'] > 0 and
-                                           crawler.custom_fetches_in_flight() >= heartbeat['active'])
-                            limit = PLUGIN_STALL_TIMEOUT if plugin_only else STALL_TIMEOUT
-                            if idle > limit and not gather_task.done():
-                                print(
-                                    f"  ⚠️ WATCHDOG: crawl stalled — no progress for "
-                                    f"{int(idle)}s ({len(batch_results)}/{len(batch_websites)} done). "
-                                    f"Killing wedged browser and aborting this batch."
-                                )
-                                gather_task.cancel()
-                                processor._kill_crawl_browsers()
-                                return
-
-                    # Start N workers; a watchdog aborts the batch if the browser wedges
-                    gather_task = asyncio.gather(*[worker() for _ in range(NUM_WORKERS)], return_exceptions=True)
-                    watchdog_task = asyncio.create_task(crawl_watchdog(gather_task))
-                    try:
-                        await gather_task
-                    except asyncio.CancelledError:
-                        print("  Crawl batch aborted; continuing with remaining batches.")
-                    finally:
-                        watchdog_task.cancel()
-            except Exception as e:
-                # managed_crawler bounds startup/teardown (and SIGKILLs a wedged
-                # browser); this catches a re-raised startup failure so remaining
-                # batches still run.
-                print(f"  Crawl batch error ({type(e).__name__}: {e}); continuing with remaining batches.")
-
-            crawl_results.extend(batch_results)
-
+        crawl_results = await crawl_websites(websites, crawl_run_id)
         print(f"\n✓ Crawled {len(crawl_results)} website(s)\n")
 
         # Freeze exact crawl scope before any agent work. Resumes never query all
@@ -638,35 +765,8 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
             return not bool(websites)
 
         step("STEP 3: Preparing / Applying Agent Extraction")
-        extracted_results = []
-        pending = []
-        errors = []
-        failed_extractions = []  # extract_events returned False: isolated, not fatal
-        # Extraction now does local file I/O and validation. Serialize DB mutation
-        # while independently reviewable requests accumulate across all websites.
-        for item in saved_results:
-            if item['status'] != 'crawled':
-                continue
-            try:
-                with dblock.write_lock(connection, label='agent_extraction'):
-                    connection.commit()
-                    current = agent_run.read_results(cursor, [item['crawl_result_id']])
-                    if current[0]['source_hash'] != item['source_hash']:
-                        raise ValueError('Crawl source/context changed while preparing extraction')
-                    success = await extractor.extract_events(
-                        cursor, connection, item['crawl_result_id'], item['name'], item['notes'],
-                        use_vision=item.get('use_vision', False))
-                if success:
-                    extracted_results.append((item['crawl_result_id'], item))
-                else:
-                    failed_extractions.append(item)
-            except agent_extraction.AgentExtractionPending as exc:
-                connection.rollback()
-                pending.append(exc)
-            except Exception as exc:
-                connection.rollback()
-                errors.append(item['crawl_result_id'])
-                print(f"  Extraction error for {item['name']}: {exc}")
+        extracted_results, failed_extractions, pending, errors = await _extract_listings(
+            cursor, connection, saved_results)
         if errors:
             print(f"Extraction failed for crawl results {errors}; processing and publication stopped.")
             print(f"Repair the responses/source, then resume: {resume_command(work_dir)}")
@@ -675,8 +775,7 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
             website_ids, failed_sites = isolate_failed_extractions(
                 cursor, work_dir, state, failed_extractions, saved_results)
             report_isolated_failures(state)
-            extracted_results = [(crid, item) for crid, item in extracted_results
-                                 if item['website_id'] not in failed_sites]
+            extracted_results = [r for r in extracted_results if r['website_id'] not in failed_sites]
             incomplete_extracted = [r for r in incomplete_extracted
                                     if r['website_id'] not in failed_sites]
             if not website_ids:
@@ -694,91 +793,22 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
         # Refresh connection to see data committed by extract workers
         cursor.close()
         connection.close()
-        connection = db.create_connection()
-        if not connection:
+        fresh_connection = db.create_connection()
+        if not fresh_connection:
             print("Failed to reconnect to database")
             return False
+        connection = fresh_connection
         cursor = connection.cursor(buffered=True)
-
-        total_events = 0
-
-        # Build the per-run processing context ONCE and thread it through every
-        # process_events call — locations/websites/tag data are immutable during
-        # Step 4, so this avoids rebuilding all of them per crawl_result.
-        proc_locations_map = proc_websites_map = proc_tag_context = None
-        if incomplete_extracted or extracted_results:
-            proc_locations_map = processor.build_locations_map(cursor)
-            proc_websites_map = processor.build_websites_map(cursor)
-            proc_tag_context = processor.load_tag_context(cursor)
-
-        with dblock.write_lock(connection, label='agent_pipeline_process'):
-            connection.commit()
-            agent_run.verify_sources(state, agent_run.read_results(cursor, state['crawl_result_ids']))
-            # First, process incomplete 'extracted' results from previous runs
-            if incomplete_extracted:
-                print(f"\n  Processing {len(incomplete_extracted)} incomplete 'extracted' result(s)...")
-                for r in incomplete_extracted:
-                    print(f"  Processing {r['name']} (from {r['run_date']})...")
-                    # Use the run date from the original crawl
-                    original_run_date_str = r['run_date'].strftime('%Y%m%d')
-                    event_count = processor.process_events(
-                        cursor, connection, r['crawl_result_id'],
-                        r['name'], original_run_date_str,
-                        locations_map=proc_locations_map,
-                        websites_map=proc_websites_map,
-                        tag_context=proc_tag_context,
-                    )
-                    total_events += event_count
-                    print(f"    - {event_count} events processed")
-
-            # Then process newly extracted results
-            for crawl_result_id, website in extracted_results:
-                print(f"  Processing {website['name']}...")
-                website_run_date = website.get('run_date')
-                result_run_date_str = website_run_date.strftime('%Y%m%d') if website_run_date else run_date_str
-                event_count = processor.process_events(
-                    cursor, connection, crawl_result_id,
-                    website['name'], result_run_date_str,
-                    locations_map=proc_locations_map,
-                    websites_map=proc_websites_map,
-                    tag_context=proc_tag_context,
-                )
-                total_events += event_count
-                print(f"    - {event_count} events processed")
-
-            processed_results = agent_run.read_results(cursor, state['crawl_result_ids'])
-            if any(r['status'] != 'processed' for r in processed_results):
-                raise ValueError('Processing did not finish every saved crawl result; publication stopped')
-
+        total_events = _process_responses(
+            cursor, connection, state, incomplete_extracted, extracted_results, run_date_str)
         print(f"\n✓ Processed {total_events} total events\n")
 
         # STEP 5: Detail-crawl individual event URLs for missing descriptions
         step("STEP 5: Crawling Event Details")
-
-        if 'detail_candidates' not in state:
-            state['detail_known_complete_skips'] = []
-            state['detail_candidates'] = (db.get_detail_crawl_candidates(
-                cursor, website_ids=website_ids,
-                known_complete_skips=state['detail_known_complete_skips'])
-                                          if website_ids else [])
-            state['phase'] = 'details'
-            agent_run.save(work_dir, state)
-        connection.commit()  # See corrections committed while extraction was reviewed.
-        refresh_detail_skips(cursor, state, work_dir)
-        completed_details = set(state.get('detail_completed_ids', []))
-        candidates = [row for row in state['detail_candidates'] if row[0] not in completed_details]
-        if candidates and not state.get('details_complete'):
-            try:
-                detail_crawled = await processor.crawl_event_details(
-                    cursor, connection, candidates, NUM_WORKERS, extraction_dir=work_dir)
-            except agent_extraction.AgentExtractionPending:
-                return report_agent_pending(work_dir)
-        else:
-            print("  No pending detail extraction")
-            detail_crawled = 0
-        state['details_complete'] = True
-        state['detail_completed_ids'] = sorted(row[0] for row in state['detail_candidates'])
-        agent_run.save(work_dir, state)
+        try:
+            detail_crawled = await _crawl_details(cursor, connection, state, work_dir)
+        except agent_extraction.AgentExtractionPending:
+            return report_agent_pending(work_dir)
         print(f"\n✓ Detail-crawled {detail_crawled} events\n")
 
         # Serialize the mutate-and-publish tail (merge → export → upload → freq) so a
@@ -807,7 +837,8 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
         # STEPS 6-8: merge → classify → export → upload
         if not run_publish_tail(cursor, connection, website_ids,
                                 banner=lambda i, title: step(f"STEP {6 + i}: {title}"),
-                                crawl_run_id=crawl_run_id):
+                                crawl_run_id=crawl_run_id,
+                                allow_event_drop=allow_event_drop):
             return False
 
         # STEP 9: Adjust crawl frequencies based on historical data
@@ -822,18 +853,15 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
         if freq_results['adjusted'] > 0:
             print(f"\n✓ Adjusted {freq_results['adjusted']} website frequency(s)\n")
         else:
-            print(f"\nNo frequency adjustments needed\n")
+            print("\nNo frequency adjustments needed\n")
 
         db.complete_crawl_run(cursor, connection, crawl_run_id)
         state['phase'] = 'complete'
         agent_run.save(work_dir, state)
-        result = timer.stop()
-        if result is not None:
-            name, elapsed = result
-            print(f"  {name} took {logging_utils.format_duration(elapsed)}")
+        print_elapsed()
 
         print(f"\n{'='*60}")
-        print(f"PIPELINE COMPLETED SUCCESSFULLY")
+        print("PIPELINE COMPLETED SUCCESSFULLY")
         print(f"{'='*60}\n")
 
         # Show summary
@@ -845,18 +873,7 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
             print(f"  - Resumed processing: {len(incomplete_extracted)}")
         print(f"  - Events extracted: {len(extracted_results)}")
         print(f"  - Total events processed: {total_events}")
-
-        # Relative-drop detector: a partial crawl (a cold-start/hydration race
-        # on the first URL, a CF challenge, an extraction outage) stores as
-        # 'processed' and looks healthy — only the count against the previous
-        # crawl gives it away. REPORT ONLY: ~1 in 5 hits is a legitimate drop
-        # (season ended, calendar cleared), so this must never fail closed.
-        try:
-            drops = db.get_coverage_drop_report(cursor, crawl_run_id=crawl_run_id)
-            for line in db.format_coverage_drop_report(drops):
-                print(line)
-        except Exception as e:
-            print(f"  (coverage-drop check skipped: {e})")
+        _print_coverage_drops(cursor, crawl_run_id)
 
         # Step timings (slowest first) to surface bottlenecks
         print("\nStep timings (slowest first):")
@@ -882,7 +899,8 @@ async def _run_pipeline(website_ids=None, limit=None, *, work_dir=None, resume=F
         connection.close()
 
 
-def run_publish_tail(cursor, connection, website_ids, banner, crawl_run_id=None):
+def run_publish_tail(cursor, connection, website_ids, banner, crawl_run_id=None,
+                     allow_event_drop=False):
     """The publish tail shared by a full run and --merge-only:
     merge → classify sections → export JSON → upload.
 
@@ -890,7 +908,9 @@ def run_publish_tail(cursor, connection, website_ids, banner, crawl_run_id=None)
     upload), so each caller keeps its own step-numbering/timing style. The
     caller must already hold the publish lock.
 
-    Returns False when the upload failed (the run should stop), else True.
+    Returns False when the run should stop: the upload failed, or the export
+    lost so many events since the last upload that it looks broken
+    (uploader.event_drop_problem) and `allow_event_drop` is not set.
     """
     banner(0, "Merging Crawl Events and Archiving Outdated Events")
     new_events, merged_events = merger.merge_crawl_events(
@@ -933,9 +953,20 @@ def run_publish_tail(cursor, connection, website_ids, banner, crawl_run_id=None)
     exporter.export_tag_hierarchy(cursor)
     exporter.export_organizers(cursor, export_stats['organizer_root_ids'])
     print("\n✓ Event export completed\n")
+    try:
+        page_data.write_page_data(redirects=page_data.load_redirects(cursor), facts=page_data.load_facts(cursor))
+    except Exception as e:  # the map does not need them, so it goes live without
+        print(f"  ⚠️ PAGES-NOT-UPDATED: event and venue pages keep the previous export ({type(e).__name__}: {e})")
+
+    problem = None if allow_event_drop else uploader.event_drop_problem()
+    if problem:
+        print(f"\n✗ Not uploading: {problem}\n"
+              f"  Nothing was sent to the site. Find out why events are missing. If the drop is\n"
+              f"  real, run --resume <work dir> (or --merge-only) with --allow-event-drop.\n")
+        return False
 
     banner(2, "Uploading Data")
-    if not uploader.upload(use_tls=False):
+    if not uploader.upload(allow_event_drop=allow_event_drop):
         print("\n✗ Data upload failed\n")
         return False
     print("\n✓ Data upload completed\n")
@@ -945,7 +976,7 @@ def run_publish_tail(cursor, connection, website_ids, banner, crawl_run_id=None)
     return True
 
 
-def run_merge_only(website_ids=None):
+def run_merge_only(website_ids=None, allow_event_drop=False):
     """Run ONLY the merge → classify → export → upload tail. No crawling, no AI.
 
     Recovery path for interrupted runs: picks up crawl_results that were
@@ -989,7 +1020,8 @@ def run_merge_only(website_ids=None):
 
         if not run_publish_tail(
                 cursor, connection, website_ids,
-                banner=lambda i, title: print(f"\n{'='*60}\n{title}\n{'='*60}")):
+                banner=lambda i, title: print(f"\n{'='*60}\n{title}\n{'='*60}"),
+                allow_event_drop=allow_event_drop):
             return False
 
         print(f"{'='*60}")
@@ -1041,6 +1073,12 @@ Examples:
              'Recovers interrupted runs without re-crawling.'
     )
     parser.add_argument(
+        '--allow-event-drop',
+        action='store_true',
+        help='Upload even if the export has far fewer events than the last upload '
+             '(the run stops before the upload otherwise).'
+    )
+    parser.add_argument(
         '--export-dataset',
         action='store_true',
         help='Force the public NDJSON dataset export + upload to public_html/exports/ '
@@ -1068,11 +1106,12 @@ if __name__ == "__main__":
                 success = run_export_dataset_only()
         elif args.merge_only:
             with agent_run.singleton():
-                success = run_merge_only(website_ids)
+                success = run_merge_only(website_ids, allow_event_drop=args.allow_event_drop)
         else:
             success = asyncio.run(run_pipeline(website_ids, args.limit,
                                                work_dir=args.resume or args.work_dir,
-                                               resume=bool(args.resume)))
+                                               resume=bool(args.resume),
+                                               allow_event_drop=args.allow_event_drop))
     except (ValueError, RuntimeError, OSError) as exc:
         print(f'Pipeline could not start: {exc}')
         success = False

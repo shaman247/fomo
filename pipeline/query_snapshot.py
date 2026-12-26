@@ -5,6 +5,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from export_chunks import write_json, write_text
+
 
 def write_query_snapshot(directory, city_id=None):
     directory = Path(directory)
@@ -20,8 +22,6 @@ def write_query_snapshot(directory, city_id=None):
               'generatedAt': datetime.now(timezone.utc).isoformat(),
               'sourceExportedAt': manifest.get('exportedAt'), 'revision': revision, 'files': files}
     schema = Path(__file__).resolve().parent.parent / 'src/js/query/query.schema.json'
-    (directory / 'query.schema.json').write_bytes(schema.read_bytes())
-    temporary = directory / 'query-manifest.json.tmp'
-    temporary.write_text(json.dumps(result, separators=(',', ':')))
-    temporary.replace(directory / 'query-manifest.json')
+    write_text(directory / 'query.schema.json', [schema.read_text(encoding='utf-8')])
+    write_json(directory / 'query-manifest.json', result)
     return result

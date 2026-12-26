@@ -1,98 +1,149 @@
-"""Uploads must not expose partial files or mark failed transfers complete."""
+"""The site uploader: order of publication, shared state and the guards before it."""
+import contextlib
+import io
+import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
-from upload_public_html import upload_directory, upload_file
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import upload_public_html as site
+from local_server import LocalServer
 
 
-class AtomicUploadTests(unittest.TestCase):
+class SiteFilesTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / 'events.day0.json'
-        self.path.write_bytes(b'[{"id":1}]')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dist = Path(temp.name)
 
-    def test_live_file_changes_only_after_complete_transfer(self):
-        ftp = Mock()
-        files = {self.path.name: b'[{"id":0}]'}
+    def write(self, *names):
+        for name in names:
+            path = self.dist / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
 
-        def store(command, stream):
-            target = command.removeprefix('STOR ')
-            self.assertNotEqual(target, self.path.name)
-            files[target] = stream.read(3)
-            self.assertEqual(files[self.path.name], b'[{"id":0}]')
-            files[target] += stream.read()
+    def paths(self, *args, **options):
+        return [path for path, _ in site.site_files(self.dist, *args, **options)]
 
-        def rename(source, target):
-            self.assertEqual(files[source], self.path.read_bytes())
-            files[target] = files.pop(source)
+    def test_nested_assets_come_before_the_files_that_point_at_them(self):
+        self.write('app.1.js', 'index.html', 'vendor/library.js', 'data/similarity/abc/core.json',
+                   'data/similarity/manifest.json')
+        self.assertEqual(self.paths(), ['data/similarity/abc/core.json', 'data/similarity/manifest.json',
+                                        'vendor/library.js', 'app.1.js', 'index.html'])
+        self.assertEqual(self.paths('public')[-1], 'public/index.html')
 
-        ftp.storbinary.side_effect = store
-        ftp.rename.side_effect = rename
-        upload_file(ftp, self.path, self.path.name)
-        self.assertEqual(files, {self.path.name: b'[{"id":1}]'})
-        ftp.delete.assert_not_called()
+    def test_data_manifests_follow_every_other_data_file(self):
+        self.write('data/events.day0.json', 'data/manifest.json', 'data/organizers.json',
+                   'data/query-manifest.json', 'data/query.schema.json', 'data/tags.json')
+        self.assertEqual(self.paths()[-2:], ['data/manifest.json', 'data/query-manifest.json'])
+        self.assertEqual(len(self.paths()), 6)
 
-    def test_failed_transfer_never_replaces_live_file(self):
-        ftp = Mock()
-        ftp.storbinary.side_effect = OSError('interrupted')
-        with self.assertRaisesRegex(OSError, 'interrupted'):
-            upload_file(ftp, self.path, self.path.name)
-        ftp.rename.assert_not_called()
-        temporary = ftp.storbinary.call_args.args[0].removeprefix('STOR ')
-        ftp.delete.assert_called_once_with(temporary)
-        self.assertNotEqual(temporary, self.path.name)
+    def test_local_only_files_symlinks_and_excluded_directories_stay_out(self):
+        self.write('index.html', 'README.md', '.DS_Store', '.htaccess', 'data/similarity/manifest.json')
+        (self.dist / 'linked').symlink_to(self.dist / 'data')
+        self.assertEqual(self.paths(exclude=[self.dist / 'data/similarity']), ['.htaccess', 'index.html'])
 
-    def test_failed_rename_has_no_destructive_fallback(self):
-        ftp = Mock()
-        ftp.rename.side_effect = OSError('rename refused')
-        with self.assertRaisesRegex(OSError, 'rename refused'):
-            upload_file(ftp, self.path, self.path.name)
-        self.assertEqual(ftp.storbinary.call_count, 1)
-        ftp.delete.assert_called_once_with(ftp.rename.call_args.args[0])
 
-    def test_failed_publication_stops_and_does_not_record_new_hash(self):
-        ftp = Mock()
-        ftp.rename.side_effect = OSError('rename refused')
-        previous = {'public_html/events.day0.json': 'old-hash'}
-        current = {}
-        with self.assertRaises(OSError):
-            upload_directory(ftp, self.directory.name, 'public_html',
-                             previous_state=previous, new_state=current)
-        self.assertEqual(current, {})
-        self.assertEqual(previous['public_html/events.day0.json'], 'old-hash')
+class PublishSiteTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.server = LocalServer(self.root)
+        for directory in ('pipeline', 'scripts', 'src/data', 'dist/data/similarity'):
+            (self.root / directory).mkdir(parents=True)
+        self.export('src/data', 'today', 10)
+        self.export('dist/data', 'today', 10)
+        self.write('dist/app.aaa.js', 'dist/index.html', 'dist/data/similarity/manifest.json')
 
-    def test_root_files_return_to_ftp_root_after_nested_assets(self):
-        root = Path(self.directory.name)
-        (root / 'vendor').mkdir()
-        (root / 'vendor' / 'library.js').write_bytes(b'library')
-        ftp = Mock()
-        cwd = '/'
-        published = []
+    def write(self, *names):
+        for name in names:
+            (self.root / name).write_text(name)
 
-        def change_directory(path):
-            nonlocal cwd
-            cwd = path
+    def export(self, directory, exported_at, count):
+        events = [{'id': i, 'occurrences': [['2027-01-05', None, None, None]]} for i in range(count)]
+        for name, data in {'manifest.json': {'days': ['2027-01-04'], 'remainderChunks': [], 'exportedAt': exported_at},
+                           'events.day0.json': events}.items():
+            (self.root / directory / name).write_text(json.dumps(data))
 
-        ftp.cwd.side_effect = change_directory
-        ftp.rename.side_effect = lambda source, target: published.append((cwd, target))
-        upload_directory(ftp, root, '')
-        self.assertEqual(published, [('/vendor', 'library.js'), ('/', self.path.name)])
+    def publish(self, **options):
+        output = io.StringIO()
+        with patch.object(site, 'PROJECT_ROOT', str(self.root)), \
+                patch.object(site.uploader, 'SCRIPT_DIR', str(self.root / 'pipeline')), \
+                patch.object(site, 'load_dotenv'), \
+                patch.object(site.ssh_publish, 'connect', lambda: self.server), contextlib.redirect_stdout(output):
+            result = site.publish_site(skip_build=True, skip_frontend_checks=True, **options)
+        self.output = output.getvalue()
+        return result
 
-    def test_query_manifest_is_published_after_every_other_data_file(self):
-        root = Path(self.directory.name)
-        for name in ('query-manifest.json', 'query.schema.json', 'tag_hierarchy.json', 'tags.json'):
-            (root / name).write_bytes(b'{}')
-        ftp = Mock()
-        published = []
-        ftp.rename.side_effect = lambda source, target: published.append(target)
-        upload_directory(ftp, root, '')
-        self.assertEqual(published[-1], 'query-manifest.json')
-        self.assertEqual(sorted(published), sorted(p.name for p in root.iterdir()))
+    def state(self):
+        return json.loads((self.root / 'scripts/upload_state.json').read_text())
+
+    def test_publishes_once_and_then_only_changes(self):
+        self.assertTrue(self.publish())
+        self.assertEqual(self.server.live[-2:], ['app.aaa.js', 'index.html'])
+        self.assertNotIn('data/similarity/manifest.json', self.server.files())
+        self.server.live.clear()
+        self.assertTrue(self.publish())
+        self.assertEqual(self.server.live, [])
+
+    def test_state_forgets_files_dist_no_longer_has_but_keeps_the_gated_model(self):
+        self.publish()
+        state = {**self.state(), 'data/similarity/manifest.json': 'published by its own tool'}
+        (self.root / 'scripts/upload_state.json').write_text(json.dumps(state))
+        (self.root / 'dist/app.aaa.js').unlink()
+        self.write('dist/app.bbb.js')
+        self.assertTrue(self.publish())
+        self.assertIn('App bundle changed', self.output)
+        self.assertNotIn('app.aaa.js', self.state())
+        self.assertIn('data/similarity/manifest.json', self.state())
+        self.assertTrue(self.publish())
+        self.assertIn('App bundle unchanged', self.output)
+
+    def test_failure_is_reported_and_retried(self):
+        (self.server.root / 'index.html').mkdir()
+        self.assertFalse(self.publish())
+        self.assertIn('Upload failed: PublishError: index.html is a directory', self.output)
+        self.assertNotIn('index.html', self.state())
+        (self.server.root / 'index.html').rmdir()
+        self.server.live.clear()
+        self.assertTrue(self.publish())
+        self.assertEqual(self.server.live, ['index.html'])
+
+    def test_old_dist_never_rolls_back_newer_live_data(self):
+        self.publish()
+        (self.server.root / 'data/manifest.json').write_text('newer, sent by the data uploader')
+        state = {**self.state(), 'data/manifest.json': 'newer'}
+        (self.root / 'scripts/upload_state.json').write_text(json.dumps(state))
+        self.export('src/data', 'tomorrow', 10)
+        self.write('dist/new.css')
+        self.assertTrue(self.publish())
+        self.assertEqual(self.server.files()['data/manifest.json'], 'newer, sent by the data uploader')
+        self.assertIn('new.css', self.server.files())
+        self.assertEqual(self.state()['data/manifest.json'], 'newer')
+
+    def test_collapsed_export_is_not_published(self):
+        self.publish()
+        for directory in ('src/data', 'dist/data'):
+            self.export(directory, 'broken', 2)
+        self.server.live.clear()
+        self.assertFalse(self.publish())
+        self.assertIn('--allow-event-drop', self.output)
+        self.assertEqual(self.server.live, [])
+        self.assertTrue(self.publish(allow_event_drop=True))
+
+    def test_waits_for_no_one_while_a_pipeline_runs(self):
+        with patch.object(site.agent_run, 'ROOT', self.root), patch.object(site, 'publish_site') as publish:
+            with site.agent_run.singleton(), contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertFalse(site.main(skip_build=True))
+            publish.assert_not_called()
+            self.assertIn('Another pipeline', output.getvalue())
+            site.main(skip_build=True)
+            publish.assert_called_once_with(skip_build=True)
 
 
 if __name__ == '__main__':

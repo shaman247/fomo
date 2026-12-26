@@ -10,15 +10,17 @@ import re
 import sys
 from datetime import date as date_type, datetime, timedelta
 
+import city_config
 import db
 import occurrence_provenance
 from publishability import PUBLISHABLE_WEBSITE_GATE as _PUBLISHABLE_WEBSITE_GATE
-from event_types import EVENT_TYPES_BY_CATEGORY, EVENT_TYPES, separate_format_topics
+from event_types import EVENT_TYPES_BY_CATEGORY, EVENT_TYPES, TYPE_LABELS, separate_format_topics
 from tag_canonicalization import stored_tag_mapping
-from export_chunks import write_remainder_chunks
+from export_chunks import remove_unlisted_chunks, write_json, write_remainder_chunks, write_text
 from event_icon_assignments import load_assignments, export_icon, export_contexts
 from icon_catalog import resolve_icon
 from constants import get_active_date_window
+from overnight_occurrences import _clock_minutes
 from delivery import canonical_location_label
 from processor import sublocation_redundant_with_address
 
@@ -28,71 +30,84 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 # goes into the "remainder" chunk. Frontend loads the chunk matching its
 # current date in Phase 1 and the rest in Phase 2.
 NUM_DAY_CHUNKS = 4
+# Minutes after midnight: a night lasts until 5am, and what starts from 9pm without a listed
+# end counts as on for three hours (EARLY_MORNING_CUTOFF_HOUR, ASSUMED_LENGTH_MS in constants.js).
+NIGHT_ENDS, LATE_START = 5 * 60, 21 * 60
+
+
+AUTOMATIC_SECTIONS = ('Events', 'Ongoing')
+
+
+def event_section(occurrences):
+    """'Ongoing' for a run over 14 days or more than 4 dates over more than 21 days,
+    else 'Events'. occurrences: (start_date, end_date) pairs ordered by start_date."""
+    if any(start and end and (end - start).days > 14 for start, end in occurrences):
+        return 'Ongoing'
+    if len(occurrences) > 4:
+        first, last = occurrences[0][0], occurrences[-1][0]
+        if first and last and (last - first).days > 21:
+            return 'Ongoing'
+    return 'Events'
+
+
+def _chosen_sections(cursor):
+    """{event_id: section} set by hand: the newest recorded edit of the field.
+
+    The classifier and the span-repair scripts write no edit row, so a recorded value is
+    a decision (a course whose sessions are listed one by one, for example). Clearing the
+    field to NULL, recorded or not, hands the event back to the rule."""
+    cursor.execute("""
+        SELECT record_id, new_value FROM edits
+        WHERE table_name = 'events' AND field_name = 'section'
+        ORDER BY id
+    """)
+    return dict(cursor.fetchall())
 
 
 def classify_event_sections(cursor, connection):
-    """Classify events into sections (Events/Ongoing) based on occurrence patterns.
+    """Set every active event's section (Events/Ongoing) from its current dates.
 
-    Events with an existing section value are left unchanged (supports manual overrides).
+    Runs before each export, because a later crawl can turn two dates into a weekly
+    series, or the reverse. All stored dates count, past ones included: a weekly series
+    stays Ongoing when its source lists only the next two dates. Left alone: a value
+    chosen by hand (_chosen_sections) and any value other than Events/Ongoing.
     """
+    chosen = _chosen_sections(cursor)
     cursor.execute("""
-        SELECT e.id
+        SELECT e.id, e.section, eo.start_date, eo.end_date
         FROM events e
-        WHERE e.section IS NULL
-          AND e.archived = FALSE
+        JOIN event_occurrences eo ON eo.event_id = e.id
+        WHERE e.archived = FALSE
           AND e.suppressed = FALSE
+        ORDER BY e.id, eo.start_date
     """)
-    event_ids = [row[0] for row in cursor.fetchall()]
+    stored, occurrences = {}, {}
+    for event_id, section, start_date, end_date in cursor.fetchall():
+        stored[event_id] = section
+        occurrences.setdefault(event_id, []).append((start_date, end_date))
 
-    if not event_ids:
-        print("  No events need section classification")
-        return
-
-    # Prefetch occurrences for all candidate events in chunked IN(...) queries
-    # (was one per-event query). Group into (start_date, end_date) pairs ordered
-    # by start_date per event, matching the original per-event query shape.
-    occ_by_id = {}
-    for i in range(0, len(event_ids), 1000):
-        chunk = event_ids[i:i + 1000]
-        placeholders = ','.join(['%s'] * len(chunk))
-        cursor.execute(f"""
-            SELECT event_id, start_date, end_date
-            FROM event_occurrences
-            WHERE event_id IN ({placeholders})
-            ORDER BY event_id, start_date
-        """, tuple(chunk))
-        for occ_eid, sd, ed in cursor.fetchall():
-            occ_by_id.setdefault(occ_eid, []).append((sd, ed))
-
-    classified = 0
-    for event_id in event_ids:
-        occurrences = occ_by_id.get(event_id, [])
-
-        if not occurrences:
+    changes = {}
+    for event_id, section in stored.items():
+        if section is not None and (section not in AUTOMATIC_SECTIONS or chosen.get(event_id) == section):
             continue
+        current = event_section(occurrences[event_id])
+        if current != section:
+            changes.setdefault(current, []).append(event_id)
 
-        section = 'Events'
-
-        # Check if any single occurrence spans > 14 days
-        for start_date, end_date in occurrences:
-            if start_date and end_date and (end_date - start_date).days > 14:
-                section = 'Ongoing'
-                break
-
-        # Check if many occurrences spread over > 21 days
-        if section == 'Events' and len(occurrences) > 4:
-            first_date = occurrences[0][0]
-            last_date = occurrences[-1][0]
-            if first_date and last_date and (last_date - first_date).days > 21:
-                section = 'Ongoing'
-
-        cursor.execute("UPDATE events SET section = %s WHERE id = %s", (section, event_id))
-        classified += 1
+    for section, event_ids in changes.items():
+        for i in range(0, len(event_ids), 1000):
+            chunk = event_ids[i:i + 1000]
+            # A derived label is not an edit of the event: keep updated_at, which the
+            # span-repair scripts read as "touched by the latest run".
+            cursor.execute(f"""
+                UPDATE events SET section = %s, updated_at = updated_at
+                WHERE id IN ({','.join(['%s'] * len(chunk))})
+            """, (section, *chunk))
 
     connection.commit()
     cursor.execute("SELECT COUNT(*) FROM events WHERE section = 'Ongoing' AND archived = FALSE AND suppressed = FALSE")
     ongoing_count = cursor.fetchone()[0]
-    print(f"  Classified {classified} events ({ongoing_count} ongoing)")
+    print(f"  Classified {sum(map(len, changes.values()))} events ({ongoing_count} ongoing)")
 
 
 def _alias_key(text):
@@ -254,6 +269,85 @@ def drop_start_only_twins(occurrences):
             if o[2] or o[3] or not o[1] or (o[0], o[1]) not in ended]
 
 
+# A run whose sessions are never further apart than this is the envelope of those
+# sessions. Four days covers a show that plays Thursday to Sunday, but not a weekly
+# tour inside an exhibition.
+MAX_SESSION_GAP_DAYS = 4
+# Up to this length, a run with every day listed is a residency or a festival: its days
+# say more. A longer one is an exhibition, which reads better as "through Jan 10".
+SHORT_RUN_DAYS = 7
+
+
+def drop_repeated_dates(occurrences, today):
+    """Drop the dates of an event that say again what another of its dates says.
+
+    The merge only adds dates, so a show's run ("Dec 10 - Jan 3", from a season page)
+    stays beside its performances, and an exhibition's run beside its opening days or
+    beside the same run read with another start. The popup then lists the same days
+    twice. Only repeats go; dates that disagree (two closing dates) are left for a
+    check at the source. The database keeps every row for matching.
+
+    - Of several runs with the same end and hours, the one with the earliest
+      published start stays.
+    - An untimed run is dropped when timed sessions fill what is left of it, and a
+      short one also when each of its days is listed.
+    - A plain day (no time) is dropped inside an untimed run that stays.
+
+    occurrences: export lists [start_date, start_time, end_date, end_time, precision?]
+    with ISO dates. Order is kept.
+    """
+    runs = [o for o in occurrences if o[2] and o[2] > o[0]]
+    if not runs or len(occurrences) < 2:
+        return occurrences
+
+    kept = {}
+    for run in sorted(runs, key=lambda o: ('start' in (o[4] if len(o) > 4 else {}), o[0])):
+        kept.setdefault((run[1] or '', run[2], run[3] or ''), run)
+    dropped = {id(run) for run in runs} - {id(run) for run in kept.values()}
+
+    untimed_runs = []
+    for run in kept.values():
+        if run[1] or run[3]:
+            continue
+        opens, first, last = (date_type.fromisoformat(day).toordinal()
+                              for day in (run[0], max(run[0], today.isoformat()), run[2]))
+        sessions = [(date_type.fromisoformat(o[0]).toordinal(), o[1]) for o in occurrences
+                    if run[0] <= o[0] <= run[2] and o not in runs]
+        timed_days = sorted({day for day, time in sessions if time and day >= first})
+        is_filled = len(timed_days) > 1 and all(
+            after - before <= MAX_SESSION_GAP_DAYS
+            for before, after in zip([first, *timed_days], [*timed_days, last]))
+        is_listed = last - opens < SHORT_RUN_DAYS and {day for day, _ in sessions}.issuperset(range(first, last + 1))
+        if is_filled or is_listed:
+            dropped.add(id(run))
+        else:
+            untimed_runs.append(run)
+
+    return [o for o in occurrences if id(o) not in dropped and not (
+        not o[1] and not o[3] and (not o[2] or o[2] == o[0])
+        and any(run[0] <= o[0] <= run[2] for run in untimed_runs))]
+
+
+# *New* and **ONLINE**: asterisks around whole words. Not the one in "Sh*w", nor a
+# footnote mark after a word ("Bring Your Grandparent* to Storytime").
+_EMPHASIS = re.compile(r'(?<![\w*])(\*{1,3})(?!\*)\s*(\S(?:[^*]*\S)?)\s*\1(?![\w*])')
+_LEADING_MARK = re.compile(r'^\*+\s*(?=\w)')
+_INNER_MARK = re.compile(r'\s+\*+\s*(?=\w)')
+
+
+def display_name(name):
+    """An event name without the asterisks sites use as formatting.
+
+    "*In-Person: Open Lab" and "*Best of* Maude Night" lose them; a single one before a
+    note ("Game Time *JANUARY - Registration Required") becomes a dash. Only for
+    display: the database keeps the source's spelling, which matching depends on.
+    """
+    if not name or '*' not in name:
+        return name
+    name = _EMPHASIS.sub(r'\2', name)
+    return _INNER_MARK.sub(' – ', _LEADING_MARK.sub('', name))
+
+
 def _occurrence_dates(occurrences):
     """Yield (start_date, end_date) for each occurrence in an exported event.
 
@@ -279,10 +373,26 @@ def _occurrence_dates(occurrences):
 
 
 def _event_covers_day(event, day):
-    """True if any occurrence of the event spans `day`."""
+    """True if any occurrence of the event spans `day` or belongs to its night.
+
+    A night belongs to the day it began on (Utils.daysOf in the frontend): Friday's file
+    has the film at 12:30am on Saturday. The page opened at 12:30am starts with Saturday's
+    file, which therefore has Friday's late starts too, when nothing says they are over.
+    """
     for start, end in _occurrence_dates(event.get('occurrences', [])):
         if start <= day <= end:
             return True
+    for occurrence in event.get('occurrences', []):
+        for start, _ in _occurrence_dates([occurrence]):
+            away = (start - day).days
+            begins = _clock_minutes(occurrence[1]) if away in (1, -1) else None
+            if begins is None:
+                continue
+            if away == 1 and begins < NIGHT_ENDS:
+                return True
+            ends = _clock_minutes(occurrence[3])
+            if away == -1 and (begins >= LATE_START if ends is None else ends < begins):
+                return True
     return False
 
 
@@ -323,6 +433,15 @@ def _resolve_root(website_id, parent_map):
         seen.add(current)
         current = parent
     return current
+
+
+def _load_single_venues(cursor, parent_map):
+    """{organizer root: location_id} for organizers whose sites link exactly one venue."""
+    cursor.execute("SELECT website_id, location_id FROM website_locations")
+    venues = {}
+    for website_id, location_id in cursor.fetchall():
+        venues.setdefault(_resolve_root(website_id, parent_map), set()).add(location_id)
+    return {root: next(iter(ids)) for root, ids in venues.items() if len(ids) == 1}
 
 
 # Crawl_events processed before this date predate the processor's synthesized-
@@ -389,15 +508,17 @@ def export_events(cursor):
 
     Splits events into per-day chunks for fast frontend startup:
     - events.day0.json … events.day{NUM_DAY_CHUNKS-1}.json — events occurring on
-      that calendar day (an event with multiple occurrences appears in every
+      that calendar day or in its night (an event with multiple occurrences appears in every
       chunk it touches; the frontend dedupes by id)
     - events.remainder.json — events with at least one occurrence past the last
       day chunk (within the 90-day future window)
     - locations.{chunk}.json — locations referenced by events in that chunk
-    - events.remainderN.json + .desc.json — bounded event/description partitions;
-      all share locations.remainder.json. Legacy remainder files remain available.
-    - manifest.json — { days: ["YYYY-MM-DD", …], remainderChunks: ["remainder0", …] }
-      so the frontend can prioritize the requested day and load the tail in parts
+    - events.remainderN.json + .desc.json — bounded event/description partitions
+      (export_chunks); all share locations.remainder.json. Legacy remainder files
+      remain available.
+    - manifest.json — { days: ["YYYY-MM-DD", …], remainderChunks: ["remainder<digits>", …],
+      chunkDates: {chunk: [first date, last date]}, eventCount, exportedAt } so the
+      frontend can prioritize the requested day and load the tail in parts
     """
     from tag_hierarchy_policy import validate_hierarchy
     validate_hierarchy(db.get_tag_hierarchy_for_export(cursor))
@@ -405,7 +526,7 @@ def export_events(cursor):
     output_dir = os.path.join(SCRIPT_DIR, '..', 'src', 'data')
     os.makedirs(output_dir, exist_ok=True)
 
-    current_date, future_limit_date = get_active_date_window()
+    current_date, future_limit_date = get_active_date_window(city_config.get_config()['frontend']['timezone'])
     day_dates = [current_date + timedelta(days=i) for i in range(NUM_DAY_CHUNKS)]
     last_day = day_dates[-1]
 
@@ -413,6 +534,7 @@ def export_events(cursor):
     # parent organizer (e.g. 133 nycgovparks.org park pages -> one NYC Parks
     # root). All organizer attribution below works on resolved roots.
     parent_map = _load_parent_map(cursor)
+    single_venues = _load_single_venues(cursor, parent_map)
 
     # Get all events with their occurrences (exclude archived and suppressed events)
     # Events must have a location with coordinates to be exported.
@@ -432,6 +554,7 @@ def export_events(cursor):
           AND e.archived = FALSE
           AND e.suppressed = FALSE
           AND ({_PUBLISHABLE_WEBSITE_GATE})
+        ORDER BY e.id
     """)
 
     event_rows = cursor.fetchall()
@@ -443,24 +566,26 @@ def export_events(cursor):
     # event's own website_id (the merger's primary) is added first below.
     source_sites_by_event = _load_source_sites(cursor)
 
-    # Prefetch tags for the exported events in chunked IN(...) queries (was one
-    # per-event query inside the loop). Scoped to the event ids actually being
-    # exported and grouped by event_id. The ORDER BY et.event_id, et.tag_id
-    # reproduces the original per-event query's row order byte-for-byte (the
-    # implicit secondary-index order is (event_id, tag_id)). URLs are batched
-    # the same way: `ORDER BY sort_order, id` is a total order per event, so
-    # the per-event row order is unchanged. NOTE: occurrences are deliberately
-    # NOT batched — their within-event tie order (equal start_date) is
-    # query-plan-dependent and the frontend surfaces it (occurrences[0].end
-    # after a stable start-sort), so they stay as a per-event query to
-    # preserve the exact shipped JSON. See the per-event SELECT in the loop.
+    # Prefetch tags, URLs and occurrences for the exported events in chunked
+    # IN(...) queries. Each ORDER BY is a total order per event, so the rows
+    # never depend on the query plan (the frontend surfaces the order of
+    # occurrences with the same start: occurrences[0].end after a stable sort).
     event_ids = [r[0] for r in event_rows]
     tags_by_id = {}
     keywords_by_id = {}
     urls_by_id = {}
+    occurrences_by_id = {}
     for i in range(0, len(event_ids), 1000):
         chunk = event_ids[i:i + 1000]
         placeholders = ','.join(['%s'] * len(chunk))
+        cursor.execute(f"""
+            SELECT event_id, start_date, start_time, end_date, end_time
+            FROM event_occurrences
+            WHERE event_id IN ({placeholders})
+            ORDER BY event_id, start_date, start_time, id
+        """, tuple(chunk))
+        for eid, *occ in cursor.fetchall():
+            occurrences_by_id.setdefault(eid, []).append(occ)
         cursor.execute(f"""
             SELECT et.event_id, t.name, t.type FROM event_tags et
             JOIN tags t ON et.tag_id = t.id
@@ -485,15 +610,8 @@ def export_events(cursor):
     for row in event_rows:
         event_id = row[0]
 
-        # Get occurrences
-        cursor.execute("""
-            SELECT start_date, start_time, end_date, end_time
-            FROM event_occurrences
-            WHERE event_id = %s
-            ORDER BY start_date, start_time
-        """, (event_id,))
         occurrences = []
-        for occ in cursor.fetchall():
+        for occ in occurrences_by_id.get(event_id, []):
             start_date = occ[0]
             end_date = occ[2] if occ[2] else start_date
             # Only include occurrences within the active date range
@@ -509,7 +627,7 @@ def export_events(cursor):
                              and endpoint_precision.get((event_id, str(occ[0]), str(occ[2]))))
                 if precision:
                     occurrences[-1].append(precision)
-        occurrences = drop_start_only_twins(occurrences)
+        occurrences = drop_repeated_dates(drop_start_only_twins(occurrences), current_date)
 
         if not occurrences:
             continue
@@ -537,7 +655,7 @@ def export_events(cursor):
             'id': event_id,
             'event_type': row[14] or 'Other',
             'place_id': row[12],
-            'name': row[1],
+            'name': display_name(row[1]),
             'location': canonical_location_label(row[5], row[7]),
             'emoji': row[4],
             'tags': tags,
@@ -559,7 +677,7 @@ def export_events(cursor):
         if row[3]:
             descriptions_by_id[event_id] = row[3]
         if row[2]:  # short_name
-            event['short_name'] = row[2]
+            event['short_name'] = display_name(row[2])
 
         sublocation = row[6]
         if sublocation and not sublocation_redundant_with_address(sublocation, row[13]):
@@ -576,24 +694,15 @@ def export_events(cursor):
         # first. The frontend renders one chip per organizer that resolves in
         # organizers.json — aggregators and unknown sources are dropped there.
         #
-        # TEMP (debugging organizer attribution): the primary website is included
-        # even when it IS the venue itself. To restore production behavior
-        # (external organizers only), rebuild venue_links from website_locations
-        # (the set of (root_website_id, location_id) pairs where the site IS the
-        # venue, tested at root granularity since the chip is the root) once
-        # before the per-event loop, then gate the primary on it:
-        #     cursor.execute("SELECT website_id, location_id FROM website_locations")
-        #     venue_links = set((_resolve_root(row[0], parent_map), row[1]) for row in cursor.fetchall())
-        #     location_id = row[12]
-        #     primary_root = _resolve_root(website_id, parent_map)
-        #     primary = primary_root if (primary_root, location_id) not in venue_links else None
+        # An organizer whose only venue is the one the event is at IS that venue:
+        # its chip would repeat the place, so it is left out. An organizer with
+        # several venues (a library system, a cinema chain) stays at each of
+        # them, because its chip is how people reach the others.
         website_id = row[11]
         organizer_ids = []
-        if website_id:
-            organizer_ids.append(_resolve_root(website_id, parent_map))  # merger's primary, first
-        for src_wid in sorted(source_sites_by_event.get(event_id, set())):
-            root = _resolve_root(src_wid, parent_map)
-            if root not in organizer_ids:
+        for source_id in [website_id, *sorted(source_sites_by_event.get(event_id, set()))]:
+            root = _resolve_root(source_id, parent_map) if source_id else None
+            if root and root not in organizer_ids and single_venues.get(root) != row[12]:
                 organizer_ids.append(root)
         if organizer_ids:
             event['organizer_ids'] = organizer_ids
@@ -601,7 +710,7 @@ def export_events(cursor):
 
         all_events.append(event)
 
-    # Sort by first occurrence date
+    # Sort by first occurrence date (then by id, the query's order)
     all_events.sort(key=lambda e: e.get('occurrences', [[None]])[0][0] or '9999-99-99')
 
     # Split events into per-day chunks plus a remainder. Events with multiple
@@ -622,6 +731,7 @@ def export_events(cursor):
         SELECT id, name, lat, lng, emoji, alt_emoji, address, short_name, very_short_name, description
         FROM locations
         WHERE lat IS NOT NULL AND lng IS NOT NULL
+        ORDER BY id
     """)
     location_rows = cursor.fetchall()
 
@@ -724,7 +834,7 @@ def export_events(cursor):
     remainder_locations = get_active_locations(remainder_events, all_locations)
 
     # Remove old init/full files left over from the previous export scheme so
-    # downstream steps (FTP upload tracking) don't keep shipping stale data.
+    # downstream steps (upload tracking) don't keep shipping stale data.
     for stale in ('events.init.json', 'events.full.json',
                   'locations.init.json', 'locations.full.json'):
         stale_path = os.path.join(output_dir, stale)
@@ -747,18 +857,19 @@ def export_events(cursor):
     files_to_write.append(('events.remainder.json', remainder_events))
     files_to_write.append(('events.remainder.desc.json', _desc_map(remainder_events)))
     files_to_write.append(('locations.remainder.json', remainder_locations))
-    remainder_chunks = write_remainder_chunks(output_dir, remainder_events, descriptions_by_id)
+    unique_event_count = len({e['id'] for e in all_events})
+    remainder_fields = write_remainder_chunks(output_dir, remainder_events, descriptions_by_id)
     files_to_write.append(('manifest.json', {
-        'days': [d.isoformat() for d in day_dates], 'remainderChunks': remainder_chunks,
+        'days': [d.isoformat() for d in day_dates], **remainder_fields,
+        'eventCount': unique_event_count,
         'exportedAt': datetime.now().astimezone().isoformat(),
     }))
 
     for filename, data in files_to_write:
-        with open(os.path.join(output_dir, filename), 'w', encoding='utf-8') as f:
-            json.dump(data, f, separators=(',', ':'), ensure_ascii=False)
+        write_json(os.path.join(output_dir, filename), data)
+    remove_unlisted_chunks(output_dir, remainder_fields['remainderChunks'])
 
     total_event_placements = sum(len(c) for c in day_event_chunks) + len(remainder_events)
-    unique_event_count = len({e['id'] for e in all_events})
     print(f"  Exported {unique_event_count} unique events across {NUM_DAY_CHUNKS} day chunks + remainder")
     for i, day in enumerate(day_dates):
         print(f"    day{i} ({day.isoformat()}): {len(day_event_chunks[i])} events, {len(day_location_chunks[i])} locations")
@@ -772,6 +883,31 @@ def export_events(cursor):
         'remainder_events': len(remainder_events),
         'organizer_root_ids': referenced_organizer_ids,
     }
+
+
+def published_tag_ids(identity_rows):
+    """{tag name: database id} for the names structured search can look up.
+
+    That is every curated tag (events and venues export no other kind as `tags`), plus
+    the names used as areas: the configured neighborhood groups, and each venue-scoped
+    tag without its `venue:` prefix, as src/js/query/queryCore.js reads them. Keywords
+    are about 97% of the table and are never looked up, while this file loads before the
+    first marker."""
+    groups = (city_config.get_config().get('frontend') or {}).get('neighborhood_selector', {}).get('groups') or {}
+    areas = {str(name) for parent, members in groups.items() for name in [parent, *members]}
+    areas |= {r['name'].removeprefix('venue:') for r in identity_rows
+              if r['type'] == 'tag' and r['scope'] == 'venue'}
+    return {r['name']: r['id'] for r in identity_rows if r['type'] == 'tag' or r['name'] in areas}
+
+
+def retired_tag_names(rows, redirects):
+    """Id -> current name of tags that are search-only now, for links made while they were filters.
+
+    An emoji is what tells a former filter from the other keywords. A merged tag gives the
+    name it was merged into; the rest keep their own, which events carry as a keyword.
+    """
+    return {r['id']: redirects.get(r['name'], r['name']) for r in rows
+            if r['scope'] == 'event' and r['type'] == 'keyword' and r['emoji']}
 
 
 def export_tag_hierarchy(cursor):
@@ -810,22 +946,24 @@ def export_tag_hierarchy(cursor):
     # Preserve the legacy DB mirror for pipeline compatibility, but publish formats
     # separately. A shared topic (e.g. Sports) keeps only its content parents.
     topics, format_only = separate_format_topics(tags_list)
-    cursor.execute("SELECT id,IF(scope='venue',CONCAT('venue:',name),name),type,scope FROM tags")
-    identity_rows = [{'id': r[0], 'name': r[1], 'type': r[2], 'scope': r[3]} for r in cursor.fetchall()]
+    cursor.execute("SELECT id,IF(scope='venue',CONCAT('venue:',name),name),type,scope,emoji FROM tags")
+    identity_rows = [{'id': r[0], 'name': r[1], 'type': r[2], 'scope': r[3], 'emoji': r[4]} for r in cursor.fetchall()]
     redirects = stored_tag_mapping([r for r in identity_rows if r['scope']=='event'], db.get_tag_aliases(cursor),
         set(db.get_tag_disambiguations(cursor)))
     curated_keys = {t['name'] for t in topics}
     redirects.update({t['display_name']: t['name'] for t in topics
                       if t.get('scope') == 'venue' and t['display_name'] not in curated_keys})
     output = {'tags': topics, 'icon_ids': tag_icons,
-              'tag_ids': {r['name']: r['id'] for r in identity_rows},
-              'formats': EVENT_TYPES_BY_CATEGORY, 'format_only_tags': sorted(format_only),
+              'tag_ids': published_tag_ids(identity_rows),
+              'formats': EVENT_TYPES_BY_CATEGORY, 'format_labels': TYPE_LABELS,
+              'format_only_tags': sorted(format_only),
               'tag_redirects': redirects}
 
 
     output_path = os.path.join(output_dir, 'tag_hierarchy.json')
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(output, f, separators=(',', ':'), ensure_ascii=False)
+    write_json(output_path, output)
+    # A file of its own: only structured links read it, and tag_hierarchy.json loads first.
+    write_json(os.path.join(output_dir, 'retired_tags.json'), retired_tag_names(identity_rows, redirects))
 
     print(f"  Exported {len(topics)} topic tags and {len(EVENT_TYPES)} formats to tag_hierarchy.json")
 
@@ -867,8 +1005,7 @@ def export_organizers(cursor, organizer_ids=None):
     if not organizer_ids:
         organizers = {}
         output_path = os.path.join(output_dir, 'organizers.json')
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(organizers, f, separators=(',', ':'), ensure_ascii=False)
+        write_json(output_path, organizers)
         print("  Exported 0 organizers to organizers.json")
         return
 
@@ -898,8 +1035,7 @@ def export_organizers(cursor, organizer_ids=None):
         organizers[str(row[0])] = org
 
     output_path = os.path.join(output_dir, 'organizers.json')
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(organizers, f, separators=(',', ':'), ensure_ascii=False)
+    write_json(output_path, organizers)
 
     print(f"  Exported {len(organizers)} organizers to organizers.json")
 
@@ -1029,10 +1165,8 @@ def dedupe_past_occurrences(rows, current_date, lookback_days=PUBLIC_EXPORT_PAST
 
 def write_ndjson(records, path):
     """Write records as UTF-8 NDJSON (one compact JSON object per line)."""
-    with open(path, 'w', encoding='utf-8') as f:
-        for record in records:
-            f.write(json.dumps(record, separators=(',', ':'), ensure_ascii=False))
-            f.write('\n')
+    write_text(path, (json.dumps(record, separators=(',', ':'), ensure_ascii=False) + '\n'
+                      for record in records))
 
 
 def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DIR):
@@ -1240,8 +1374,7 @@ def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DI
         },
     }
     manifest_path = os.path.join(export_dir, 'manifest.json')
-    with open(manifest_path, 'w', encoding='utf-8') as f:
-        json.dump(manifest, f, indent=2, ensure_ascii=False)
+    write_text(manifest_path, [json.dumps(manifest, indent=2, ensure_ascii=False)])
 
     # Prune local dated snapshots beyond retention (newest kept).
     dated = _list_dated_exports(export_dir)

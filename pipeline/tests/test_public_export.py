@@ -15,7 +15,7 @@ from datetime import date, timedelta
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from exporter import (dedupe_past_occurrences, dedupe_public_occurrences,
-                      drop_start_only_twins, should_export_public_dataset,
+                      display_name, drop_repeated_dates, drop_start_only_twins, should_export_public_dataset,
                       write_ndjson)
 
 
@@ -126,6 +126,73 @@ class TestDropStartOnlyTwins(unittest.TestCase):
         # Exact duplicates are a separate rule; nothing here has an end.
         occ = [['2026-10-31', '10pm', None, ''], ['2026-10-31', '10pm', None, '']]
         self.assertEqual(drop_start_only_twins(occ), occ)
+
+
+class TestDropRepeatedDates(unittest.TestCase):
+    TODAY = date(2026, 12, 24)
+
+    def left(self, *occurrences):
+        return drop_repeated_dates([list(o) for o in occurrences], self.TODAY)
+
+    def test_run_filled_by_its_shows_is_dropped(self):
+        run = ['2026-12-10', '', '2027-01-03', '']
+        shows = [[f'2026-12-{day}', '7pm', None, ''] for day in (26, 27, 31)] + [['2027-01-03', '7pm', None, '']]
+        self.assertEqual(self.left(run, *shows), shows)
+
+    def test_run_with_a_few_events_inside_stays(self):
+        run = ['2026-10-06', '', '2027-01-10', '']
+        opening = ['2027-01-08', '5pm', None, '7pm']
+        tours = [['2026-12-26', '2pm', None, ''], ['2027-01-02', '2pm', None, ''], ['2027-01-09', '2pm', None, '']]
+        self.assertEqual(self.left(run, opening), [run, opening])
+        self.assertEqual(self.left(run, *tours), [run, *tours])
+        # The shows are listed for the first week only
+        shows = [['2026-12-26', '7pm', None, ''], ['2026-12-27', '7pm', None, '']]
+        self.assertEqual(self.left(run, *shows), [run, *shows])
+
+    def test_plain_days_inside_a_long_run_are_dropped(self):
+        run = ['2026-12-02', '', '2027-01-09', '']
+        outside = ['2027-01-10', '', None, '']
+        self.assertEqual(self.left(run, ['2026-12-24', '', None, ''], ['2026-12-26', None, '2026-12-26', None], outside),
+                         [run, outside])
+
+    def test_short_run_gives_way_to_its_days_when_all_are_listed(self):
+        run = ['2026-12-22', '', '2026-12-27', '']
+        days = [[f'2026-12-{day}', '', None, ''] for day in (24, 25, 26, 27)]
+        self.assertEqual(self.left(run, *days), days)
+        self.assertEqual(self.left(run, *days[:2]), [run])
+
+    def test_same_run_with_two_starts_shows_once(self):
+        stated = ['2026-11-28', '', '2027-04-04', '']
+        self.assertEqual(self.left(['2026-10-30', '', '2027-04-04', '', {'start': 'as_of'}], stated), [stated])
+        first = ['2026-05-08', '8pm', '2027-01-10', '7pm']
+        self.assertEqual(self.left(first, ['2026-05-10', '8pm', '2027-01-10', '7pm']), [first])
+
+    def test_dates_that_disagree_are_left(self):
+        for other in (['2026-11-13', '', '2027-02-06', ''], ['2026-11-14', '12pm', '2027-01-16', '6pm']):
+            occ = [['2026-11-13', '', '2027-01-16', ''], other]
+            self.assertEqual(self.left(*occ), occ)
+
+    def test_overnight_parties_are_not_runs(self):
+        occ = [['2026-12-24', '10pm', '2026-12-25', '3am'], ['2026-12-25', '10pm', '2026-12-26', '3am'],
+               ['2026-12-25', '', None, '']]
+        self.assertEqual(self.left(*occ), occ)
+
+
+class TestDisplayName(unittest.TestCase):
+    def test_formatting_goes(self):
+        for name, expected in {
+            '*In-Person: Open Lab': 'In-Person: Open Lab',
+            '*Best of* Maude Night: Reunion Tour': 'Best of Maude Night: Reunion Tour',
+            'Brown Bag Book Club **ONLINE**': 'Brown Bag Book Club ONLINE',
+            'Strong with Maria Ende * in-Person Only*': 'Strong with Maria Ende in-Person Only',
+            'Game Time *JANUARY - Registration Required': 'Game Time – JANUARY - Registration Required',
+        }.items():
+            self.assertEqual(display_name(name), expected)
+
+    def test_other_asterisks_stay(self):
+        for name in ('The Friday Night Sh*w', 'F*ck! Marry! F*ck!', 'Zine* Together', None,
+                     'Bring Your Grandparent* to Storytime (*or older grown-up you love!)', 'Plain'):
+            self.assertEqual(display_name(name), name)
 
 
 class TestDedupePastOccurrences(unittest.TestCase):

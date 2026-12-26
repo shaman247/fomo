@@ -5,16 +5,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from test_similarity import fixture
 from similarity import fit, write_model
 from similarity_health import audit, inspect_artifacts
-from upload_public_html import upload_directory
 
 
 class HealthTests(unittest.TestCase):
@@ -104,38 +101,6 @@ class HealthTests(unittest.TestCase):
         (generation / 'tags-0.json').unlink()
         with self.assertRaises(FileNotFoundError):
             inspect_artifacts(self.output, self.domain)
-
-    def test_upload_publishes_manifest_after_all_shards(self):
-        ftp = Mock()
-        upload_directory(ftp, self.output, 'public_html/data/similarity')
-        targets = [call.args[1] for call in ftp.rename.call_args_list]
-        self.assertEqual(targets[-1], 'manifest.json')
-        self.assertIn('core.json', targets[:-1])
-        self.assertIn('active-0.json', targets[:-1])
-        self.assertIn('events-0.json', targets[:-1])
-
-    def test_upload_failure_never_publishes_manifest(self):
-        ftp = Mock()
-        ftp.rename.side_effect = OSError('interrupted generation upload')
-        with self.assertRaises(OSError):
-            upload_directory(ftp, self.output, 'public_html/data/similarity')
-        self.assertNotIn('manifest.json', [call.args[1] for call in ftp.rename.call_args_list])
-
-    def test_failed_return_to_parent_never_uploads_manifest_into_generation(self):
-        ftp = Mock()
-        parent_visits = 0
-
-        def cwd(path):
-            nonlocal parent_visits
-            if path == '/public_html/data/similarity':
-                parent_visits += 1
-                if parent_visits > 1:
-                    raise OSError('cannot restore parent directory')
-
-        ftp.cwd.side_effect = cwd
-        with self.assertRaises(OSError):
-            upload_directory(ftp, self.output, 'public_html/data/similarity')
-        self.assertNotIn('manifest.json', [call.args[1] for call in ftp.rename.call_args_list])
 
 
 if __name__ == '__main__':

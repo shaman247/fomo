@@ -28,7 +28,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import fcntl
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -38,6 +37,8 @@ import tempfile
 import urllib.error
 import urllib.request
 import uuid
+
+import ssh_publish
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = ROOT / 'dist/data/similarity'
@@ -195,53 +196,25 @@ class HttpSite:
             raise
 
 
-class FtpTarget:
-    """Atomic same-directory temp upload + rename, like scripts/upload_public_html.py."""
+class SshTarget:
+    """Files of the served model on the web server."""
 
-    def __init__(self, ftp, remote_root):
-        self.ftp = ftp
-        self.root = '/'.join(p for p in [remote_root.strip('/'), REMOTE_PREFIX] if p)
+    def __init__(self, server):
+        self.server = server
 
     @classmethod
-    def connect(cls, use_tls=False):
-        from dotenv import load_dotenv
-        from ftplib import FTP, FTP_TLS
-        load_dotenv(ROOT / '.env')
-        host, user, password = (os.getenv(k) for k in ('FTP_HOST', 'PUBLIC_HTML_FTP_USER', 'FTP_PASSWORD'))
-        if not all([host, user, password]):
-            raise PublicationError('FTP_HOST, PUBLIC_HTML_FTP_USER and FTP_PASSWORD must be set in .env')
-        ftp = (FTP_TLS if use_tls else FTP)(host, timeout=120)
-        ftp.login(user, password)
-        if use_tls:
-            ftp.prot_p()
-        return cls(ftp, os.getenv('FTP_REMOTE_DIR', ''))
-
-    def put(self, relative, data):
-        directory, _, name = f'{self.root}/{relative}'.rpartition('/')
-        current = ''
-        for part in directory.split('/'):
-            current = f'{current}/{part}'
-            try:
-                self.ftp.cwd(current)
-            except Exception:
-                self.ftp.mkd(current)
-                self.ftp.cwd(current)
-        temporary = f'.{name}.{uuid.uuid4().hex}.upload'
+    def connect(cls):
         try:
-            self.ftp.storbinary(f'STOR {temporary}', io.BytesIO(data))
-            self.ftp.rename(temporary, name)
-        except Exception:
-            try:
-                self.ftp.delete(temporary)
-            except Exception:
-                pass
-            raise
+            return cls(ssh_publish.connect())
+        except ssh_publish.PublishError as error:
+            raise PublicationError(str(error)) from error
 
-    def close(self):
+    def put(self, files):
+        """Replace files, given as [(path in the model directory, bytes)], in this order."""
         try:
-            self.ftp.quit()
-        except Exception:
-            pass
+            self.server.put([(f'{REMOTE_PREFIX}/{relative}', data) for relative, data in files])
+        except ssh_publish.PublishError as error:
+            raise PublicationError(f'Upload failed: {error}') from error
 
 
 def served_mismatches(site, generation, files, workers=8):
@@ -295,13 +268,13 @@ def release(site, target, model_dir, raw_manifest, domain, *, dry_run, log, kind
     if dry_run:
         return False
     by_name = dict(files)
-    for name in pending:
-        target.put(f'{generation}/{name}', by_name[name])
+    if pending:
+        target.put([(f'{generation}/{name}', by_name[name]) for name in pending])
     still = served_mismatches(site, generation, files)
     if still:
         raise PublicationError(f'Served generation {generation} does not match after upload ({", ".join(still[:5])}); '
                                'manifest NOT changed')
-    target.put('manifest.json', raw_manifest)
+    target.put([('manifest.json', raw_manifest)])
     served = site.get('manifest.json')
     if served != raw_manifest:
         raise PublicationError('Served manifest differs from the uploaded one; inspect before retrying')
@@ -385,7 +358,6 @@ def main(argv=None):
     parser.add_argument('--state', type=Path, default=DEFAULT_STATE)
     parser.add_argument('--base-url', help='Served model URL (default https://<frontend.domain>/data/similarity/)')
     parser.add_argument('--dry-run', action='store_true', help='Check gates and print the exact upload order only')
-    parser.add_argument('--tls', action='store_true')
     args = parser.parse_args(argv)
     domain = get_config().get('frontend', {}).get('domain')
     site = HttpSite(args.base_url or f'https://{domain}/{REMOTE_PREFIX}/')
@@ -405,17 +377,13 @@ def main(argv=None):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise PublicationError('Another similarity publication is running')
-            target = None if args.dry_run else FtpTarget.connect(args.tls)
-            try:
-                if args.command == 'publish':
-                    publish(site, target, args.model_dir, args.evidence, domain, args.state, dry_run=args.dry_run,
-                            source_dir=SOURCE_MODEL if args.model_dir == DEFAULT_MODEL else None)
-                else:
-                    rollback(site, target, args.model_dir, domain, args.state,
-                             manifest_file=args.manifest, dry_run=args.dry_run)
-            finally:
-                if target:
-                    target.close()
+            target = None if args.dry_run else SshTarget.connect()
+            if args.command == 'publish':
+                publish(site, target, args.model_dir, args.evidence, domain, args.state, dry_run=args.dry_run,
+                        source_dir=SOURCE_MODEL if args.model_dir == DEFAULT_MODEL else None)
+            else:
+                rollback(site, target, args.model_dir, domain, args.state,
+                         manifest_file=args.manifest, dry_run=args.dry_run)
         return 0
     except PublicationError as error:
         print(f'\n✗ {error}', file=sys.stderr)

@@ -6,15 +6,15 @@ import re
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from test_similarity import fixture
 from similarity import fit, write_model
-from similarity_publish import (COMPARISON_GATES, PublicationError, generation_files, publish, rollback,
+from local_server import LocalServer
+import ssh_publish
+from similarity_publish import (COMPARISON_GATES, PublicationError, SshTarget, generation_files, publish, rollback,
                                 check_gates)
-from upload_public_html import upload_directory
 
 
 class FakeServer:
@@ -27,11 +27,12 @@ class FakeServer:
         data = self.files.get(relative)
         return data + b' ' if data is not None and relative in self.corrupt else data
 
-    def put(self, relative, data):
-        if relative == self.fail_on:
-            raise OSError('connection dropped')
-        self.puts.append(relative)
-        self.files[relative] = data
+    def put(self, files):
+        for relative, data in files:
+            if relative == self.fail_on:
+                raise OSError('connection dropped')
+            self.puts.append(relative)
+            self.files[relative] = data
 
 
 def summary(ndcg=1.0, pairwise=1.0, wrong=0.0):
@@ -191,22 +192,25 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.server.puts, ['manifest.json'])
 
 
-class OrdinaryUploadTests(unittest.TestCase):
-    def test_full_site_upload_skips_the_gated_model_and_keeps_its_state(self):
+class SshTargetTests(unittest.TestCase):
+    def test_model_files_are_replaced_whole_under_the_site_prefix(self):
         with tempfile.TemporaryDirectory() as temp:
-            dist = Path(temp)
-            (dist / 'data/similarity/abc').mkdir(parents=True)
-            (dist / 'data/similarity/manifest.json').write_text('{}')
-            (dist / 'data/similarity/abc/core.json').write_text('{}')
-            (dist / 'data/events.json').write_text('[]')
-            (dist / 'index.html').write_text('<html>')
-            ftp, state = Mock(), {}
-            previous = {'site/data/similarity/manifest.json': 'old'}
-            upload_directory(ftp, dist, 'site', previous_state=previous, new_state=state,
-                             exclude=[dist / 'data/similarity'])
-            renamed = [call.args[1] for call in ftp.rename.call_args_list]
-            self.assertEqual(sorted(renamed), ['events.json', 'index.html'])
-            self.assertEqual(state['site/data/similarity/manifest.json'], 'old')
+            server = LocalServer(temp)
+            target = SshTarget(server)
+            target.put([('abc/places-0.json', b'[]'), ('abc/core.json', b'{"new": 1}')])
+            target.put([('manifest.json', b'{}')])
+            self.assertEqual(server.live, ['data/similarity/abc/places-0.json', 'data/similarity/abc/core.json',
+                                           'data/similarity/manifest.json'])
+            server.replace_tool('tar', 'tar "$@"; printf cut > files/data/similarity/manifest.json')
+            with self.assertRaisesRegex(PublicationError, '(?s)Upload failed: .*manifest.json: FAILED'):
+                target.put([('manifest.json', b'{"broken')])
+            self.assertEqual(server.files('data/similarity')['manifest.json'], '{}')
+            self.assertEqual(server.leftovers, [])
+
+    def test_missing_settings_are_a_publication_error(self):
+        with patch.object(ssh_publish, 'load_dotenv'), patch.dict('os.environ', {}, clear=True):
+            with self.assertRaisesRegex(PublicationError, 'SSH_HOST'):
+                SshTarget.connect()
 
 
 if __name__ == '__main__':
