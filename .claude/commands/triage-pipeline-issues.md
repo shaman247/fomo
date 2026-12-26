@@ -39,7 +39,6 @@ Findings from previous /triage-pipeline-issues runs that should shape the agent'
 |---|---|
 | `Timeout` with `scan_full_page = 1` following many subpages | `UPDATE websites SET scan_full_page = 0 WHERE id = X` |
 | `ERR_ABORTED` with 4+ consecutive failures on a single URL | Check `website_urls.url`; if the page returns 404/410 to WebFetch, propose a replacement URL but report rather than apply |
-| Cap warning `WARNING: [<name>] N events would need M batches, capping at X` (website name now in log) with `max_batches IS NULL` | Look up `website_id` via `SELECT id FROM websites WHERE name = ?`, then `UPDATE websites SET max_batches = ROUND(N/30) + 1 WHERE id = X` |
 | Tribe API js_code returning leaked events (regex doesn't match URL → `catParam = ''`) | Hardcode the category slug after verifying via `/wp-json/tribe/events/v1/categories` |
 | Squarespace `?format=json` js_code injection silently failed this run, source still has events in markdown | Un-archive false-positive archivals; no code fix |
 | Events still listed on the source page, extractor missed them this run (Gemini variance, content size healthy, prompt rules look correct) | `UPDATE events SET archived = 0 WHERE id IN (...)`, then `extractor.mark_fresh_extraction_needed(cursor, website_id)` so the next byte-identical crawl re-extracts instead of replaying the cached miss (BL28) |
@@ -160,6 +159,7 @@ WHERE e.website_id = ? AND e.archived = 1
 GROUP BY e.id HAVING MIN(eo.start_date) >= CURDATE() LIMIT 30;
 ```
 Then `WebFetch` the crawl URL and look for the archived events' names. Recurring events may have slight date drift — accept the next instance.
+A listed name is not enough: **before un-archiving, check the card's own status markers** — a LibraryCalendar "Cancelled" state or badge (`moderation-state--cancelled`), a "CANCELLED"/"CANCELED"/"POSTPONED" title prefix, or a struck-through card. A cancelled or postponed card means the archival is correct; leave it archived (2026-12-12: run1211 triage un-archived Sachem 268400 from a card marked cancelled).
 
 3. **Check for duplicate-of-parent pattern:**
 ```sql

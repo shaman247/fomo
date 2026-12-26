@@ -92,7 +92,7 @@ First, run a dry run to preview what will be added:
 php scripts/add_websites.php --dry-run
 ```
 
-Show the user the output and confirm they want to proceed. Pay attention to any "Location NOT FOUND" warnings.
+Show the user the output and confirm they want to proceed. A "Location NOT FOUND" error refuses that row: fix the location name or id and run it again.
 
 ### Step 5: Add to Local Database
 

@@ -17,7 +17,7 @@ Run the duplicate finder script, which checks for active event pairs at the same
 ```
 
 This shows:
-- **Exact-name duplicates**: Identical normalized names — safe to auto-suppress
+- **Exact-name duplicates**: Identical normalized names — safe to auto-suppress. On a generic pin (neighborhood, borough, park) the pair must also share an event URL, or come from one website at one date and time; the rest are printed for review
 - **Shared URL duplicates**: Different names but same event URL — review needed (catches re-extractions where the event name changed between crawls, e.g., "Wine Between the Lines: Fermentation is Magic" vs "Wine Between the Lines: A Deep Dive on Natural Wine" sharing the same Eventbrite URL)
 - **Cross-source same date+time duplicates**: Same location, same date AND start_time, but from **different websites** — high signal for cross-source dupes where names diverge completely (e.g. organizer's Luma title vs venue's site title for the same event). Review needed.
 - **Cross-location shared-URL duplicates**: two events that share a specific event URL but sit at **different `location_id`s** — the "location scatter" bug, where one real event became two rows at different venues and renders twice on the map (e.g. a SummerStage concert listed once at "Central Park SummerStage" (loc 3521) and once at generic "Central Park" (loc 192)). The same-location tiers are structurally blind to this. **Default shows only the high-confidence subset (same name AND same date+time); `--review` adds the weaker name-or-time-only pairs.** Review needed — NEVER auto-suppressed.

@@ -283,11 +283,6 @@ If a crawl extracts too many events (e.g., pages with years of historical events
   mysql -u root fomo -e "UPDATE website_urls SET js_code = '<javascript to trim old content>' WHERE website_id = <id>"
   ```
   Example: For a Squarespace page with year headers, remove all `<p>` elements after the second year header to keep only the current year's events.
-- **Fallback: Set `max_batches`** on the website to limit AI enrichment cost:
-  ```bash
-  mysql -u root fomo -e "UPDATE websites SET max_batches = 5 WHERE id = <id>"
-  ```
-  The pipeline defaults to 3 enrichment batches (90 events max). Set higher for sites that legitimately have many upcoming events.
 - After changing `js_code`, clear crawl results and re-crawl:
   ```bash
   mysql -u root fomo -e "DELETE FROM crawl_results WHERE website_id = <id>"
@@ -386,4 +381,4 @@ python pipeline/main.py --ids <new_website_id>
 4. **Websites are optional for locations** - But locations are required for websites
 5. **Crawl URLs are optional for websites** - Informational websites (no events page) are still valuable
 6. **Test crawls** - Always verify new crawlable websites work before considering the task complete
-7. **Watch for large pages** - Sites with historical event archives need `js_code` trimming or `max_batches` limits to avoid wasting API calls
+7. **Watch for large pages** - Sites with historical event archives need `js_code` trimming to avoid wasting API calls

@@ -203,7 +203,7 @@ After exit 0, inspect the complete log:
 
 ```bash
 rg 'PIPELINE COMPLETED|PIPELINE FAILED|^Summary:|Websites crawled:|Total events processed:|Total archived:|Total upcoming events archived' .scratch/<run>/pipeline_run.log
-rg 'Traceback|Record ceiling|upcoming event\(s\) archived|lost most of their events|Content exceeds legacy cap|injection skipped|chunk request\(s\) failed' .scratch/<run>/pipeline_run.log
+rg 'Traceback|Record ceiling|upcoming event\(s\) archived|lost most of their events|injection skipped|chunk request\(s\) failed' .scratch/<run>/pipeline_run.log
 ```
 
 The pipeline output to look for:
@@ -217,7 +217,7 @@ The pipeline output to look for:
   event would be a bug worth a backlog entry. Deferred detail fetches keep
   `detail_crawl_attempts = 0` and lead the next run; `DETAIL_CRAWL_SITE_CAP=0`
   disables the cap for a targeted `--ids` run that must finish one site.
-- **Coverage limits** — agent extraction processes all source content and every chunk/name, even when legacy `max_content_chars` or `max_batches` settings are exceeded. The diagnostic `Content exceeds legacy cap` does not mean truncation. A `Record ceiling` failure needs investigation and smaller source partitions; it must not become a partial successful result. Review every queued packet rather than raising old provider-cost caps.
+- **Coverage limits** — agent extraction processes all source content and every chunk/name, even when legacy `max_content_chars` or `max_batches` settings are exceeded. A `Record ceiling` failure needs investigation and smaller source partitions; it must not become a partial successful result. Review every queued packet rather than raising old provider-cost caps.
 - **Degraded js_code injections** — a site whose js_code fetches its data via a synchronous XHR can fall
   back to the raw server-rendered page. The crawl still reports `processed` with a healthy-looking count, so
   nothing else flags it: NYPL silently lost 80% of its coverage this way (915 → 178 events) because
@@ -288,7 +288,7 @@ Follow the workflow in .claude/commands/dedupe-events.md.
 
 Completeness target: every pair in the shared-URL, cross-source same-time, and similar-name tiers ends in either a merge_pair() OR a record_dismissal() call. The same-source same-time tier is large (thousands) and most are venue-internal multi-room noise; for that tier, skim for cross-extraction duplicates (same description, near-identical names), apply merge_pair to those, and bulk-dismiss the rest with a templated reason. Every review-needed tier reaches a terminal decision on every pair.
 
-Run scripts/find_duplicate_events.py --suppress first for exact-name dupes (auto-safe). Then holistic-review the rest.
+Run scripts/find_duplicate_events.py --suppress first for exact-name dupes (auto-safe; on a generic pin, same-name pairs without a shared URL or one website at one time are printed for review instead). Then holistic-review the rest.
 
 Leave the events export and upload to the parent.
 

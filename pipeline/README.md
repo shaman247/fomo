@@ -12,7 +12,7 @@ The `main.py` script orchestrates the following steps:
 4. **Detail Crawl** - Crawl individual event URLs and queue agent review to fill in missing descriptions/tags/emoji, updating `crawl_events`
 5. **Merge** - Deduplicate crawl_events into final `events` table
 6. **Export** - Generate JSON files from events table for the website
-7. **Upload** - Push JSON files to FTP server
+7. **Upload** - Send the changed JSON files to the web server over SSH
 
 (It also runs an incomplete-results precheck before crawling and adjusts per-site crawl frequencies at the tail. The orchestrated, day-to-day entry point is the `/run-pipeline` slash command — `.claude/commands/run-pipeline.md` — which wraps `main.py` with review/fix steps.)
 
@@ -29,7 +29,8 @@ pipeline/
 ├── processor.py         # Markdown parsing, text utilities, enrichment, detail-crawl orchestration
 ├── merger.py            # Event deduplication
 ├── exporter.py          # JSON export
-├── uploader.py          # FTP upload
+├── uploader.py          # Upload of the data files
+├── ssh_publish.py       # Puts files on the web server over SSH, for all uploads
 ├── city_config.py       # Loads config/<FOMO_CITY>.yaml (city/region/branding strings)
 ├── site_profiles.py     # Per-platform crawl registry; auto-discovers sources/*.py plugins
 ├── sources/             # Gitignored per-platform crawl plugins (committed *.example.py + README)
@@ -87,11 +88,12 @@ tag_rules             - Tag rewrite/exclude/remove rules
 Create a `.env` file:
 
 ```env
-# FTP Upload
-FTP_HOST="your-ftp-server.com"
-FTP_USER="your-username"
-FTP_PASSWORD="your-password"
-FTP_REMOTE_DIR="data"
+# Upload over SSH (see ssh_publish.py)
+SSH_HOST="your-server.com"
+SSH_USER="your-login"
+SSH_PORT="22"
+SSH_KEY="path/to/private_key"   # from the project root; empty = ssh's own choice
+SSH_SITE_DIR="public_html"      # the web root, as seen from the login directory
 
 # City selection + crawler identity (optional; defaults shown)
 FOMO_CITY="nyc"            # selects config/<FOMO_CITY>.yaml
@@ -272,7 +274,7 @@ websites table
 [Export] → events.day{0..3}.json + events.remainder.json + .desc.json companions
            + locations.*.json + organizers.json + manifest.json
      ↓
-[Upload] → FTP server
+[Upload] → web server, over SSH
 ```
 
 ## Deduplication
@@ -283,12 +285,12 @@ Events are matched on a combination of location (`location_id`), occurrence date
 
 Events are split into per-day chunks so the frontend can load just today's events on startup:
 
-- `events.day0.json` … `events.day3.json` - Events occurring on each of the next 4 calendar days. Multi-day events appear in every chunk they touch; the frontend dedupes by backend `id`.
-- `events.remainder.json` - Events with at least one occurrence past day 3 (within the 90-day future window).
+- `events.day0.json` … `events.day3.json` - Events occurring on each of the next 4 calendar days or in that day's night, until 5am. Multi-day events appear in every chunk they touch; the frontend dedupes by backend `id`.
+- `events.remainder.json` - Events with at least one occurrence past day 3 (within the 90-day future window). Also written as `events.remainder<digits>.json` chunks with stable names (14-day period + id range), so a small edit re-sends few files.
 - `events.day0.desc.json` … `events.remainder.desc.json` - Per-chunk `{id: description}` companion files (descriptions split out to keep the event chunks small).
 - `locations.day0.json` … `locations.day3.json`, `locations.remainder.json` - Venues referenced by events in each chunk.
 - `organizers.json` - `{id: {name, url, emoji, description}}` map of event organizers.
-- `manifest.json` - `{ "days": ["YYYY-MM-DD", …] }` mapping day index → calendar date.
+- `manifest.json` - `{ "days": ["YYYY-MM-DD", …], "remainderChunks": […], "chunkDates": {chunk: [first, last]}, "eventCount": N, "exportedAt": … }`: day index → calendar date, and which chunks a date needs.
 
 ## Troubleshooting
 
@@ -336,5 +338,6 @@ separate probe history.
 - Exit 2 means pending agent work, not a successful complete pipeline run. Never bypass pending work with `--merge-only`.
 
 ### Upload Issues
-- Verify FTP credentials
-- Use `use_tls=True` if server requires SSL
+- Run `./venv/bin/python pipeline/ssh_publish.py`: it logs in and checks the server, and changes nothing
+- `Host key verification failed`: log in once by hand with `ssh`
+- `Permission denied`: check `SSH_USER` and `SSH_KEY`; the key must work without a passphrase prompt

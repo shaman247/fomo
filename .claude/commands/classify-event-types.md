@@ -4,11 +4,15 @@ Populate the `events.event_type` column by classifying events against a fixed
 taxonomy. The classifier runs as Claude (no Gemini call), reading event name +
 description + venue + tags + occurrence shape and assigning one type per event.
 
-## Taxonomy (39 types + Other catch-all, 6 categories)
+## Taxonomy (40 types + Other catch-all, 6 categories)
 
 > The exact storable label strings are also defined in `pipeline/event_types.py`
 > (`VALID_EVENT_TYPES`) — the machine-readable single source of truth. When you
 > add or rename a type, update **both** this doc and that module.
+>
+> Three types show a clearer name on the site (`TYPE_LABELS` in that module):
+> `Open Practice` reads "Drop-In Activity", `Service` "Worship Service" and
+> `Drop-In Service` "Walk-In Help". Always store the name used in this doc.
 
 The organizing question is **"what is the attendee doing?"** — orthogonal to
 content tags. A "Jazz Concert" is `Performance > Concert` + content tag `Jazz`;
@@ -22,7 +26,17 @@ tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
 - **Comedy Show** — stand-up, sketch, improv lineup billed as comedy
 - **Screening** — film/video with a fixed start time
 - **Sports** — physical, in-person game/match watched as spectator (esports is NOT Sports — see `Game`)
-- **Reading** — single-author or panel reading, book talk, poetry reading
+- **Reading** — single-author or panel reading, book talk, poetry reading. Read-alouds for children are `Storytime`.
+- **Storytime** — a session where a **leader reads aloud to children**, usually with songs, rhymes or movement: storytime, toddler time, baby lapsit, bilingual storytime, Drag Story Hour, books-and-babies. (Added 2026-12-25: 706 of 997 `Reading` rows were children's storytimes, which hid the author readings and poetry.)
+  **Boundary rules:**
+  - An **author reading or book talk** → `Reading`, also for a children's author, unless the author simply leads the library's storytime.
+  - A children's **book club that discusses** the book → `Discussion Group`.
+  - A course with a **curriculum**, level or enrollment for a term → `Class`. Registration or an age range alone does not make a storytime a `Class`.
+  - A **craft or STEM session with a book** → `Workshop`, unless the read-aloud is the main event ("Storytime & Craft" is `Storytime`).
+  - **Movement is the point** (Storytime Yoga) → `Fitness`. A billed **concert or stage show** with a story ("Symphonic Storytime") → `Concert`/`Theater Show`.
+  - **Free play without a read-aloud** (Lapsit Playdate, open-play Toddler Time) → `Open Practice`. "Toddler Time" and "Baby Time" are used for both, so read the description.
+  - Children **reading to someone** (Read to a Therapy Dog) → `Open Practice`/`Drop-In Service`: nobody leads a read-aloud.
+  - **Storytelling for adults** → `Reading`, or `Theater Show` when it is a billed stage show.
 
 ### Participatory — attendee is the active subject
 - **Class** — instructor-led skill-building with a **curriculum or level**: language course, ceramics 101, dance level 2. Multi-session implied.
@@ -85,7 +99,7 @@ tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
 - **Outing** — group outdoor activity not framed as instruction or place-learning: social bike ride, group skate, casual group walk
 
 ### Catch-all
-- **Other** — Use ONLY when an event is genuinely a real event but none of the 39 types above describe its structure. Prefer the closest-fitting real type over `Other` whenever defensible. If `Other` accumulates a recurring pattern (3+ events of the same shape), the taxonomy probably needs a new type — flag it for review. Do NOT use `Other` for junk rows (closures, submission calls, marketing) — those go to `UNKNOWN`.
+- **Other** — Use ONLY when an event is genuinely a real event but none of the 40 types above describe its structure. Prefer the closest-fitting real type over `Other` whenever defensible. If `Other` accumulates a recurring pattern (3+ events of the same shape), the taxonomy probably needs a new type — flag it for review. Do NOT use `Other` for junk rows (closures, submission calls, marketing) — those go to `UNKNOWN`.
 
 ## Decision rules
 
@@ -190,6 +204,7 @@ For these, output `UNKNOWN` and flag for upstream extractor cleanup.
    `UPDATE events SET event_type=%s WHERE id=%s` for each row.
 4. Repeat until `event_type IS NULL` count is 0.
 5. Then run `./venv/bin/python pipeline/medium_variants.py --apply`. The new types decide which medium variant a split genre carries (Horror / Film, / Literature, / Theater …; see tag-system.md "Medium variants").
+6. Then run `./venv/bin/python scripts/sync_format_tags.py --sync`. It writes the format tags the types imply and gives an event without a topic the one its type names (Concert → Music, Theater Show → Theater …; `tag_facets.TYPE_TOPIC`).
 
 ### Mode B: Pipeline integration
 
@@ -204,7 +219,7 @@ sweep in Mode B above is the sustaining mechanism for now.
 
 ## Valid type labels (exact strings for storage)
 
-`Concert`, `Theater Show`, `Comedy Show`, `Screening`, `Sports`, `Reading`,
+`Concert`, `Theater Show`, `Comedy Show`, `Screening`, `Sports`, `Reading`, `Storytime`,
 `Class`, `Workshop`, `Tasting`, `Camp`, `Fitness`, `Game`, `Open Practice`, `Volunteer`, `Drop-In Service`,
 `Exam`, `Self-Paced Challenge`, `Voting`,
 `Exhibition`, `Open House`, `Market`, `Fair`, `Pop-Up`, `Immersive Experience`,

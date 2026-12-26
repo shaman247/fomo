@@ -74,6 +74,6 @@ cur = conn.cursor()
 stats = exporter.export_events(cur)
 exporter.export_organizers(cur, stats['organizer_root_ids'])
 conn.close()
-uploader.upload(use_tls=False)
+uploader.upload()
 ```
-Note `uploader.upload()` only ships `events*`/`locations*` JSON — if `organizers.json` changed (new/renamed organizers, parent regrouping), it goes out with the full-site upload: `npm run build && ./venv/bin/python scripts/upload_public_html.py`.
+`uploader.upload()` ships every changed file of the export, `organizers.json` and `tag_hierarchy.json` included.

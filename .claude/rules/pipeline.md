@@ -19,7 +19,7 @@ paths:
 Crawl data and processed events live in the database. Agent requests, validated responses, and the run manifest live in a unique `.scratch/<run>/extraction/` directory; preserve it until the run completes.
 
 - The merge→export→upload tail runs under the advisory write lock (`dblock.py`); acquisition retries 3 × 600s before aborting with exit code 1 and printing the `--merge-only` recovery command.
-- `python pipeline/main.py --merge-only [--ids ...]` runs ONLY the tail (merge → classify → export → upload) — picks up crawl_results that were processed but never merged (interrupted run / lost lock race) without re-crawling or repeating completed extraction. Step 0 of a normal run also reports such stranded results (`db.get_stranded_merge_summary`); `crawl_results.merged_at` records when a result's events went through a merge (`status='processed' AND merged_at IS NULL` = stranded).
+- `python pipeline/main.py --merge-only [--ids ...]` runs ONLY the tail (merge → classify → export → upload) — picks up crawl_results that were processed but never merged (interrupted run / lost lock race) without re-crawling or repeating completed extraction. Step 0 of a normal run also reports such stranded results (`db.get_stranded_merge_summary`); `crawl_results.merged_at` records when a result's events went through a merge (`status='processed' AND merged_at IS NULL` = never merged, held for an identity review, or interrupted before archival; the next merge that covers the site resumes the last kind).
 
 ## Extraction & Enrichment
 
@@ -66,6 +66,8 @@ Some events get "No description available." because the listing page lacked deta
 
 **Instance records and fused sessions (2026-11-18):** `group_event_occurrences` no longer seeds a fused record's tags and emoji from its first row: tags are those more than half of the sessions carry, the emoji follows the description's sessions. In the merge, `instance_source_ids(cursor, event_id, (ce_id, crawl_result_id, name))` finds the event's instance records; an arriving instance leaves the tags alone and linked ones are passed to `compute_voted_tags(exclude_sources=…)`. Per-row tags are not stored after grouping, so the grouping change only reaches events as their sites re-crawl. Rationale and rejected alternatives: `.claude/decisions.md` "Instance tags do not define a series".
 
+**Dropped cancellation notices (2026-12-26):** a grouped listing can hand one session's "This event has been cancelled" to the whole series. `source_metadata._drops_cancelled_notice` replaces that text, on reviewed events too, once the same site's newest listing covers all remaining dates without the notice.
+
 **Filtering (to avoid wasted crawls):**
 - **Known-complete skip (2026-09-19):** a crawl_event that already has occurrences and whose URL belongs to a live event carrying a real description AND a location is not a candidate — the merger keeps the existing description over the placeholder and never downgrades a resolved location, so the fetch could only re-derive what the merge inherits. This was 924 BPL + 547 Local Wine Events fetches per run (the same pages every crawl). Undated crawl_events are still fetched even when the URL is known.
 - **Per-site cap:** at most `DETAIL_CRAWL_SITE_CAP` (env, default 80) detail fetches per website per run; the rest keep `detail_crawl_attempts = 0` and lead the next run. `0` disables (use for a targeted `--ids` run).
@@ -87,8 +89,9 @@ Some events get "No description available." because the listing page lacked deta
 - `agent_extraction.py` — Durable local request/response queue, complete-coverage validation, and `status` / `submit` CLI. Missing responses pause the pipeline instead of creating events-less successful crawls.
 - `processor.py` — Markdown parsing, text utilities, tag processing, detail crawl orchestration (Step 5); location/tag token lists from `city_config`
 - `merger.py` — Event deduplication
-- `exporter.py` — JSON export to per-day chunks (`events.day0..day3.json` + `events.remainder.json`, matching `locations.*.json` and `events.*.desc.json` description companions, plus `organizers.json` and `manifest.json` mapping day index → calendar date). Also the public NDJSON dataset (manual only, see below).
-- `uploader.py` — FTP upload (`upload()` for the frontend data files; `upload_public_dataset()` for the NDJSON export, which uses the `PUBLIC_HTML_FTP_USER` account since the data account is chrooted away from `public_html/`)
+- `exporter.py` — JSON export to per-day chunks (`events.day0..day3.json` + `events.remainder.json`, matching `locations.*.json` and `events.*.desc.json` description companions, plus `organizers.json` and `manifest.json` mapping day index → calendar date). The remainder is also written as `events.remainder<digits>.json` chunks with stable names (`export_chunks.py`: 14-day period + id range); `manifest.json` lists them with `chunkDates` and `eventCount`. `section` is recomputed for every active event on each export; the newest manual choice in `edits` wins. Also the public NDJSON dataset (manual only, see below).
+- `page_data.py` — Data of the event and venue pages (`src/data/pages/`), made from the export and `event_merge_redirects` after each export; a failure prints `PAGES-NOT-UPDATED` and does not hold back the map. By hand: `./venv/bin/python pipeline/page_data.py`
+- `uploader.py` — Upload (`upload()` for the frontend data files; `upload_public_dataset()` for the NDJSON export). Everything goes over SSH through `ssh_publish.py`, whose tests run its real server scripts on a local folder (`tests/local_server.py`). `event_drop_problem()` stops the publish tail before the upload when more than 25% of the still-current published events are missing: find out why, and if the drop is real, resume with `--allow-event-drop`
 - `db.py` — Database connection and all DB operations
 - `frequency_analyzer.py` — Crawl frequency analysis
 

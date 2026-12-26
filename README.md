@@ -42,7 +42,7 @@ The codebase is **city-agnostic** — NYC is just the default deployment. Every 
 - `processor.py` Parses extracted data, enriches with location coordinates
 - `merger.py` Deduplicates events into final events table
 - `exporter.py` Generates JSON files for the website (`src/data/`)
-- `uploader.py` Uploads data files to FTP server
+- `uploader.py` Uploads changed data files to the web server over SSH
 - `db.py` Database operations (CRUD for crawl runs, results, events)
 </details>
 
@@ -68,7 +68,27 @@ npm run build   # Prod build (minified, content-hashed, full asset copies)
 - CSS `@import` chain is resolved and minified
 - Flatpickr is installed via npm and bundled into the output
 - `build.js` reads `config/<FOMO_CITY>.yaml` and injects the city config: a `window.__CITY__` global (map/timezone) prepended to the JS bundle, plus `{{TOKEN}}` branding replacement in `index.html`
-- `dist/` contains the complete deployable output: HTML, JS/CSS bundles, plus copies of `data/`, `images/`, `fonts/`, `api/`, `admin/`
+- `dist/` contains the complete deployable output: HTML, JS/CSS bundles, plus copies of `data/`, `images/`, `fonts/`, `api/`. `src/admin/` is not deployed: it works on the local database only
+
+### Python Setup
+
+Python 3.12, in a virtual environment at `venv/`:
+
+```bash
+python3.12 -m venv venv
+./venv/bin/pip install -r pipeline/requirements.txt
+./venv/bin/playwright install chromium
+```
+
+### Tests
+
+```bash
+./venv/bin/python scripts/run_tests.py           # Python and JavaScript, in parallel
+./venv/bin/python scripts/run_tests.py merger    # only Python test files whose name contains "merger"
+```
+
+The database tests build temporary databases and run when MariaDB is up. When it is not, they are skipped and
+the command says so.
 
 ### Data Pipeline Flow
 
@@ -80,7 +100,7 @@ All data flows through the database (`crawl_runs` → `crawl_results` → `crawl
 4. **Detail crawl** → Visit individual event URLs to fill in missing descriptions/tags/emoji on `crawl_events`
 5. **Merge** → Deduplicate `crawl_events` into final `events` table
 6. **Export** → Generate `src/data/*.json` from `events` table
-7. **Upload** → Push JSON files to FTP server
+7. **Upload** → Send the changed JSON files to the web server over SSH
 
 The day-to-day entry point is the `/run-pipeline` workflow (`.claude/commands/run-pipeline.md`), which wraps `pipeline/main.py` with review and fix steps.
 
@@ -120,12 +140,13 @@ mysql -u root fomo < database/backups/fomo_backup_YYYYMMDD.sql
 ### Creating Backups
 
 ```bash
-# Windows (XAMPP)
-"C:/xampp/mysql/bin/mysqldump.exe" -u root fomo > database/backups/fomo_backup_YYYYMMDD.sql
-
-# Linux/Mac
-mysqldump -u root fomo > database/backups/fomo_backup_YYYYMMDD.sql
+./venv/bin/python scripts/backup_database.py                       # database + files that git does not hold
+./venv/bin/python scripts/backup_database.py --copy-to /Volumes/X  # and a second copy on another disk
+./venv/bin/python scripts/backup_database.py --check               # how old the newest backup is
 ```
+
+Files go to `database/backups/`. The file archive contains `.env` and signing keys, so keep copies private.
+To restore a compressed backup: `zstd -dc FILE.sql.zst | mysql -u root fomo`.
 
 ### Schema Updates
 
