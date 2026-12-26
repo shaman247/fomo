@@ -61,7 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
             visibleCenter: null,
             locationDistances: {}, // Map of locationKey -> distance from center
             allEvents: [],
-            eventsById: {},
+            eventsById: Object.create(null), // ids also come from links and storage: no inherited names
             tagConfig: {},
             hierarchyTagsSet: new Set(),
             tagDescendantsOf: {},
@@ -93,6 +93,7 @@ document.addEventListener('DOMContentLoaded', () => {
             isInitialLoad: true, // Track if we're in initial load phase
             dataFromCache: false, // Whether this session rendered from the DataCache snapshot
             todayStr: null, // Today's date (in the city timezone) captured at load
+            firstDayStr: null, // The first day that is not over: today, or yesterday until the early morning
         },
 
         /**
@@ -129,8 +130,9 @@ document.addEventListener('DOMContentLoaded', () => {
             INVENTORY_URL: 'data/query-manifest.json',
 
             // Calendar days (device-local midnight Dates) counted from the
-            // city's today; FilterManager maps them to the city's day bounds.
-            START_DATE: Utils.todayInZone(),
+            // city's today; FilterManager maps them to the city's days. After
+            // midnight the first is yesterday, whose night is still on.
+            START_DATE: Utils.nightTodayInZone(),
             END_DATE: (today => new Date(today.getFullYear(), today.getMonth(), today.getDate() + 90))(Utils.todayInZone()),
             TAG_COLOR_PALETTE_DARK: [
                 '#b03540', '#3d8578', '#c07030', '#3d70a0', '#5da035',
@@ -146,8 +148,8 @@ document.addEventListener('DOMContentLoaded', () => {
             ],
             MAP_INITIAL_VIEW: CITY.map.center,
             MAP_INITIAL_ZOOM: CITY.map.zoom,
-            MAP_STYLE_DARK: 'data/map-style-dark.json?v=8',
-            MAP_STYLE_LIGHT: 'data/map-style-light.json?v=8',
+            MAP_STYLE_DARK: 'data/map-style-dark.json?v=9',
+            MAP_STYLE_LIGHT: 'data/map-style-light.json?v=9',
             MAP_MAX_ZOOM: 20
         },
 
@@ -183,6 +185,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Clean up URL parameters from address bar after parsing
             // This prevents confusion when users interact with the map and change the view
             if (Object.keys(urlParams).length > 0) {
+                this._sharedUrl = window.location.href;
                 const cleanUrl = window.location.origin + window.location.pathname;
                 window.history.replaceState({}, '', cleanUrl);
             }
@@ -192,7 +195,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         /**
          * Open the popup of the event a shared link names (?event=), once its
-         * chunk has loaded. Runs after Phase 1 and again after Phase 2.
+         * chunk has loaded. Runs after the first render and again after every load.
          * @memberof App
          * @returns {boolean} Whether the event was found and opened
          * @private
@@ -208,113 +211,22 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Load and process initial data
-         * @memberof App
-         * @async
-         * @returns {Promise<void>}
+         * Select the tags of a shared link that exist in the loaded data. Tags
+         * of dates that are still loading are tried again after each merge, once
+         * each, so a tag the visitor has cleared since is never selected again.
+         * @returns {boolean} Whether any tag was applied
          * @private
          */
-        async _loadInitialData() {
-            // Step 1: Fetch the manifest first — it's tiny (~60 bytes) and tells
-            // us which day-chunk maps to today's NYC date. In cache mode this
-            // (like every _loadDataFile below) reads the IndexedDB snapshot
-            // instead of the network.
-            const manifest = await this._loadDataFile(this.config.MANIFEST_URL);
-
-            this.state.manifest = manifest || { days: [] };
-            // An older cached app may have saved a new manifest but downloaded
-            // only the legacy remainder. Keep that complete snapshot usable offline.
-            if (this.state.dataFromCache && manifest?.remainderChunks?.length) {
-                const required = manifest.remainderChunks.flatMap(c => [
-                    `${this.config.DATA_DIR}events.${c}.json`,
-                    `${this.config.DATA_DIR}events.${c}.desc.json`
-                ]);
-                const legacy = `${this.config.DATA_DIR}events.remainder.json`;
-                const present = await DataCache.hasKeys([...required, legacy]);
-                if (present.has(legacy) && required.some(url => !present.has(url))) {
-                    this.state.manifest = { ...manifest, remainderChunks: undefined };
-                }
-            }
-            this.state.loadedChunks = new Set();
-
-            // Step 2: Load complete coverage of the URL's date range (or today).
-            // Dates outside the manifest's day files require the tail partitions.
-            const todayStr = Utils.getTodayInZone();
-            this.state.todayStr = todayStr;
-            const urlStart = this.state.urlParams?.start;
-            const urlEnd = this.state.urlParams?.end;
-            const end = urlEnd ? URLParams.formatDate(urlEnd) : null;
-            const start = urlStart && (!end || end >= todayStr)
-                ? URLParams.formatDate(urlStart) : todayStr;
-            // Publish the complete requested date range on the first render.
-            // Other dates can load without replacing this view afterwards.
-            const requestedStart = start < todayStr ? todayStr : start;
-            const initChunks = this._chunksForDates(requestedStart, end && end >= requestedStart ? end : requestedStart);
-            this.state.initChunks = initChunks;
-            initChunks.forEach(c => this.state.loadedChunks.add(c));
-
-            // Step 3: Fetch everything else in a SINGLE parallel batch. The heavy
-            // events chunk (~330 KB gz) now downloads concurrently with the
-            // metadata instead of waiting for it — previously organizers.json
-            // (~120 KB gz) sat on the critical path *before* the chunk fetch even
-            // started, adding a full round-trip + its transfer to time-to-markers.
-            const [tagConfig, tagHierarchy, organizersData, initEventData, initLocationData] = await Promise.all([
-                this._loadDataFile(this.config.TAG_CONFIG_URL),
-                this._loadDataFile(this.config.TAG_HIERARCHY_URL),
-                this._loadDataFile(this.config.ORGANIZERS_URL),
-                Promise.all(initChunks.map(c => this._loadDataFile(`${this.config.DATA_DIR}events.${c}.json`))).then(parts => parts.flat()),
-                Promise.all([...new Set(initChunks.map(c => this._locationChunk(c)))].map(c =>
-                    this._loadDataFile(`${this.config.DATA_DIR}locations.${c}.json`))).then(parts => parts.flat())
-            ]);
-            // The last file's JSON.parse ran in this task; process in the next.
-            await DataManager.yieldToMain();
-            this.state.organizersById = organizersData || {};
-
-            this.state.tagConfig = tagConfig;
-            this.state.geotagsSet = new Set((tagConfig.geotags || []).map(tag => tag.toLowerCase()));
-
-            // Build hierarchy maps from exported data
-            const hierarchyMaps = DataManager.buildTagHierarchyMaps(tagHierarchy || { tags: [], keywords: [] });
-            this.state.hierarchyTagsSet = hierarchyMaps.hierarchyTagsSet;
-            this.state.tagDescendantsOf = hierarchyMaps.descendantsOf;
-            this.state.tagParentsOf = hierarchyMaps.parentsOf;
-            this.state.tagChildrenOf = hierarchyMaps.childrenOf;
-            this.state.tagEmojiMap = hierarchyMaps.tagEmojiMap;
-            this.state.tagIconMap = hierarchyMaps.tagIconMap;
-            this.state.tagSearchTerms = hierarchyMaps.tagSearchTerms;
-            this.state.formats = hierarchyMaps.formats;
-            this.state.formatOnlyTags = hierarchyMaps.formatOnlyTags;
-            this.state.neighborhoodTags = new Set([...hierarchyMaps.neighborhoodTags, ...(tagConfig.geotags || []).filter(tag => hierarchyMaps.hierarchyTagsSet.has(tag))]);
-            this.state.tagRedirects = hierarchyMaps.tagRedirects;
-            DiscoveryRanking.migrateTagAliases(this.state.tagRedirects);
-            IconManager.setTagIcons(this.state.tagIconMap, this.state.tagEmojiMap);
-
-            // Organizers participate in the tag filter system as namespaced
-            // pseudo-tags (e.g. "organizer:123"). Register their names and fold
-            // their emojis into tagEmojiMap so they render like any other tag
-            // wherever a tag chip is drawn (popups, chip bar, search results).
-            Utils.registerOrganizers(this.state.organizersById);
-            for (const [id, org] of Object.entries(this.state.organizersById)) {
-                const orgTag = Utils.makeOrganizerTag(id);
-                if (orgTag && org && org.emoji) this.state.tagEmojiMap[orgTag] = org.emoji;
-                if (orgTag && org?.icon_id) this.state.tagIconMap[orgTag] = org.icon_id;
-            }
-
-            // Initialize TagColorManager with color palettes. Emoji colors are
-            // extracted live per emoji (no precomputed table needed).
-            TagColorManager.init({
-                darkPalette: this.config.TAG_COLOR_PALETTE_DARK,
-                lightPalette: this.config.TAG_COLOR_PALETTE_LIGHT,
-                tagEmojiMap: this.state.tagEmojiMap
+        _applyLinkTags() {
+            if (!this._linkTags) return false;
+            const { states, missing } = URLParams.resolveTags(this._linkTags, {
+                availableTags: this.state.allAvailableTags,
+                redirects: this.state.tagRedirects,
+                isOrganizer: Utils.isKnownOrganizerTag
             });
-
-            DataManager.processInitialData([], initLocationData, this.state, this.config);
-            await DataManager.processFullDataAsync(initEventData, [], this.state, this.config);
-            SimilarityModel.registerPlaces(this.state.rawLocations);
-            DataManager.calculateTagFrequencies(this.state);
-            DataManager.processTagHierarchy(this.state, this.config);
-            DataManager.buildTagIndex(this.state);
-            await DataManager.buildSearchIndexAsync(this.state);
+            for (const [tag, state] of Object.entries(states)) FilterPanelUI.setTagState(tag, state);
+            this._linkTags = Object.values(missing).some(names => names.length) ? missing : null;
+            return Object.keys(states).length > 0;
         },
 
         /**
@@ -326,7 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
         async _startMap() {
             // Everything here is independent of the event/tag data, so it can run
             // (and kick off the base map's style/tile/glyph downloads) in PARALLEL
-            // with _loadInitialData() instead of waiting for it. The base map needs
+            // with DataLoader.loadInitial() instead of waiting for it. The base map needs
             // only the theme (for its style URL) and the initial center/zoom.
             IconManager.init();
             this.initThemeManager();
@@ -344,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         /**
          * Initialize the modules that depend on the loaded event/tag data.
-         * Runs after both _startMap() and _loadInitialData() have completed.
+         * Runs after both _startMap() and DataLoader.loadInitial() have completed.
          * @memberof App
          * @private
          */
@@ -361,7 +273,7 @@ document.addEventListener('DOMContentLoaded', () => {
          */
         _setupUIComponents(urlParams) {
             FormatColors.configure(this.state.formats);
-            FormatSelector.configure(this.state.formats);
+            FormatSelector.configure(this.state.formats, this.state.formatLabels);
             NeighborhoodSelector.configure(this.state.tagChildrenOf, this.state.neighborhoodTags);
             urlParams.tags = (urlParams.tags || []).map(t => this.state.tagRedirects[t] || t);
             const legacyNeighborhoods = (urlParams.tags || []).filter(t => this.state.neighborhoodTags.has(t));
@@ -372,19 +284,30 @@ document.addEventListener('DOMContentLoaded', () => {
             FormatSelector.init(this.state.formats, urlParams.formats ?? (legacyFormats.length ? FormatSelector.fromLegacyTags(legacyFormats) : null), () => {
                 this._requestFilterUpdate(true);
                 HistoryManager.push();
-            });
+            }, this.state.formatLabels);
             NeighborhoodSelector.init(this.state.tagChildrenOf, this.state.neighborhoodTags,
                 urlParams.neighborhoods ?? (legacyNeighborhoods.length ? NeighborhoodSelector.fromLegacyTags(legacyNeighborhoods) : null), () => {
                     this._requestFilterUpdate(true);
                     HistoryManager.push();
                 });
+            TimeSelector.init(urlParams.time, () => {
+                UIManager.syncTimes();
+                this._requestFilterUpdate(true);
+                HistoryManager.push();
+            }, UIManager.isShowingOnlyToday);
             // Apply URL parameter tag selections before date picker init
             // This ensures tags are selected when the date picker triggers initial filtering
-            if (urlParams.tags && urlParams.tags.length > 0) {
-                FilterPanelUI.selectTags(urlParams.tags, (tag) => TagColorManager.assignColorToTag(tag));
-            }
+            this._linkTags = { tags: urlParams.tags, requiredTags: urlParams.requiredTags, excludedTags: urlParams.excludedTags };
+            this._applyLinkTags();
+            const word = this._linkTags && URLParams.retiredTagSearch(this._linkTags, name =>
+                !this.state.hierarchyTagsSet.has(name) && Object.hasOwn(this.state.tagIconMap, name));
+            if (word) this.elements.omniSearchInput.value = word;
 
             UIManager.initDatePicker(this.elements, this.config, this.state, {
+                onTimesChange: () => {
+                    this._requestFilterUpdate(true);
+                    HistoryManager.push();
+                },
                 onDatePickerClose: (selectedDates) => {
                     const [newStart, newEnd] = selectedDates;
                     const [oldStart, oldEnd] = this.state.lastSelectedDates;
@@ -396,7 +319,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     this.state.lastSelectedDates = selectedDates;
                     // During init, skip display — filterAndDisplayEvents is called explicitly after map loads
                     if (this.state.isInitialLoad) this.updateFilteredEventList({ skipDisplay: true });
-                    else this._requestFilterUpdate(true);
+                    else {
+                        this._requestFilterUpdate(true);
+                        // Try files that failed before again when these dates need them.
+                        if (!DataLoader.selectedDatesReady()) this._loadRest();
+                    }
 
                     HistoryManager.push();
                 }
@@ -404,9 +331,26 @@ document.addEventListener('DOMContentLoaded', () => {
             FilterPanelUI.initOmniSearch({
                 onSpecialSearchTerm: (term) => this.handleSpecialSearchTerms(term)
             });
+            document.getElementById('clear-filters-btn')?.addEventListener('click', () => {
+                FilterPanelUI.clearFilters();
+                // The button is hidden now; stay in the same row
+                document.getElementById('time-selector-button').focus({ preventScroll: true });
+            });
             UIManager.initLogoMenu({
                 onShareView: () => this.shareCurrentView()
             });
+            Headline.init({
+                getView: () => this.state.map && {
+                    map: this.state.map,
+                    center: this.state.visibleCenter || this.state.map.getCenter(),
+                    locations: this.state.locationsByLatLng,
+                    eventKeys: this.state.currentlyVisibleMatchingLocationKeys,
+                    term: this.state.searchTerm,
+                    isQuery: FomoQueries.active()
+                },
+                onResize: () => { HeadlineRoom.keep(); MapManager.refreshPromotedMarkers(); }
+            });
+            HeadlineRoom.init(this.state.map);
             ModalManager.initSettingsModal({
                 onThemeChange: (theme) => {
                     ThemeManager.applyThemeChange(theme);
@@ -440,13 +384,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const loadingContainer = document.getElementById('loading-container');
             const logoContainer = document.getElementById('logo-container');
             const sheet = document.getElementById('sheet');
-            const sheetHandle = document.getElementById('sheet-handle');
 
             if (loadingContainer) loadingContainer.style.display = 'none';
             if (logoContainer) logoContainer.classList.remove('initially-hidden');
             this.elements.filterContainer.classList.remove('initially-hidden');
             if (sheet) sheet.classList.remove('initially-hidden');
-            if (sheetHandle) sheetHandle.classList.remove('initially-hidden');
+            document.getElementById('headline').classList.remove('initially-hidden');
             // Re-measure the top-bar clearance now the loading screen is gone and
             // the real top bar has settled (the init-time measurement was stale).
             if (typeof Sheet !== 'undefined') Sheet.measureTopOffset();
@@ -456,189 +399,83 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Load and process full dataset asynchronously
-         * @memberof App
-         * @param {Object} urlParams - Parsed URL parameters
-         * @async
-         * @returns {Promise<void>}
+         * Show in the logo menu when the listings were last updated, and make it
+         * stand out once that is more than two days ago.
          * @private
          */
-        async _loadFullData(urlParams) {
-            const FP = (typeof window !== 'undefined' && window.FilterProfiler) || null;
-            const profile = FP && FP.enabled;
-            if (profile) FP.start('Phase 2: full data load');
-            const pendingUrlTags = new Set((urlParams.tags || []).filter(
-                tag => !this.state.allAvailableTags.includes(tag)));
+        _showDataDate() {
+            const element = document.getElementById('data-updated');
+            const exported = new Date(this.state.manifest?.exportedAt || NaN);
+            if (!element || isNaN(exported)) return; // exports from before 2026-12 carry no date
+            const days = Utils.dayIndexInZone(new Date()) - Utils.dayIndexInZone(exported);
+            const stale = days > 2;
+            const date = exported.toLocaleDateString('en-US', { timeZone: CITY.timezone, month: 'short', day: 'numeric' });
+            element.textContent = `🗓️ Updated ${date}${stale ? `, ${days}\u00a0days\u00a0ago` : ''}`;
+            element.classList.toggle('stale', stale);
+            element.hidden = false;
+        },
 
+        /**
+         * The pill over the map while more events load, or with a "Try again"
+         * button when some did not. See DataLoader's onStatus.
+         * @private
+         */
+        _showLoadStatus(status, percent) {
             const indicator = document.getElementById('phase2-loading-indicator');
-            if (indicator) {
-                indicator.classList.remove('done');
-                indicator.classList.add('visible');
+            if (!indicator) return;
+            const missing = status === 'missing' ? DataLoader.missingParts() : null;
+            const text = missing ? {
+                dates: "Some events for these dates didn't load",
+                events: "Some other dates didn't load",
+                details: "Some event details didn't load"
+            }[missing] : status === 'dates' ? 'Loading more events for these dates' : 'Showing available events · loading more dates';
+            const label = indicator.querySelector('.phase2-label');
+            // The label is a live region: write it only when it changes.
+            if (label.textContent !== text) label.textContent = text;
+            indicator.querySelector('.phase2-progress').textContent = missing ? '' : `${percent}%`;
+            for (const part of ['.phase2-spinner', '.phase2-progress']) indicator.querySelector(part).hidden = !!missing;
+            indicator.querySelector('.phase2-retry').hidden = !missing;
+            indicator.classList.toggle('visible', status !== 'done');
+            indicator.classList.toggle('done', status === 'done');
+        },
+
+        /**
+         * Load everything that is not loaded yet, then settle a shared event link.
+         * @private
+         */
+        async _loadRest() {
+            await DataLoader.loadRest();
+            if (!this.state.urlParams?.event || this._openUrlEvent()) return;
+            const missing = DataLoader.missingParts();
+            if (missing === 'dates' || missing === 'events') {
+                ToastNotifier.showToast("That event hasn't loaded yet. Please try again.", 'info', 4000);
+            } else {
+                delete this.state.urlParams.event;
+                ToastNotifier.showToast('That event is no longer listed', 'info', 4000);
             }
+        },
 
-            try {
-                if (profile) FP.mark('fp:p2:fetch-start');
+        /**
+         * Startup failed: say so on the loading screen, whose button reloads the page.
+         * @private
+         */
+        _showStartupError(error) {
+            console.error("Failed to initialize app with initial data:", error);
 
-                // Build list of chunks not yet loaded: every day chunk in the
-                // manifest plus the remainder, minus whichever one Phase 1
-                // already grabbed. Fetch nearby dates first with bounded concurrency.
-                const allChunks = this._dataChunks(this.state.manifest);
-                const remaining = allChunks.filter(c => !this.state.loadedChunks.has(c) &&
-                    !(c.startsWith('remainder') && this.state.loadedChunks.has('remainder')));
-                // Publish nearby day chunks before downloading the distant tail.
-                const groups = [remaining.filter(c => c.startsWith('day')),
-                    remaining.filter(c => !c.startsWith('day'))].filter(g => g.length);
-                let downloaded = 0;
-                const totalFiles = remaining.length * 2 + new Set(remaining.map(c => this._locationChunk(c))).size;
-                const load = async (url) => {
-                    const data = await this._loadDataFile(url);
-                    downloaded++;
-                    if (indicator) indicator.querySelector('.phase2-progress').textContent =
-                        `${Math.round(downloaded / totalFiles * 100)}%`;
-                    return data;
-                };
-                for (const remainingChunks of groups) {
-                    if (profile) FP.mark('fp:p2:fetch-start');
-                    if (indicator) indicator.querySelector('.phase2-label').textContent =
-                        'Showing available events · loading more dates';
-                    const fullEventData = [], fullLocationData = [], descriptions = [];
-                    const locationLoads = new Map();
-                    const batches = new Map();
-                    // Bounded concurrency keeps small requested-day files ahead
-                    // of the tail instead of flooding the connection with it.
-                    const queue = [...remainingChunks];
-                    const fetchNext = async () => {
-                        while (queue.length) {
-                            const selected = this.state.datePickerInstance?.selectedDates?.[0];
-                            const day = selected ? URLParams.formatDate(selected) : '';
-                            const preferred = `day${(this.state.manifest.days || []).indexOf(day)}`;
-                            const index = Math.max(0, queue.indexOf(preferred));
-                            const chunk = queue.splice(index, 1)[0];
-                            const locationChunk = this._locationChunk(chunk);
-                            if (!locationLoads.has(locationChunk)) {
-                                locationLoads.set(locationChunk, load(`${this.config.DATA_DIR}locations.${locationChunk}.json`));
-                            }
-                            const [events, desc] = await Promise.all([
-                                load(`${this.config.DATA_DIR}events.${chunk}.json`),
-                                load(`${this.config.DATA_DIR}events.${chunk}.desc.json`),
-                                locationLoads.get(locationChunk)
-                            ]);
-                            batches.set(chunk, { events, desc });
-                        }
-                    };
-                    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, fetchNext));
-                    for (const locations of await Promise.all(locationLoads.values())) fullLocationData.push(...(locations || []));
-                    for (const chunk of remainingChunks) {
-                        const { events, desc } = batches.get(chunk);
-                        fullEventData.push(...(events || []));
-                        descriptions.push(desc);
-                    }
-                    if (indicator) indicator.querySelector('.phase2-label').textContent = 'Preparing more events';
-                    if (profile) {
-                        FP.mark('fp:p2:fetch-end');
-                        FP.measure('fp:p2:fetch+parse', 'fp:p2:fetch-start', 'fp:p2:fetch-end');
-                    }
+            // Cold cache + offline gets a clearer message than the generic
+            // one (offline WITH a cached snapshot never lands here).
+            const message = (typeof navigator !== 'undefined' && navigator.onLine === false)
+                ? "You're offline and no saved events are available yet. Connect to the internet once to enable offline use."
+                : 'The map could not be loaded. Please try again in a moment.';
+            // The shared link was taken off the address bar; trying again needs it.
+            if (this._sharedUrl) window.history.replaceState({}, '', this._sharedUrl);
 
-                    // Chunked merge — yields to main thread between batches so map clicks
-                    // and typing stay responsive during the heavy ~30k-event processing.
-                    await DataManager.processFullDataAsync(
-                        fullEventData,
-                        fullLocationData,
-                        this.state,
-                        this.config,
-                        (done, total) => {
-                            if (indicator) {
-                                const pct = Math.round((done / total) * 100);
-                                indicator.querySelector('.phase2-progress').textContent = `${pct}%`;
-                            }
-                        }
-                    );
-                    if (profile) {
-                        FP.mark('fp:p2:processFullData');
-                        FP.measure('fp:p2:processFullData', 'fp:p2:fetch-end', 'fp:p2:processFullData');
-                    }
-
-                    // Merge descriptions before the search index is (re)built below.
-                    this._applyChunkDescriptions(descriptions, false);
-                    remainingChunks.forEach(c => this.state.loadedChunks.add(c));
-                    if (profile) {
-                        FP.mark('fp:p2:sync:descriptions');
-                        FP.measure('fp:p2:sync:descriptions', 'fp:p2:processFullData', 'fp:p2:sync:descriptions');
-                    }
-
-                    // Staged and yielding; publishes frequencies and available tags together.
-                    await DataManager.calculateTagStatsAsync(this.state, this.config);
-                    if (profile) {
-                        FP.mark('fp:p2:tagHier');
-                        FP.measure('fp:p2:tagFreq+hierarchy', 'fp:p2:sync:descriptions', 'fp:p2:tagHier');
-                    }
-
-                    await DataManager.buildSearchIndexAsync(this.state);
-                    if (profile) {
-                        FP.mark('fp:p2:searchIndex');
-                        FP.measure('fp:p2:buildSearchIndex', 'fp:p2:tagHier', 'fp:p2:searchIndex');
-                    }
-
-                    // Artwork is loaded lazily for visible icons by IconManager.
-                    if (profile) {
-                        FP.mark('fp:p2:emoji');
-                        FP.measure('fp:p2:iconScheduling', 'fp:p2:searchIndex', 'fp:p2:emoji');
-                    }
-
-                    // Background arrivals become visible on the next interaction.
-                    // Keep the current map/list stable while other dates load.
-                    this._dataViewPending = true;
-                    if (profile) {
-                        FP.mark('fp:p2:initPanel');
-                        FP.measure('fp:p2:filterList+refreshPanel', 'fp:p2:emoji', 'fp:p2:initPanel');
-                    }
-
-                    // Apply URL tags skipped in Phase 1 only when first available;
-                    // never restore a selection the user has since cleared.
-                    const newlyAvailable = [...pendingUrlTags].filter(tag => this.state.allAvailableTags.includes(tag));
-                    if (newlyAvailable.length) {
-                        FilterPanelUI.selectTags(newlyAvailable, (tag) => TagColorManager.assignColorToTag(tag));
-                        newlyAvailable.forEach(tag => pendingUrlTags.delete(tag));
-                    }
-
-                    // A date change made during loading is an outstanding user
-                    // request: fulfil it once, with its complete date coverage.
-                    if (this._waitingForDateChunks && this._selectedDateChunksReady()) {
-                        this.filterAndDisplayEvents();
-                    }
-                    if (profile) {
-                        FP.mark('fp:p2:render');
-                        FP.measure('fp:p2:filterAndDisplayEvents', 'fp:p2:initPanel', 'fp:p2:render');
-                    }
-
-                } // Each group becomes usable before loading the next one.
-
-                DiscoveryRanking.migratePlaces(this.state.rawLocations);
-
-                if (indicator) {
-                    indicator.classList.remove('visible');
-                    indicator.classList.add('done');
-                }
-
-                // Everything fetched this session is now in the DataCache;
-                // verify coverage and stamp the snapshot complete so the NEXT
-                // session can start instantly from cache (fire-and-forget).
-                if (!this.state.dataFromCache) this._markSnapshotComplete();
-
-            } catch (error) {
-                if (indicator) indicator.classList.remove('visible');
-                console.error("Failed to load full dataset:", error);
-
-                // Show toast notification for full dataset loading errors
-                // (Less critical than initial load failure, so we don't update the loading container)
-                ToastNotifier.showToast(
-                    `Could not load complete dataset: ${error.message || 'Unknown error'}`,
-                    'error',
-                    Constants.UI.TOAST_DURATION_MEDIUM
-                );
-            } finally {
-                const FP = (typeof window !== 'undefined' && window.FilterProfiler) || null;
-                if (FP && FP.enabled) FP.flush();
+            const loadingContainer = document.getElementById('loading-container');
+            if (loadingContainer && loadingContainer.style.display !== 'none') {
+                loadingContainer.querySelector('.loading-message').textContent = message;
+                loadingContainer.classList.add('failed');
+            } else {
+                ToastNotifier.showToast(message, 'error', Constants.UI.TOAST_DURATION_LONG);
             }
         },
 
@@ -650,36 +487,45 @@ document.addEventListener('DOMContentLoaded', () => {
          * @returns {Promise<void>}
          */
         async init() {
-            const loadingContainer = document.getElementById('loading-container');
-
-            // Open the on-device data cache and decide the session's data
-            // source ONCE: a complete cached snapshot → render instantly from
-            // IndexedDB (fresh data revalidates in the background afterwards);
-            // otherwise → network with write-through into the cache. One atomic
-            // decision so a render generation never mixes cached and fresh files.
-            this._sessionHashes = new Map();
-            this._cachePutPromises = [];
-            PreferenceUI.init(() => this.state);
-            document.addEventListener('fomo:preferences-changed', () => {
-                if (!this.state.isInitialLoad) this._requestFilterUpdate();
-            });
-            await DataCache.init();
-            this.state.dataFromCache = DataCache.isUsable();
-
-            // Parse URL parameters
-            const urlParams = this._parseAndCleanUrlParams();
-
-            // Initialize welcome modal early so it can be closed during loading
-            ModalManager.initWelcomeModal();
-
-            // Show welcome modal for first-time visitors
-            ModalManager.showWelcomeModalIfFirstVisit();
-
-            // Yield to allow modal event handlers to be registered before heavy work
-            await new Promise(resolve => setTimeout(resolve, 0));
+            window.fomoStarted = true; // the startup check in index.html can stand down
+            let urlParams;
 
             // --- Phase 1: Load Initial Data ---
             try {
+                // Open the on-device data cache and decide the session's data
+                // source ONCE: a complete cached snapshot → render instantly from
+                // IndexedDB (fresh data revalidates in the background afterwards);
+                // otherwise → network with write-through into the cache. One atomic
+                // decision so a render generation never mixes cached and fresh files.
+                DataLoader.init({
+                    state: this.state,
+                    config: this.config,
+                    callbacks: {
+                        onMerged: merged => this._showMergedData(merged),
+                        onReplaced: () => this._useReplacedData(),
+                        onStatus: (status, percent) => this._showLoadStatus(status, percent)
+                    }
+                });
+                PreferenceUI.init(() => this.state);
+                FavoritesCalendar.init();
+                document.addEventListener('fomo:preferences-changed', () => {
+                    if (!this.state.isInitialLoad) this._requestFilterUpdate();
+                });
+                await DataCache.init();
+                this.state.dataFromCache = DataCache.isUsable();
+
+                // Parse URL parameters
+                urlParams = this._parseAndCleanUrlParams();
+
+                // Initialize welcome modal early so it can be closed during loading
+                ModalManager.initWelcomeModal();
+
+                // Show welcome modal for first-time visitors
+                ModalManager.showWelcomeModalIfFirstVisit();
+
+                // Yield to allow modal event handlers to be registered before heavy work
+                await new Promise(resolve => setTimeout(resolve, 0));
+
                 this._setLoadingProgress(5);
 
                 // Start the base map and load the data CONCURRENTLY. The map's
@@ -689,13 +535,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 // connections.
                 await Promise.all([
                     this._startMap(),
-                    this._loadInitialData()
+                    DataLoader.loadInitial()
                 ]);
                 this._setLoadingProgress(45);
 
                 // Modules that need the loaded data, then UI wiring.
                 let mapReady = false;
-                this.state.mapLoadPromise.then(() => { mapReady = true; });
+                this.state.mapLoadPromise.then(() => { mapReady = true; }, () => { /* awaited below */ });
                 this._initDataDependentModules();
                 // The loading screen covers the map and controls until
                 // _showMainUI, and moveend and the controls ignore input while
@@ -729,6 +575,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 this._setLoadingProgress(100);
                 this._showMainUI();
+                this._showDataDate();
                 // Time to markers, for Analytics: marked on the first frame that
                 // draws them (startTime = ms since navigation).
                 const markerSource = this.state.dataFromCache ? 'cache' : 'network';
@@ -754,11 +601,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     getFormats: () => FormatSelector.selection(),
                     getNeighborhoods: () => NeighborhoodSelector.selection(),
                     setNeighborhoods: values => NeighborhoodSelector.setSelection(values),
+                    getTimes: () => TimeSelector.selection(),
+                    setTimes: values => { TimeSelector.setSelection(values); UIManager.syncTimes(); },
                     canonicalTag: tag => this.state.tagRedirects[tag] || tag,
                     setFormats: values => FormatSelector.setSelection(values),
                     getSelectedDates: () => this.state.datePickerInstance?.selectedDates || [],
                     getSearchTerm: () => this.state.searchTerm,
-                    getDatePicker: () => this.state.datePickerInstance,
+                    setDates: dates => {
+                        this.state.lastSelectedDates = dates;
+                        UIManager.setDates(dates);
+                    },
                     performSearch: (term) => {
                         this.elements.omniSearchInput.value = term;
                         this.performSearch(term);
@@ -770,528 +622,94 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 this._openUrlEvent();
             } catch (error) {
-                console.error("Failed to initialize app with initial data:", error);
-
-                // Cold cache + offline gets a clearer message than the generic
-                // network error (offline WITH a cached snapshot never lands here).
-                const message = (typeof navigator !== 'undefined' && navigator.onLine === false)
-                    ? "You're offline and no saved events are available yet. Connect to the internet once to enable offline use."
-                    : (error.message || 'Failed to load events. Please try again later.');
-
-                // Display user-friendly error message
-                if (loadingContainer) {
-                    const p = loadingContainer.querySelector('p');
-                    if (p) {
-                        p.textContent = message;
-                    }
-                }
-
-                // Also show a toast notification with the error
-                ToastNotifier.showToast(
-                    message,
-                    'error',
-                    Constants.UI.TOAST_DURATION_LONG
-                );
-
+                this._showStartupError(error);
                 return; // Stop if initial load fails
             }
 
-            // Descriptions are split out of the event payload (largest, worst-
-            // compressing field) and loaded here, AFTER the markers are on the
-            // map, so they never block time-to-interactive. Merge today's chunk
-            // now — search + any open popup pick them up — then go to Phase 2.
-            try {
-                if (await this._loadChunkDescriptions(this.state.initChunks, true)) {
-                    MarkerController.refreshOpenPopupContent();
-                }
-            } catch (e) {
-                console.warn('Initial description load failed:', e);
+            // --- Phase 2: everything else ---
+            document.querySelector('#phase2-loading-indicator .phase2-retry')
+                ?.addEventListener('click', () => this._loadRest());
+            // Descriptions of what is on screen come first, so search and an open
+            // popup have them soon. Dates that are still filling in come before that.
+            if (DataLoader.selectedDatesReady() && await DataLoader.loadInitialDescriptions()) {
+                MarkerController.refreshOpenPopupContent();
             }
-
-            // --- Phase 2: Asynchronously Load Full Data ---
-            await this._loadFullData(urlParams);
-            if (urlParams.event && !this._openUrlEvent()) {
-                ToastNotifier.showToast('That event is no longer listed', 'info', 4000);
-            }
+            TransitLines.init(this.state.map);
+            await this._loadRest();
             FomoQueries.init(this);
 
             // --- Offline/refresh wiring (post-critical-path) ---
             // The service worker registers only now so its shell precache
             // never competes with the loads above for bandwidth.
-            this._lastRefreshCheck = Date.now();
+            DataLoader.lastRefreshCheck = Date.now();
             this._registerServiceWorker();
+            Weather.init();
             if (this.state.dataFromCache) {
                 // Rendered from the snapshot — revalidate against the server
                 // shortly and silently merge any changes (no-op offline).
-                setTimeout(() => this._backgroundRefresh(), 3000);
+                setTimeout(() => DataLoader.backgroundRefresh(), 3000);
             }
             document.addEventListener('visibilitychange', () => this._onVisibilityRecheck());
         },
 
         /**
-         * Start fetching the {eventId: description} companion files for the
-         * given chunks. Failed fetches resolve to null (applyDescriptions
-         * ignores null maps).
-         * @param {string[]} chunks - chunk names, e.g. ['day1'] or ['remainder']
-         * @returns {Promise<Array<Object|null>>}
+         * DataLoader merged more events. Other dates become visible on the next
+         * interaction, so the current map and list stay put. The dates on screen
+         * are an outstanding request until all of their events are in, and so are
+         * the filters of a shared link and open search results, which descriptions
+         * can add to.
+         * @param {{described: boolean}} merged - whether loaded events got descriptions
          * @private
          */
-        _fetchChunkDescriptions(chunks) {
-            return Promise.all(chunks.map(c =>
-                this._loadDataFile(`${this.config.DATA_DIR}events.${c}.desc.json`).catch(() => null)
-            ));
+        _showMergedData({ described }) {
+            const searchNeedsIt = described && this.state.searchTerm.trim() && Sheet.isBrowseVisible();
+            if (this._applyLinkTags() || this._datesIncomplete || searchNeedsIt) this.filterAndDisplayEvents();
+            if (described) MarkerController.refreshOpenPopupContent();
         },
 
         /**
-         * Merge fetched description maps into loaded events.
-         * @param {Array<Object|null>} maps - results of _fetchChunkDescriptions
-         * @param {boolean} reindex - re-index touched events for search (Phase 1;
-         *   Phase 2 merges before its index build, so it passes false)
-         * @returns {boolean} true if any loaded event was updated
+         * The background refresh swapped in a new dataset: rebuild what was
+         * derived from the old one before anything renders.
          * @private
          */
-        _applyChunkDescriptions(maps, reindex) {
-            let changed = false;
-            for (const m of maps) {
-                if (DataManager.applyDescriptions(m, this.state, reindex)) changed = true;
-            }
-            return changed;
-        },
-
-        /**
-         * Fetch and merge the {eventId: description} companion files for the
-         * given chunks (descriptions are deferred off the marker-render path).
-         * @param {string[]} chunks - chunk names, e.g. ['day1'] or ['remainder']
-         * @param {boolean} reindex - re-index touched events for search
-         * @returns {Promise<boolean>} true if any loaded event was updated
-         * @private
-         */
-        async _loadChunkDescriptions(chunks, reindex) {
-            return this._applyChunkDescriptions(await this._fetchChunkDescriptions(chunks), reindex);
-        },
-
-        // ========================================
-        // OFFLINE CACHE + BACKGROUND REFRESH
-        // ========================================
-
-        /**
-         * Load one data file for the current render generation: from the
-         * DataCache snapshot in cache mode, from the network (with write-
-         * through into the cache) otherwise. A cache miss falls back to the
-         * network for that file — the background refresh reconciles shortly.
-         * @param {string} url - fetch path, e.g. 'data/events.day0.json'
-         * @returns {Promise<Object>} parsed JSON
-         * @private
-         */
-        async _loadDataFile(url) {
-            if (this.state.dataFromCache) {
-                const entry = await DataCache.read(url);
-                if (entry) return entry.data;
-                console.warn(`DataCache miss for ${url}; fetching from network.`);
-                return (await DataManager.fetchDataHashed(url, undefined, { cache: 'no-cache' })).data;
-            }
-            // A schema reset must not refill IndexedDB with stale HTTP-cached JSON.
-            // The cache stores the response bytes (a cheap copy), not the parsed data.
-            const { data, bytes, hash } = await DataManager.fetchDataHashed(url, undefined, { cache: 'no-cache' });
-            this._sessionHashes.set(url, hash);
-            this._cachePutPromises.push(DataCache.put(url, bytes, hash));
-            return data;
-        },
-
-        // Tail partitions share one venue payload to avoid repeated transfers.
-        _locationChunk(chunk) {
-            return /^remainder\d+$/.test(chunk) ? 'remainder' : chunk;
-        },
-
-        _dataChunks(manifest) {
-            const tail = Array.isArray(manifest?.remainderChunks)
-                ? manifest.remainderChunks : [this.config.REMAINDER_CHUNK];
-            return [...(manifest?.days || []).map((_, i) => `day${i}`), ...tail];
-        },
-
-        _chunksForDates(start, end = start) {
-            const days = this.state.manifest?.days || [];
-            const chunks = days.flatMap((day, i) => day >= start && day <= end ? [`day${i}`] : []);
-            const dayCount = Math.round((Date.parse(end) - Date.parse(start)) / 86400000) + 1;
-            if (chunks.length < dayCount || !days.length) {
-                chunks.push(...this._dataChunks(this.state.manifest).filter(c => c.startsWith('remainder')));
-            }
-            return chunks;
-        },
-
-        _selectedDateChunksReady() {
-            const dates = this.state.datePickerInstance?.selectedDates || [];
-            if (!dates.length) return true;
-            return this._chunksForDates(URLParams.formatDate(dates[0]), URLParams.formatDate(dates[1] || dates[0]))
-                .every(c => this.state.loadedChunks.has(c) || (c.startsWith('remainder') && this.state.loadedChunks.has('remainder')));
-        },
-
-        /** Every file required before the loaded snapshot may be used offline. */
-        _expectedSnapshotUrls() {
-            const urls = [
-                this.config.MANIFEST_URL,
-                this.config.TAG_CONFIG_URL,
-                this.config.TAG_HIERARCHY_URL,
-                this.config.ORGANIZERS_URL
-            ];
-            const chunks = this.state.loadedChunks.has('remainder')
-                ? [...(this.state.manifest.days || []).map((_, i) => `day${i}`), 'remainder']
-                : this._dataChunks(this.state.manifest);
-            for (const c of chunks) {
-                urls.push(`${this.config.DATA_DIR}events.${c}.json`);
-                urls.push(`${this.config.DATA_DIR}locations.${this._locationChunk(c)}.json`);
-                urls.push(`${this.config.DATA_DIR}events.${c}.desc.json`);
-            }
-            return [...new Set(urls)];
-        },
-
-        /**
-         * After a network-mode session has loaded everything (end of Phase 2),
-         * verify the cache actually holds every expected file and stamp the
-         * snapshot complete + record per-file hashes. If anything is missing
-         * (e.g. a desc fetch failed), the stamp is skipped and the next
-         * session simply loads from the network again — self-healing.
-         * @private
-         */
-        async _markSnapshotComplete() {
-            try {
-                await Promise.all(this._cachePutPromises);
-                const expected = this._expectedSnapshotUrls();
-                const present = await DataCache.hasKeys(expected);
-                const hashes = {};
-                for (const url of expected) {
-                    const hash = this._sessionHashes.get(url);
-                    if (!present.has(url) || !hash) return;
-                    hashes[url] = hash;
-                }
-                await DataCache.setMeta({
-                    complete: true,
-                    manifestDays: [...(this.state.manifest.days || [])],
-                    savedAt: Date.now(),
-                    hashes
-                });
-            } catch (error) {
-                console.warn('Could not finalize offline snapshot:', error);
-            }
-        },
-
-        /**
-         * Re-fetch the full dataset and, if anything changed, rebuild the app
-         * state on a detached staging object and swap it in — silently, with
-         * the user's filters/search/open popup preserved. All failures are
-         * swallowed (typically: offline). Runs at most once concurrently.
-         * @private
-         */
-        async _backgroundRefresh() {
-            if (this._refreshInFlight || this.state.isInitialLoad) return;
-            this._refreshInFlight = true;
-            this._lastRefreshCheck = Date.now();
-            try {
-                const fresh = await this._fetchFreshSnapshot();
-
-                // Skip-if-identical: content hashes (not Last-Modified — the
-                // pipeline re-uploads identical bytes) decide whether any
-                // reprocessing/re-render happens at all.
-                const meta = DataCache.getMeta();
-                const cachedHashes = (meta && meta.hashes) || {};
-                const freshUrls = [...fresh.files.keys()];
-                const unchanged = freshUrls.length === Object.keys(cachedHashes).length &&
-                    freshUrls.every(u => fresh.files.get(u).hash === cachedHashes[u]);
-                if (unchanged) {
-                    if (meta) DataCache.setMeta({ ...meta, savedAt: Date.now() });
-                    return;
-                }
-
-                await this._applyFreshSnapshot(fresh);
-                await this._persistFreshSnapshot(fresh);
-            } catch (error) {
-                console.warn('Background data refresh failed (will retry later):', error);
-            } finally {
-                this._refreshInFlight = false;
-            }
-        },
-
-        /**
-         * Collect every data file of the current server generation, downloading
-         * only what changed. Throws if ANY download fails: a partial snapshot is
-         * never applied.
-         *
-         * The published inventory (`query-manifest.json`: the SHA-256 of every
-         * data file, written by the uploader and by build.js) names the files
-         * whose bytes match the cached copy. Those are not downloaded: their
-         * entry carries the hash only, and _applyFreshSnapshot reads the bytes
-         * from IndexedDB if another file did change. So an unchanged refresh
-         * costs the inventory, the 158-byte manifest and tags.json (which the
-         * inventory doesn't list). Without this, every refresh re-downloaded all
-         * ~135 files: WebKit never revalidates them (0 of ~7,900 Safari/iOS data
-         * responses were a 304 in Dec 2026), so each one cost ~12.5 MB.
-         *
-         * The inventory is trusted only when its manifest.json hash matches the
-         * manifest just downloaded. Every export rewrites the manifest
-         * (`exportedAt`), so a stale inventory or a publish in progress shows up
-         * there, and the refresh then downloads every file as before.
-         * @returns {Promise<{manifest: Object, chunks: string[], files: Map}>}
-         * @private
-         */
-        async _fetchFreshSnapshot() {
-            const cfg = this.config;
-            const files = new Map();
-            const cachedHashes = DataCache.getMeta()?.hashes || {};
-            // EVERY download bypasses the 1-hour HTTP data cache: a same-day
-            // re-export changes the chunk files but NOT their URLs, so a plain
-            // fetch could hash stale HTTP-cache bytes. Files identical to the
-            // cached copy are not parsed (data stays undefined until
-            // _applyFreshSnapshot needs it). quiet: the refresh warns once on
-            // failure; the visitor never sees it, so nothing goes to the
-            // client error reporter.
-            const download = (url, knownHash) => DataManager.fetchDataHashed(
-                url, 30000, { cache: 'no-cache' }, knownHash, { quiet: true });
-
-            let inventory = null;
-            try {
-                const { data } = await download(cfg.INVENTORY_URL);
-                if (data && data.version === 1 && data.files && typeof data.files === 'object') inventory = data.files;
-            } catch (error) {
-                // A server answer (a 404 on a deployment without an inventory)
-                // means a full refresh; a network failure means try again later.
-                if (!error.status) throw error;
-            }
-            const sha = (url) => {
-                const name = url.startsWith(cfg.DATA_DIR) ? url.slice(cfg.DATA_DIR.length) : url;
-                return inventory && typeof inventory[name] === 'string' ? `sha256:${inventory[name]}` : null;
-            };
-
-            const manifestFile = await download(cfg.MANIFEST_URL);
-            files.set(cfg.MANIFEST_URL, manifestFile);
-            const manifest = manifestFile.data;
-            if (inventory && manifestFile.hash !== sha(cfg.MANIFEST_URL)) inventory = null;
-
-            const chunks = this._dataChunks(manifest);
-            const urls = [cfg.TAG_CONFIG_URL, cfg.TAG_HIERARCHY_URL, cfg.ORGANIZERS_URL];
-            for (const c of chunks) {
-                urls.push(`${cfg.DATA_DIR}events.${c}.json`);
-                urls.push(`${cfg.DATA_DIR}locations.${this._locationChunk(c)}.json`);
-                urls.push(`${cfg.DATA_DIR}events.${c}.desc.json`);
-            }
-            const unique = [...new Set(urls)];
-            const reusable = inventory ? unique.filter(u => sha(u) && sha(u) === cachedHashes[u]) : [];
-            const present = reusable.length ? await DataCache.hasKeys(reusable) : new Set();
-            for (const url of present) {
-                files.set(url, { data: undefined, bytes: undefined, hash: cachedHashes[url], unchanged: true });
-            }
-
-            // Four downloads at a time, like Phase 2: a refresh that wakes on a
-            // flaky connection doesn't queue ~135 requests behind each other
-            // (each with its own stall timer), and stops at the first failure.
-            const queue = unique.filter(u => !files.has(u));
-            let failure = null;
-            const worker = async () => {
-                while (queue.length && !failure) {
-                    const url = queue.shift();
-                    try {
-                        files.set(url, await download(url, cachedHashes[url]));
-                    } catch (error) {
-                        failure = failure || error;
-                    }
-                }
-            };
-            await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker));
-            if (failure) throw failure;
-            return { manifest: manifest || { days: [] }, chunks, files };
-        },
-
-        /**
-         * Rebuild the full app dataset from a fresh snapshot on a detached
-         * staging object (reusing the standard processing pipeline — every
-         * DataManager processor takes `state` as an explicit parameter), then
-         * atomically swap it into the live state and re-render.
-         * @param {{manifest: Object, chunks: string[], files: Map}} fresh
-         * @private
-         */
-        async _applyFreshSnapshot(fresh) {
-            const cfg = this.config;
-            // Files identical to the cached copy arrived unparsed, and files the
-            // inventory showed unchanged weren't downloaded at all (their bytes
-            // are in IndexedDB); parse them one per task (a single loop would be
-            // one multi-second task).
-            for (const [url, file] of fresh.files) {
-                if (file.data !== undefined) continue;
-                if (!file.bytes) {
-                    const entry = await DataCache.get(url);
-                    if (entry && entry.bytes) {
-                        file.bytes = entry.bytes;
-                    } else {
-                        // The record went missing since the hash check: download it.
-                        Object.assign(file, await DataManager.fetchDataHashed(
-                            url, 30000, { cache: 'no-cache' }, undefined, { quiet: true }));
-                        if (file.data !== undefined) continue;
-                    }
-                }
-                file.data = DataCache.parseBytes(file.bytes);
-                await new Promise(resolve => setTimeout(resolve, 0));
-            }
-            const get = (url) => (fresh.files.get(url) || {}).data;
-
-            const tagConfig = get(cfg.TAG_CONFIG_URL) || {};
-            const tagHierarchy = get(cfg.TAG_HIERARCHY_URL);
-            const organizersById = get(cfg.ORGANIZERS_URL) || {};
-            const hierarchyMaps = DataManager.buildTagHierarchyMaps(tagHierarchy || { tags: [], keywords: [] });
-
-            const allEventData = [];
-            const allLocationData = [];
-            for (const c of fresh.chunks) {
-                allEventData.push(...(get(`${cfg.DATA_DIR}events.${c}.json`) || []));
-            }
-            for (const c of new Set(fresh.chunks.map(c => this._locationChunk(c)))) {
-                allLocationData.push(...(get(`${cfg.DATA_DIR}locations.${c}.json`) || []));
-            }
-
-            const staging = {
-                tagConfig,
-                geotagsSet: new Set((tagConfig.geotags || []).map(tag => tag.toLowerCase())),
-                organizersById,
-                hierarchyTagsSet: hierarchyMaps.hierarchyTagsSet,
-                tagDescendantsOf: hierarchyMaps.descendantsOf,
-                tagParentsOf: hierarchyMaps.parentsOf,
-                tagChildrenOf: hierarchyMaps.childrenOf,
-                tagEmojiMap: hierarchyMaps.tagEmojiMap,
-                tagIconMap: hierarchyMaps.tagIconMap,
-                tagSearchTerms: hierarchyMaps.tagSearchTerms,
-                formats: hierarchyMaps.formats,
-                formatOnlyTags: hierarchyMaps.formatOnlyTags,
-                neighborhoodTags: new Set([...hierarchyMaps.neighborhoodTags, ...(tagConfig.geotags || []).filter(tag => hierarchyMaps.hierarchyTagsSet.has(tag))]),
-                tagRedirects: hierarchyMaps.tagRedirects
-            };
-            // Organizer emojis render like tag emojis (mirrors _loadInitialData).
-            for (const [id, org] of Object.entries(organizersById)) {
-                const orgTag = Utils.makeOrganizerTag(id);
-                if (orgTag && org && org.emoji) staging.tagEmojiMap[orgTag] = org.emoji;
-                if (orgTag && org?.icon_id) staging.tagIconMap[orgTag] = org.icon_id;
-            }
-
-            // Empty initial pass initializes the location/event shells through
-            // the same code path the live load uses; the full dataset then
-            // merges with the standard chunked (main-thread-yielding) pipeline.
-            DataManager.processInitialData([], [], staging, cfg);
-            await DataManager.processFullDataAsync(allEventData, allLocationData, staging, cfg);
-            for (const c of fresh.chunks) {
-                DataManager.applyDescriptions(get(`${cfg.DATA_DIR}events.${c}.desc.json`), staging, false);
-            }
-            await DataManager.calculateTagStatsAsync(staging, cfg);
-            await DataManager.buildSearchIndexAsync(staging);
-
-            this._swapRefreshedState(staging, fresh);
-            this._dataViewPending = true;
-        },
-
-        /** Clear+refill an object in place (identity preserved). @private */
-        _refillObject(target, source) {
-            for (const key of Object.keys(target)) delete target[key];
-            Object.assign(target, source);
-        },
-
-        /** Clear+refill a Set in place (identity preserved). @private */
-        _refillSet(target, source) {
-            target.clear();
-            for (const value of source) target.add(value);
-        },
-
-        /**
-         * Atomically point the live state at the staged dataset. Synchronous
-         * (<1 ms) so no interaction can observe a half-swapped state.
-         *
-         * CRITICAL: FilterPanelUI.init / PopupContentBuilder.init /
-         * TagColorManager.init captured REFERENCES to the hierarchy maps and
-         * Sets — those must be refilled IN PLACE, never reassigned. Everything
-         * else is read live through the shared appState reference.
-         * @private
-         */
-        _swapRefreshedState(staging, fresh) {
-            const s = this.state;
-            s.formats = staging.formats;
-            s.formatOnlyTags = staging.formatOnlyTags;
-            s.tagRedirects = staging.tagRedirects;
-            FormatColors.configure(s.formats);
-            FormatSelector.configure(s.formats);
-            DiscoveryRanking.migrateTagAliases(s.tagRedirects);
-
-            // In-place refills (references captured by UI modules at init)
-            this._refillObject(s.tagDescendantsOf, staging.tagDescendantsOf);
-            this._refillObject(s.tagParentsOf, staging.tagParentsOf);
-            this._refillObject(s.tagChildrenOf, staging.tagChildrenOf);
-            this._refillObject(s.tagEmojiMap, staging.tagEmojiMap);
-            this._refillObject(s.tagIconMap, staging.tagIconMap);
-            this._refillObject(s.tagSearchTerms, staging.tagSearchTerms);
-            this._refillSet(s.hierarchyTagsSet, staging.hierarchyTagsSet);
-            this._refillSet(s.structuralFormatTags, staging.structuralFormatTags);
-            this._refillSet(s.geotagsSet, staging.geotagsSet);
-            this._refillSet(s.neighborhoodTags, staging.neighborhoodTags);
-            NeighborhoodSelector.configure(s.tagChildrenOf, s.neighborhoodTags);
-
-            // Straight reassignments (read live via appState)
-            s.manifest = fresh.manifest;
-            s.loadedChunks = new Set(fresh.chunks);
-            s.tagConfig = staging.tagConfig;
-            s.organizersById = staging.organizersById;
-            s.allEvents = staging.allEvents;
-            s.eventsById = staging.eventsById;
-            s.rawLocations = staging.rawLocations;
-            s._rawLocationSeen = staging._rawLocationSeen;
-            s.coordOffsetByVenue = staging.coordOffsetByVenue;
-            s.locationsByLatLng = staging.locationsByLatLng;
-            s.tagColors = staging.tagColors;
-            s.tagFrequencies = staging.tagFrequencies;
-            s.allAvailableTags = staging.allAvailableTags;
-            s.searchableTagsForEmptyTerm = staging.searchableTagsForEmptyTerm;
-            s.searchIndex = staging.searchIndex;
-
-            // Organizer pseudo-tag display names live in a Utils-level registry.
-            Utils.registerOrganizers(s.organizersById);
-
-            // Viewport aggregates were computed against the old dataset.
+        _useReplacedData() {
+            FormatColors.configure(this.state.formats);
+            FormatSelector.configure(this.state.formats, this.state.formatLabels);
+            NeighborhoodSelector.configure(this.state.tagChildrenOf, this.state.neighborhoodTags);
+            // Viewport aggregates and labels were computed against the old dataset.
             this._viewportCache = null;
-            DiscoveryRanking.migratePlaces(staging.rawLocations);
-        },
-
-        /**
-         * Persist an applied fresh snapshot into the DataCache: one file's
-         * bytes per transaction with yields between, then the completeness meta.
-         * @private
-         */
-        async _persistFreshSnapshot(fresh) {
-            const hashes = {};
-            const cachedHashes = DataCache.getMeta()?.hashes || {};
-            for (const [url, file] of fresh.files) {
-                // The stored record already holds these exact bytes.
-                if (cachedHashes[url] === file.hash) {
-                    hashes[url] = file.hash;
-                    continue;
-                }
-                const ok = await DataCache.put(url, file.bytes, file.hash);
-                if (!ok) return; // cache broken/full — snapshot stays incomplete
-                hashes[url] = file.hash;
-                await new Promise(resolve => setTimeout(resolve, 0));
-            }
-            await DataCache.setMeta({
-                complete: true,
-                manifestDays: [...(fresh.manifest.days || [])],
-                savedAt: Date.now(),
-                hashes
-            });
+            MarkerController.invalidateLabels();
+            this._showDataDate();
+            this._showLoadStatus('done');
         },
 
         /**
          * visibilitychange handler for long-lived sessions (the WebView apps
-         * stay resident for days). Crossing midnight invalidates the whole
-         * fixed-at-load date pipeline (config.START_DATE, chunk selection) —
-         * reload outright. Otherwise revalidate data at most hourly.
+         * stay resident for days). Crossing midnight, or the end of the night,
+         * invalidates the whole fixed-at-load date pipeline (config.START_DATE, chunk selection) —
+         * reload, keeping the view and filters. Otherwise revalidate data at
+         * most hourly.
          * @private
          */
         _onVisibilityRecheck() {
             if (document.visibilityState !== 'visible' || this.state.isInitialLoad) return;
-            if (this.state.todayStr && Utils.getTodayInZone() !== this.state.todayStr) {
-                window.location.reload();
+            if (this.state.todayStr && (Utils.getTodayInZone() !== this.state.todayStr
+                || Utils.calendarDayIndex(this.config.START_DATE) !== Utils.nightDayInZone(new Date()))) {
+                try {
+                    // Dates that are over fall back to today, see UIManager.initDatePicker.
+                    window.location.replace(this._currentViewUrl());
+                } catch (error) {
+                    window.location.reload();
+                }
                 return;
+            }
+            // Leave out what ended while the tab was away, and rank what is next first.
+            const STALE_TODAY_MS = 15 * 60 * 1000;
+            if (Date.now() - this._datesFilteredAt > STALE_TODAY_MS
+                && Utils.calendarDayIndex(this.state.datePickerInstance.selectedDates[0]) <= Utils.dayIndexInZone(new Date())) {
+                MarkerController.invalidateLabels();
+                ListView.rankAgain();
+                this.updateFilteredEventList();
             }
             const REFRESH_CHECK_INTERVAL_MS = 60 * 60 * 1000;
             // A tab that becomes visible again is often a laptop waking up, whose
@@ -1300,10 +718,10 @@ document.addEventListener('DOMContentLoaded', () => {
             // seconds, and skip it if the tab is hidden again by then: the next
             // visibilitychange will try again.
             const REFRESH_AFTER_VISIBLE_MS = 5000;
-            if (Date.now() - (this._lastRefreshCheck || 0) > REFRESH_CHECK_INTERVAL_MS) {
+            if (Date.now() - (DataLoader.lastRefreshCheck || 0) > REFRESH_CHECK_INTERVAL_MS) {
                 clearTimeout(this._visibleRefreshTimer);
                 this._visibleRefreshTimer = setTimeout(() => {
-                    if (document.visibilityState === 'visible') this._backgroundRefresh();
+                    if (document.visibilityState === 'visible') DataLoader.backgroundRefresh();
                 }, REFRESH_AFTER_VISIBLE_MS);
                 if ('serviceWorker' in navigator) {
                     navigator.serviceWorker.getRegistration()
@@ -1380,8 +798,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const run = () => {
                 const previousTerm = this.state.searchTerm;
                 this.state.searchTerm = term;
+                if (term !== previousTerm) this._updateListLabel();
 
-                if (this._dataViewPending) {
+                if (DataLoader.viewPending) {
                     this.filterAndDisplayEvents();
                     return;
                 }
@@ -1401,6 +820,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 FilterPanelUI.render(results, term, this.state.debugMode);
+                this._updateListLabel(); // an open list counts what it has just drawn
 
                 if (term !== previousTerm && this.state.currentFilteredLocations) {
                     const locationsToDisplay = this._applySearchTermFilter(this.state.currentFilteredLocations);
@@ -1464,7 +884,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     // range (start, start) so filtering applies on the first click.
                     const startDate = selectedDates[0];
                     const endDate = selectedDates.length >= 2 ? selectedDates[1] : selectedDates[0];
-                    this.state.allEventsFilteredByDate = FilterManager.filterEventsByDateRange(startDate, endDate);
+                    this.state.allEventsFilteredByDate = FilterManager.filterEventsByDateRange(startDate, endDate,
+                        TimeSelector.hasHours() ? TimeSelector : null, TimeSelector.showsOver());
+                    this._datesFilteredAt = Date.now();
                     const events = this.state.allEventsFilteredByDate.filter(FormatSelector.matches)
                         .filter(event => NeighborhoodSelector.matches(event, this.state.locationsByLatLng[event.locationKey]));
 
@@ -1592,7 +1014,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // `load` event. (Labels render locally via TinySDF from the Inter
             // webfont — there are no glyph PBF downloads to wait on — but the
             // full `load` still trails tile availability.)
-            this.state.mapLoadPromise = new Promise((resolve) => {
+            this.state.mapLoadPromise = new Promise((resolve, reject) => {
                 const map = this.state.map;
                 let resolved = false;
 
@@ -1636,6 +1058,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 // edge cases (e.g. no tiles for the viewport, or sourcedata
                 // already fired before this handler attached).
                 map.on('load', onReady);
+
+                // Without its style the map never loads. Tiles that fail are not
+                // fatal: the map then loads without them.
+                map.on('error', ({ error }) => {
+                    if (!resolved && !map.isStyleLoaded() && /map-style/.test(error?.url || '')) reject(error);
+                });
             });
 
             // Handle popup open events (custom event fired by MapManager or Sheet)
@@ -1650,6 +1078,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     // fit-pan must re-run (instantly) or the popup reopens
                     // cut off. Capture the flag now — it may clear before rAF.
                     const restoring = HistoryManager.isRestoring();
+                    if (!restoring) {
+                        Motion.openPopup(popup);
+                        Motion.ping(locationKey);
+                    }
                     if (!popup && Utils.isMobileLayout()) {
                         // Bottom sheet (mobile) — pan marker to visible area above the sheet
                         requestAnimationFrame(() => {
@@ -1702,7 +1134,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // ready. Skip during init — the explicit filterAndDisplayEvents()
                 // at the end of init() performs the first render.
                 if (this.state.isInitialLoad) return;
-                if (this._dataViewPending) {
+                if (DataLoader.viewPending) {
                     this.filterAndDisplayEvents();
                     return;
                 }
@@ -1797,8 +1229,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 tagEmojiMap: this.state.tagEmojiMap,
                 initialGlobalFrequencies: this.state.tagFrequencies,
                 resultsContainerDOM: this.elements.resultsContainer,
-                onFilterChangeCallback: () => {
-                    this._requestFilterUpdate();
+                onFilterChangeCallback: (datesChanged = false) => {
+                    if (datesChanged) UIManager.syncTimes();
+                    this._requestFilterUpdate(datesChanged);
                     HistoryManager.push();
                 },
                 onSearchResultClick: (result) => this.handleSearchResultClick(result),
@@ -1812,7 +1245,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     unassignColorFromTag: (tag) => TagColorManager.unassignColorFromTag(tag)
                 }
             });
-            FilterPanelUI.setAppProviders({ getSelectedLocationKey: () => this.state.selectedLocationKey });
+            // Moves the map to where these events are, beside or above the open sheet
+            const showOnMap = events => ViewportManager.fitToLocations(this.state.map, [...new Set(events.map(e => e.locationKey))],
+                !Sheet.isOpen() ? {} : Utils.isMobileLayout() ? { bottom: window.innerHeight * Sheet.SNAP_PEEK } : { left: document.getElementById('sheet').offsetWidth });
+            FilterPanelUI.setAppProviders({
+                getSelectedLocationKey: () => this.state.selectedLocationKey,
+                getEvent: id => this.state.eventsById[id],
+                getLocation: key => this.state.locationsByLatLng[key],
+                getMissingParts: () => DataLoader.missingParts(),
+                showOnMap
+            });
             FilterPanelUI.render([]); // Render with empty results initially
 
             // Initialize PopupContentBuilder for creating marker popups
@@ -1828,11 +1270,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Only events within the current map window (re-filtered on every
                 // pan via updateVisibleItems), sorted by distance + capped in render.
                 getMatchingEvents: () => this.state.currentlyVisibleMatchingEvents,
+                getAllMatchingEvents: () => this.state.currentlyMatchingEvents,
+                showOnMap,
+                // The button says which hours; that these go too, it does not
+                getNote: () => TimeSelector.hasHours() && !FomoQueries.active()
+                    ? { text: 'Multi-day events without listed hours are hidden.', label: 'Show any time', action: TimeSelector.showAny } : null,
                 getLocationInfo: (key) => this.state.locationsByLatLng[key],
                 getLocationDistances: () => this.state.locationDistances,
                 getVisibleCenter: () => this.state.visibleCenter || ViewportManager.getVisibleCenter(),
-                getContainer: () => document.getElementById('results-container')
+                getContainer: () => document.getElementById('results-container'),
+                getAreaName: (key) => NeighborhoodSelector.smallestArea(this.state.locationsByLatLng[key]?.tags),
+                getDays: () => UIManager.getDays()
             });
+            const TIMES_MS = 30 * 1000;
+            setInterval(() => {
+                if (document.visibilityState !== 'visible') return;
+                ListView.refreshTimes();
+                PopupContentBuilder.refreshTimes();
+            }, TIMES_MS);
 
             // The sheet hosting the list view / search results. Whenever its
             // browse content newly becomes visible (open / snap up / detail
@@ -1840,8 +1295,12 @@ document.addEventListener('DOMContentLoaded', () => {
             // view populates.
             if (typeof Sheet !== 'undefined') {
                 Sheet.init({
-                    onToggle: (open) => {
-                        if (open) FilterPanelUI.rerender();
+                    onToggle: (open, { opened } = {}) => {
+                        // Events may have come after the last render
+                        if (open && DataLoader.viewPending) this.filterAndDisplayEvents();
+                        else if (open) FilterPanelUI.rerender();
+                        this._updateListLabel();
+                        if (opened) Motion.revealRows(document.getElementById('results-container'));
                         setTimeout(() => MapManager.refreshPromotedMarkers(), 300);
                     }
                 });
@@ -1849,46 +1308,17 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Filter locations by the current search term
-         * Returns only locations where the location name or any event matches
+         * Keep the locations whose venue or one of whose events the search finds
          * @memberof App
-         * @param {Object} filteredLocations - Locations grouped by key with event arrays
+         * @param {Object} filteredLocations - Locations with events after tag/date filtering
          * @returns {Object} Filtered locations matching the search term
          * @private
          */
         _applySearchTermFilter(filteredLocations) {
-            const searchTerm = this.state.searchTerm;
-            if (!searchTerm || searchTerm.trim().length === 0) {
-                return filteredLocations;
-            }
-
-            const normalizedTerm = Utils.normalizeForSearch(searchTerm);
-            if (!normalizedTerm) return filteredLocations;
-
-            const searchIndex = this.state.searchIndex;
-            const filtered = {};
-
-            for (const locationKey in filteredLocations) {
-                // Check if location name matches
-                const locationText = searchIndex?.locations?.get(locationKey) || '';
-                if (locationText.includes(normalizedTerm)) {
-                    filtered[locationKey] = filteredLocations[locationKey];
-                    continue;
-                }
-
-                // Check if any event at this location matches
-                const events = filteredLocations[locationKey];
-                const hasMatchingEvent = events.some(event => {
-                    const eventText = searchIndex?.events?.get(event.id) || '';
-                    return eventText.includes(normalizedTerm);
-                });
-
-                if (hasMatchingEvent) {
-                    filtered[locationKey] = filteredLocations[locationKey];
-                }
-            }
-
-            return filtered;
+            const matches = SearchManager.matcher(this.state.searchTerm);
+            if (!matches) return filteredLocations;
+            return Object.fromEntries(Object.entries(filteredLocations)
+                .filter(([key, events]) => matches.location(key) || events.some(matches.event)));
         },
 
         /**
@@ -1900,6 +1330,7 @@ document.addEventListener('DOMContentLoaded', () => {
         _requestFilterUpdate(datesChanged = false) {
             FomoQueries.invalidate();
             PopupContentBuilder.syncFormatChips();
+            this._updateClearButton();
             this._pendingDateUpdate = this._pendingDateUpdate || datesChanged;
             if (this._filterUpdateQueued) return;
             this._filterUpdateQueued = true;
@@ -1917,7 +1348,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 } finally {
                     if (status) status.hidden = true;
                 }
+                SearchController.announceFilterResult(this._countText());
             }, 0));
+        },
+
+        /** Show the Clear button while a filter other than the dates is on. */
+        _updateClearButton() {
+            const button = document.getElementById('clear-filters-btn');
+            if (button) button.hidden = !FilterPanelUI.hasActiveFilters();
         },
 
         filterAndDisplayEvents(options = {}) {
@@ -1972,13 +1410,13 @@ document.addEventListener('DOMContentLoaded', () => {
          * @private
          */
         *_filterAndDisplaySteps(options = {}) {
-            if (!this._selectedDateChunksReady()) {
-                this._waitingForDateChunks = true;
-                return;
-            }
-            this._waitingForDateChunks = false;
-            if (this._dataViewPending) {
-                this._dataViewPending = false;
+            // Show the events of these dates that are loaded; each later merge
+            // renders again until all of them are.
+            this._datesIncomplete = !DataLoader.selectedDatesReady();
+            if (DataLoader.viewPending) {
+                DataLoader.viewPending = false;
+                // Labels are cached by filters and dates, not by data.
+                MarkerController.invalidateLabels();
                 this.updateFilteredEventList({ skipDisplay: true });
                 FilterPanelUI.refreshAvailableTags({
                     allAvailableTags: this.state.allAvailableTags,
@@ -2005,6 +1443,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const currentTagStates = FilterPanelUI.getTagStates();
+            this._updateClearButton();
 
             // Facet counts use dates + every other facet, across the whole map:
             // Tags counts honour the Venues selection and vice versa, since the
@@ -2134,6 +1573,23 @@ document.addEventListener('DOMContentLoaded', () => {
             this.state.currentlyVisibleMatchingEvents = viewportResults.visibleEvents;
             this.state.currentlyVisibleMatchingLocationKeys = viewportResults.visibleLocationKeys;
             this.state.visibleTagFrequencies = viewportResults.visibleTagFrequencies;
+            this._updateListLabel();
+        },
+
+        /** Say on the button that opens the list, and in the headline, what is in it. */
+        _updateListLabel() {
+            const text = this._countText();
+            Sheet.setListLabel(this.state.searchTerm.trim() ? 'Search results' : text);
+            Headline.update(text);
+        },
+
+        /** "353 events", or how many are elsewhere when the map shows none. */
+        _countText() {
+            // An open list leaves out what it covers itself
+            const inView = (Sheet.isBrowseVisible() && ListView.total()) || ListView.count();
+            const count = inView || ListView.count(this.state.currentlyMatchingEvents);
+            if (!count) return 'No events';
+            return `${count.toLocaleString('en-US')} ${count === 1 ? 'event' : 'events'}${inView ? '' : ' elsewhere'}`;
         },
 
         /**
@@ -2150,45 +1606,40 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Generate a shareable URL with current map state and share or copy it
+         * A link to the current map view, dates and filters
+         * @returns {string}
+         * @private
+         */
+        _currentViewUrl() {
+            // Get current visible center (accounting for filter panel) and zoom
+            const center = ViewportManager.calculateVisibleCenter(this.state.map) || this.state.map.getCenter();
+            const { selectedTags, requiredTags, forbiddenTags } = Utils.partitionTagStates(FilterPanelUI.getTagStates());
+            const params = {
+                lat: center.lat,
+                lng: center.lng,
+                zoom: this.state.map.getZoom(),
+                tags: selectedTags,
+                requiredTags,
+                excludedTags: forbiddenTags,
+                formats: FormatSelector.selection(),
+                neighborhoods: NeighborhoodSelector.selection(),
+                time: TimeSelector.linkValue()
+            };
+            const selectedDates = this.state.datePickerInstance?.selectedDates || [];
+            if (selectedDates.length >= 2) {
+                params.start = selectedDates[0];
+                params.end = selectedDates[1];
+            }
+            return FomoQueries.shareUrl() || URLParams.generateShareUrl(params);
+        },
+
+        /**
+         * Share or copy a link to the current view
          */
         shareCurrentView() {
             try {
-                // Get current visible center (accounting for filter panel) and zoom
-                const center = ViewportManager.calculateVisibleCenter(this.state.map) || this.state.map.getCenter();
-                const zoom = this.state.map.getZoom();
-
-                // Get current date range
-                const selectedDates = this.state.datePickerInstance?.selectedDates || [];
-
-                // Get selected tags
-                const { selectedTags } = Utils.partitionTagStates(FilterPanelUI.getTagStates());
-
-                // Build URL parameters
-                const params = {
-                    lat: center.lat,
-                    lng: center.lng,
-                    zoom: zoom
-                };
-
-                if (selectedDates.length >= 2) {
-                    params.start = selectedDates[0];
-                    params.end = selectedDates[1];
-                }
-
-                if (selectedTags.length > 0) {
-                    params.tags = selectedTags;
-                }
-
-                params.formats = FormatSelector.selection();
-                params.neighborhoods = NeighborhoodSelector.selection();
-
-                // Generate the shareable URL using URLParams module
-                const shareUrl = FomoQueries.shareUrl() || URLParams.generateShareUrl(params);
-
                 // Share sheet on phones, clipboard elsewhere
-                ShareLink.share({ url: shareUrl, title: document.title });
-
+                ShareLink.share({ url: this._currentViewUrl(), title: document.title });
             } catch (error) {
                 console.error('Error generating share URL:', error);
                 ToastNotifier.showToast('Failed to generate share link', 'error', 3000);

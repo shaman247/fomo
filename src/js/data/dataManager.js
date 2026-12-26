@@ -21,9 +21,9 @@ const DataManager = (() => {
     // Phones drop connections mid-load. Safari reports "TypeError: Load failed"
     // from fetch(), or from response.text() when the body is cut off, and a load
     // interrupted by switching away from the page fails the same way. Network
-    // failures and timeouts (not HTTP errors) are retried after these pauses,
-    // each once the page is visible again, and each retry doubles the timeout so
-    // a slow connection can finish a large chunk.
+    // failures, timeouts and server errors (5xx, 429) are retried after these
+    // pauses, each once the page is visible again, and each retry doubles the
+    // timeout so a slow connection can finish a large chunk.
     const RETRY_DELAYS_MS = [500, 1500];
 
     function _whenVisible() {
@@ -36,6 +36,11 @@ const DataManager = (() => {
             };
             document.addEventListener('visibilitychange', onChange);
         });
+    }
+
+    async function _beforeRetry(attempt) {
+        await _whenVisible();
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
     }
 
     /**
@@ -86,8 +91,7 @@ const DataManager = (() => {
                 if (response.ok) return await _readBody(response, restartTimer);
             } catch (error) {
                 if (attempt < RETRY_DELAYS_MS.length) {
-                    await _whenVisible();
-                    await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+                    await _beforeRetry(attempt);
                     continue;
                 }
                 if (error.name === 'AbortError') {
@@ -101,7 +105,12 @@ const DataManager = (() => {
                 clearTimeout(timeoutId);
             }
 
-            // HTTP errors are answers from the server, not dropped connections: no retry.
+            // An overloaded server may answer the next request.
+            if ((response.status >= 500 || response.status === 429) && attempt < RETRY_DELAYS_MS.length) {
+                await _beforeRetry(attempt);
+                continue;
+            }
+            // Other HTTP errors are answers from the server, not dropped connections: no retry.
             // `status` tells callers an answer arrived (e.g. a 404 for an optional file).
             const httpError = message => Object.assign(new Error(message), { status: response.status });
             if (response.status === 404) {
@@ -581,7 +590,7 @@ const DataManager = (() => {
         _fpSpan('fp:p2:stage:locationsIndex');
         await _yieldToMain();
 
-        const eventsById = {};
+        const eventsById = Object.create(null);
         await _forEachYielding(oldEvents, event => { eventsById[event.id] = event; });
         await _forEachYielding(newEvents, event => {
             placeEvent(event, venues.get(eventVenueKey(event)));
@@ -740,7 +749,7 @@ const DataManager = (() => {
      * @param {Object} state - Application state
      */
     function rebuildEventLookups(state) {
-        state.eventsById = {};
+        state.eventsById = Object.create(null);
         appendToEventLookups(state, state.allEvents);
     }
 
@@ -750,7 +759,7 @@ const DataManager = (() => {
      * eventsById in stageAndPublishEvents instead.
      */
     function appendToEventLookups(state, eventsToAdd) {
-        if (!state.eventsById) state.eventsById = {};
+        if (!state.eventsById) state.eventsById = Object.create(null);
         for (const event of eventsToAdd) {
             state.eventsById[event.id] = event;
         }
@@ -801,8 +810,7 @@ const DataManager = (() => {
             normalizedTags: new Map(),
             locations: new Map(),
             tags: new Map(),
-            organizers: new Map(),
-            eventDisplayNames: new Map()
+            organizers: new Map()
         };
     }
 
@@ -823,9 +831,6 @@ const DataManager = (() => {
         const normalizedText = [...names, ...searchableFields.map(Utils.normalizeForSearch), ...tagTerms].join(' ');
         state.searchIndex.events.set(event.id, normalizedText);
         state.searchIndex.eventNames.set(event.id, names);
-        const nameToDisplay = Utils.getDisplayName(event);
-        const formatted = Utils.formatAndSanitize(nameToDisplay).replace(/<\/?em>/g, '');
-        state.searchIndex.eventDisplayNames.set(event.id, formatted);
     }
 
     function _indexLocation(state, key, location) {
@@ -1026,7 +1031,7 @@ const DataManager = (() => {
         });
 
         return { childrenOf, parentsOf, descendantsOf, hierarchyTagsSet, tagEmojiMap, tagSearchTerms,
-            formats: data.formats || {}, formatOnlyTags: new Set(data.format_only_tags || []),
+            formats: data.formats || {}, formatLabels: data.format_labels || {}, formatOnlyTags: new Set(data.format_only_tags || []),
             tagRedirects: data.tag_redirects || {},
             neighborhoodTags: new Set(['Neighborhood', 'venue:Neighborhood', ...(descendantsOf.Neighborhood || []), ...(descendantsOf['venue:Neighborhood'] || [])]),
             tagIconMap: { ...(data.icon_ids || {}) } };

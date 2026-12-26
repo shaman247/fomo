@@ -10,6 +10,9 @@
  */
 
 :root {
+    /* What the browser draws itself (select lists, scrollbars, input buttons) */
+    color-scheme: dark;
+
     /* === Typography === */
     --font-family: Inter, sans-serif;
     /* Display face for headers, chips, and menu items. Resolves to the body
@@ -17,16 +20,17 @@
     --font-display: var(--font-family);
 
     /* === Corner Radii === */
-    /* Shared corner radii */
-    --radius-modal: 22px;      /* Modals, the filter panel container */
-    --radius-pill: 16px;       /* Pill controls: logo, inputs, chips */
-    --radius-control: 14px;    /* Map zoom/nav control group */
-    --radius-pill-sm: 12px;    /* Small pills (keyword tags) */
-    --radius-card: 10px;       /* Cards, popups, content wells */
-    --radius-btn-lg: 8px;      /* Larger buttons */
-    --radius-btn: 6px;         /* Small buttons */
-    --radius-xs: 5px;          /* Micro chrome (close buttons, calendar) */
-    --radius-round: 999px;     /* Fully-rounded lozenges */
+    /* Nearly square, as on a printed poster */
+    --radius-modal: 8px;       /* Modals */
+    --radius-card: 7px;        /* Popups, content wells */
+    --radius-menu: 6px;        /* What drops down */
+    --radius-pill: 5px;        /* Controls: logo, search box, filters, chips */
+    --radius-control: 5px;     /* Map control group */
+    --radius-btn-lg: 5px;      /* Larger buttons, list rows */
+    --radius-round: 5px;
+    --radius-xs: 5px;          /* Close buttons, calendar */
+    --radius-pill-sm: 4px;     /* Small pills (keyword tags) */
+    --radius-btn: 4px;         /* Small buttons */
 
     /* === Base Colors (Dark Theme) === */
     /* Background layers - from darkest to lightest */
@@ -42,56 +46,74 @@
     /* Accent colors - for interactive elements and highlights */
     --accent-color: #74b3a5;      /* Primary accent (teal green) */
     --accent-hover: #bcf4e8;      /* Hover state for accent elements */
+    /* The accent as text, small icons and focus rings on the backgrounds above. Same color
+       here; the light theme needs a darker one to be readable. */
+    --accent-text: var(--accent-color);
+    --accent-text-hover: var(--accent-hover);
     --secondary-accent-color: #e693e2;  /* Secondary accent (pink) */
     --secondary-accent-hover: #ffaaf5;  /* Hover state for secondary accent */
+    /* On now, or about to start. Nothing else uses it. */
+    --live-text: #ffb52e;
 
     /* Borders and dividers */
     --border-color: #666;
-    --secondary-border-color: #555;
 
     /* Special purpose colors */
     --attribution-bg: rgba(0, 0, 0, 0.7);
-    --reset-text-shadow: 1px 1px 2px black;
     --map-bg: #111;
-    --marker-stroke: #666;
+
+    /* === Paper === */
+    /* What is colored is flat paper with dark ink on it, in both themes. One for each family
+       of formats; FormatColors has the same ones, and a test compares them. Each filter has
+       one, too (filter-panel.css). */
+    --paper-performance: #f98d78;
+    --paper-social: #f093c9;
+    --paper-participatory: #f4cd4b;
+    --paper-outing: #80d58d;
+    --paper-browsable: #69cee6;
+    --paper-gathering: #a1aff4;
+    --paper-other: #c0b29c;
+    --ink: #141310;
+    /* What is on is printed the other way round: its paper as lettering on this, not white on black */
+    --ink-block: #26241f;
+
+    /* Menus: the app's own surface, a step away from what they lie on */
+    --menu-bg: color-mix(in oklab, var(--secondary-bg), #fff 7%);
+    --menu-tint: rgba(255, 255, 255, 0.1);   /* a row under the mouse */
+    --menu-box: rgba(255, 255, 255, 0.2);    /* an empty checkbox */
+    --menu-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
 
     /* === Tag Button Colors === */
-    --tag-required-glow: white;       /* Glow effect for required tags */
 
     /* === Popup Detail Colors === */
     /* Details/summary elements use distinct colors for open/closed states */
-    --summary-closed: #c8535b;        /* Closed details (red) */
+    --summary-closed: #c8535b;        /* Closed details (red); config/event-icons/viewer uses it */
     --summary-open: #f1c160;          /* Open details (yellow) */
-    --summary-closed-hover: #ff858b;  /* Hover state for closed */
     --summary-open-hover: #fff2a7;    /* Hover state for open */
 
     /* === Calendar Colors === */
     /* Flatpickr date picker text colors */
     --calendar-day-hover-text: #fff;
-    --calendar-day-selected-text: #fff;
+    --calendar-day-selected-text: #111;  /* on --accent-color, in both themes */
     --calendar-day-today-hover-text: #fff;
+
+    /* === Motion === */
+    /* Quick to leave, slow to settle: what answers a press or opens */
+    --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
 
     /* === Z-Index Layers === */
     /* Stacking order from top to bottom: modal > panel > controls > popup > hovered markers > markers */
     --z-modal: 2000;           /* Settings modal, welcome modal */
-    --z-proto: 1500;           /* Prototype picker (above panels, below modals) */
     --z-panel: 1000;           /* Filter panel */
     --z-panel-menu: 1001;      /* Logo menu, dropdowns within panel */
     --z-sheet: 900;            /* Desktop sheet (below the filter panel top bar; mobile uses --z-popup) */
     --z-popup: 600;            /* Map location popups (above hovered markers at 500) */
     --z-controls: 500;         /* Map zoom controls, navigation */
-    --z-tooltip: 300;          /* Marker tooltips on hover */
 
     /* === Shadows and Elevation === */
     /* Box shadows provide depth and hierarchy */
     --shadow-dark: rgba(0, 0, 0, 0.4);
-    --shadow-medium: rgba(0, 0, 0, 0.3);
-    --mobile-panel-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-    --toggle-btn-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-    --tooltip-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    --zoom-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
     --popup-shadow: 0 3px 15px rgba(0, 0, 0, 0.4);
-    --toggle-panel-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 /*
@@ -101,6 +123,8 @@
  * Activated by setting data-theme="light" on the <html> element.
  */
 :root[data-theme="light"] {
+    color-scheme: light;
+
     /* Inverted backgrounds - light instead of dark */
     --primary-bg: #f0f0f0;           /* Neutral light gray */
     --secondary-bg: #e5e5e5;         /* Slightly darker gray */
@@ -111,22 +135,30 @@
     --primary-text: #1a1a1a;         /* Near black for headings */
     --secondary-text: #333;       /* Dark gray for body text */
 
+    --attribution-bg: rgba(240, 240, 240, 0.85);
+
     /* Map background matches theme */
     --map-bg: #c8c8c8;               /* Neutral gray */
 
     /* Adjusted accent colors for light background */
     --accent-color: #70a892;         /* Darker teal green */
     --accent-hover: #47ad8b;         /* Even darker on hover */
+    --accent-text: #256a5b;          /* 5.1:1 on --secondary-bg, 5.6:1 on --primary-bg */
+    --accent-text-hover: #1a4d42;
     --secondary-accent-color: #d76fd1;  /* Darker pink */
     --secondary-accent-hover: #ca57d7;  /* Even darker on hover */
+    --live-text: #7f4100;          /* 4.9:1 on --tertiary-bg, a hovered row */
 
     /* Borders are lighter in light theme */
     --border-color: #b0b0b0;
 
+    --menu-bg: #f4f3f0;
+    --menu-tint: rgba(20, 19, 16, 0.08);
+    --menu-box: rgba(20, 19, 16, 0.2);
+
     /* Summary colors adjusted for light theme contrast */
     --summary-closed: #9d474c;       /* Darker red */
     --summary-open: #785e1d;         /* Darker yellow */
-    --summary-closed-hover: #900a11; /* Deep red */
     --summary-open-hover: #8b6400;   /* Deep yellow */
 }
 

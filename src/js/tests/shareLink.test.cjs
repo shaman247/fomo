@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function load(file, name, globals) {
-    const ctx = vm.createContext({ console: { warn() {}, error() {} }, URLSearchParams, ...globals });
+    const ctx = vm.createContext({ console: { warn() {}, error() {} }, URL, URLSearchParams, ...globals });
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8') + `\nthis.mod = ${name};`, ctx);
     return ctx.mod;
 }
@@ -69,13 +69,16 @@ function urlParams(search = '') {
     });
 }
 
-test('event links center on the venue and name the event', () => {
-    const url = new URL(urlParams().generateEventUrl({ id: 294615, lat: 40.75635, lng: -73.92395 }));
-    assert.equal(url.origin + url.pathname, 'https://fomo.nyc/');
-    assert.deepEqual(Object.fromEntries(url.searchParams), { lat: '40.75635', lng: '-73.92395', zoom: '16.00', event: '294615' });
+test('event links lead to the page of the event, with its name in the address', () => {
+    const url = event => urlParams().generateEventUrl(event);
+    assert.equal(url({ id: 294615, name: 'Emma Smith Quartet' }), 'https://fomo.nyc/event/294615-emma-smith-quartet');
+    assert.equal(url({ id: 5, name: '漢字' }), 'https://fomo.nyc/event/5');
+    // The same as test_slug in pipeline/tests/test_pages.py
+    assert.equal(url({ id: 5, name: "Sh*t & Champagne’s Café — 'Night'" }), 'https://fomo.nyc/event/5-sh-t-champagnes-cafe-night');
+    assert.equal(url({ id: 5, name: 'word '.repeat(20) }), `https://fomo.nyc/event/5-${Array(12).fill('word').join('-')}`);
 });
 
-test('an event link parses back into its event id and map view', () => {
+test('a link to an event on the map parses into its event id and map view', () => {
     const params = urlParams('?lat=40.75635&lng=-73.92395&zoom=16.00&event=294615').parse();
     assert.equal(params.event, '294615');
     assert.equal(params.lat, 40.75635);

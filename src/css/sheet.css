@@ -8,21 +8,18 @@
  * active) but dock it differently:
  *
  *   Desktop (min-width: 769px): a fixed panel sliding in from the LEFT edge.
- *   The handle (#sheet-handle) is a SEPARATE floating "Show list" button,
- *   vertically centered and flush with the screen's left edge, shown only
- *   while the sheet is collapsed; the open sheet is dismissed by clicking
- *   empty map space (no "Hide list" button).
- *   The sheet is full-height and slides UNDER the transparent top filter
- *   band (--z-panel > --z-sheet): the sheet surface is visible beneath the
- *   band's controls, while #results-container is padded down by
- *   --top-bar-height (the band's measured height, set by JS in Sheet's
- *   _measureTopOffset) so the scrollable content never overlaps them.
+ *   The number of events in the headline (#list-toggle) opens and closes it, and
+ *   so does a click on empty map space.
+ *   The sheet is full-height and slides UNDER the transparent top bar and the
+ *   headline (filter-panel.css), which are visible on its surface, while
+ *   #results-container begins below them: --headline-top and --headline-height
+ *   (measured in js/ui/headline.js).
  *
  *   Mobile (max-width: 768px): a bottom sheet, height-driven by JS with snap
  *   points (PEEK/FULL). `.sheet-drag-area` holds the drag grip; `.sheet-detail`
  *   hosts a tapped marker's popup content (swapped with #tags-wrapper).
  *   Closed is a mini strip, not hidden: the sheet's min-height keeps the grip
- *   peeking at the bottom of the screen, and tap / drag-up reopens it.
+ *   and the number of events peeking at the bottom of the screen, and tap / drag-up reopens it.
  *
  * Everything platform-specific lives inside the media blocks — mobile's
  * inline height and .open/.full classes must never leak into the desktop
@@ -30,8 +27,7 @@
  */
 
 /* Hidden by default; each media block turns on its pieces. */
-#sheet,
-#sheet-handle {
+#sheet {
     display: none;
 }
 
@@ -40,9 +36,7 @@
 @media (min-width: 769px) {
     :root {
         --sheet-width: 420px;          /* live width, driven by JS */
-        --top-bar-height: 48px;        /* measured top-band height, set by JS */
-        --sheet-handle-w: 30px;
-        --sheet-handle-h: 30px;
+        --top-bar-height: 44px;        /* measured, set by JS */
     }
 
     #sheet {
@@ -79,9 +73,7 @@
     }
 
     /* The sheet surface lives on #tags-wrapper. Overrides the base panel rules
-       from filter-panel.css. Surface + base font size match the event popups
-       (.maplibregl-popup-content in popups.css) so the list reads like popup
-       content. */
+       from event-list.css. */
     #sheet #tags-wrapper {
         position: absolute;
         inset: 0;
@@ -90,11 +82,7 @@
         margin: 0;
         padding: 0;
         overflow: hidden;
-        background-color: color-mix(in srgb, var(--secondary-bg) 95%, transparent);
-        backdrop-filter: blur(3px);
-        border: none;
-        border-right: 1px solid var(--border-color);
-        border-radius: 0;
+        background-color: var(--secondary-bg);
         box-shadow: var(--popup-shadow);
         font-size: 19px;
     }
@@ -105,12 +93,11 @@
         font-size: 0.85em;
     }
 
-    /* Inner scroll area. The scrollport itself starts below the transparent
-       top band's controls (inset top), so scrolled text clips at that line
-       instead of sliding up beneath the logo / search / date picker. */
+    /* Inner scroll area. The scrollport itself starts below the headline (inset
+       top), so scrolled text clips at that line instead of sliding up beneath it. */
     #sheet #results-container {
         position: absolute;
-        inset: var(--top-bar-height) 0 0;
+        inset: calc(var(--headline-top) + var(--headline-height, 76px) + 6px) 0 0;
         overflow-y: auto;
         overflow-x: hidden;
         padding: 8px 8px 16px;
@@ -122,83 +109,19 @@
         display: none;
     }
 
-    /* Handle: a floating "Show list" button, vertically centered at the
-       screen's left edge. Only shown while the sheet is collapsed — dismissing
-       the open sheet is done by clicking empty map space (MapManager's click
-       handler calls Sheet.dismissToMini()), so there is no "Hide list"
-       affordance. */
-    #sheet-handle {
-        display: flex;
-        position: fixed;
-        top: 50%;
-        left: 0;
-        transform: translateY(-50%);
-        width: var(--sheet-handle-w);
-        height: var(--sheet-handle-h);
-        padding: 0;
-        align-items: center;
-        justify-content: center;
-        background-color: color-mix(in srgb, var(--primary-bg) 92%, transparent);
-        backdrop-filter: blur(8px);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-btn-lg);
-        box-shadow: var(--popup-shadow);
-        cursor: grab;
-        color: var(--secondary-text);
-        z-index: calc(var(--z-sheet) + 1);
-    }
-
-    /* Expanded: no hide affordance — the handle only ever offers "Show list". */
-    #sheet-handle:not(.sheet-collapsed) {
-        display: none;
-    }
-
-    #sheet-handle:hover {
-        background-color: var(--tertiary-bg);
-        color: var(--primary-text);
-    }
-
-    #sheet-handle:focus-visible {
-        outline: 2px solid var(--accent-color);
-        outline-offset: 2px;
-    }
-
-    /* Triangle: points right (click to open). */
-    .sheet-handle-icon {
-        display: block;
-        pointer-events: none;
-    }
-
-    /* Hover label ("Show list"), styled like the map's text labels:
-       Inter, light text with a halo (text-shadow in the map background color).
-       Hidden until the handle is hovered/focused. */
-    .sheet-handle-label {
-        position: absolute;
-        left: calc(100% + 8px);
-        top: 50%;
-        transform: translateY(-50%);
-        white-space: nowrap;
-        font-family: var(--font-family);
-        font-size: 0.95rem;
-        font-weight: 500;
-        color: var(--primary-text);
-        text-shadow:
-            -1px -1px 0 var(--primary-bg), 1px -1px 0 var(--primary-bg),
-            -1px 1px 0 var(--primary-bg), 1px 1px 0 var(--primary-bg),
-            0 0 3px var(--primary-bg);
-        pointer-events: none;
-        opacity: 0;
-    }
-
-    #sheet-handle:hover .sheet-handle-label,
-    #sheet-handle:focus-visible .sheet-handle-label {
-        opacity: 1;
+    /* The tabs stay at the top, with their own space above them */
+    #sheet #results-container:has(.list-view-tabs) {
+        padding-top: 0;
     }
 }
 
 /* ════════════════════════════ MOBILE ════════════════════════════ */
 
 @media (max-width: 768px) {
+    :root {
+        --sheet-strip-height: 38px;    /* the closed sheet, above the safe area */
+    }
+
     #sheet {
         display: flex;
         flex-direction: column;
@@ -213,18 +136,17 @@
            as a mini strip at the bottom of the screen — the affordance for
            reopening (tap or drag up). */
         height: 0;
-        min-height: calc(16px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
-        overflow: hidden;
+        min-height: calc(var(--sheet-strip-height) + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
 
         /* Snap animation */
         transition: height 0.3s cubic-bezier(0.25, 1, 0.5, 1);
+        /* A spring, where the browser can draw one */
+        transition: height 0.42s linear(0, 0.27 9%, 0.62 21%, 0.86 33%, 0.98 45%, 1.018 56%, 1.015 68%, 1.004 84%, 1);
 
         /* Visual style */
-        background: color-mix(in srgb, var(--secondary-bg) 95%, transparent);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        border-radius: var(--radius-pill) var(--radius-pill) 0 0;
-        border-top: 1px solid var(--border-color);
+        background: var(--secondary-bg);
+        border-radius: var(--radius-modal) var(--radius-modal) 0 0;
+        box-shadow: 0 -2px 12px rgba(0, 0, 0, .22);
 
         font-family: var(--font-family);
         color: var(--primary-text);
@@ -245,10 +167,12 @@
     }
 
     /* ── Drag grip ─────────────────────────────────────────────── */
-    /* Sized so the closed sheet's mini strip (the #sheet min-height) is
-       exactly the grip area — the whole visible strip is the touch target. */
+    /* Closed, it fills the mini strip (the #sheet min-height), so the whole
+       visible strip is the touch target. Open, a 44px high area around the grip
+       is, reaching up over the map. */
 
     .sheet-drag-area {
+        position: relative;
         flex-shrink: 0;
         display: flex;
         align-items: center;
@@ -256,6 +180,45 @@
         height: 16px;
         cursor: grab;
         touch-action: none;
+    }
+
+    #sheet:not(.open) .sheet-drag-area {
+        flex-direction: column;
+        gap: 5px;
+        height: var(--sheet-strip-height);
+    }
+
+    .sheet-drag-area:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: -2px;
+        border-radius: var(--radius-pill) var(--radius-pill) 0 0;
+    }
+
+    .sheet-drag-area .sheet-handle-label {
+        color: var(--secondary-text);
+        font-family: var(--font-display);
+        font-size: 0.9em;
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+    }
+
+    #sheet.open .sheet-handle-label {
+        display: none;
+    }
+
+    .sheet-drag-area::before {
+        content: '';
+        position: absolute;
+        bottom: 0;
+        left: 50%;
+        width: 120px;
+        height: 44px;
+        transform: translateX(-50%);
+    }
+
+    /* Fully expanded, the filter controls are just above. */
+    #sheet.full .sheet-drag-area::before {
+        height: 28px;
     }
 
     .sheet-drag-area:active {
@@ -280,7 +243,7 @@
     }
 
     /* Browse content: the shared #tags-wrapper / #results-container. Override
-       the base flex rules from filter-panel.css so the container fills the
+       the base flex rules from event-list.css so the container fills the
        sheet and scrolls like the old tab panels did. */
     #sheet #tags-wrapper {
         display: block;
@@ -300,67 +263,32 @@
         padding-bottom: calc(10px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
     }
 
-    /* Detail content (a tapped marker's popup, swapped with #tags-wrapper) */
+    /* Detail content (a tapped marker's card, swapped with #tags-wrapper): its head stays,
+       the rest scrolls inside it */
     .sheet-detail {
         display: none;
         height: 100%;
         box-sizing: border-box;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        touch-action: pan-y;
-        padding: 0 4px;
-    }
-
-    /* ── Popup-content overrides (detail mode) ─────────────────── */
-    /* The popup is double-wrapped: .sheet-detail > wrapper > popup-content.
-       Both layers must be height:100% so the inner flex column is constrained
-       and .popup-tab-viewport (flex:1) gets a bounded height, allowing
-       .popup-tab-panel (overflow-y:auto) to scroll. */
-    .sheet-content .maplibre-popup-content {
-        max-height: none;
         overflow: hidden;
-        height: 100%;
-        width: auto;
-        background: none;
-        border: none;
-        box-shadow: none;
-        border-radius: 0;
-        padding: 0;
-        font-size: inherit;
     }
 
-    .sheet-content .popup-header {
-        padding: 0;
-    }
-
-    .sheet-content .popup-events-list {
-        padding: 0 4px;
-    }
-
-    /* Constrain popup tab track to viewport height so panels scroll */
-    .sheet-content .popup-tab-track {
+    .sheet-detail > *,
+    .sheet-detail .maplibre-popup-content {
         height: 100%;
     }
 
-    /* Show scrollbar in the sheet (desktop popups hide it) */
-    .sheet-content .popup-tab-panel {
-        scrollbar-width: thin;
+    /* The grip lies on the card's own color */
+    #sheet.is-detail {
+        overflow: hidden;
     }
 
-    .sheet-content .popup-event-card-name {
-        font-size: 1.05em;
+    #sheet.open.is-detail:has(.event-card) .sheet-drag-area {
+        height: 18px;
+        background: var(--card-paper);
     }
 
-    .sheet-content .popup-event-card-datetime {
-        font-size: 0.92em;
-    }
-
-    .sheet-content .popup-event-card-detail p {
-        font-size: 1em;
-    }
-
-    /* Desktop-only pieces stay hidden on mobile. */
-    #sheet-handle {
-        display: none !important;
+    #sheet.open.is-detail:has(.event-card) .sheet-grip {
+        background: var(--ink);
+        opacity: .45;
     }
 }

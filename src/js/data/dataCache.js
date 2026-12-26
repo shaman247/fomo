@@ -4,7 +4,7 @@
  * IndexedDB-backed on-device cache for the event/location/tag data files.
  * Enables instant startup from a previously-stored snapshot (and full offline
  * operation) while fresh data revalidates in the background — see
- * App._backgroundRefresh in script.js.
+ * DataLoader.backgroundRefresh.
  *
  * Storage layout (DB "fomo-data-cache"):
  * - `files` store: one record per data file, keyed by its fetch path
@@ -317,6 +317,43 @@ const DataCache = (() => {
     }
 
     /**
+     * Turn the stored files into a new complete snapshot, in one transaction:
+     * store the changed files, delete the files the snapshot does not list and
+     * replace the meta record. Interrupted (a closed tab), nothing changes, so
+     * the previous snapshot stays usable and is never mixed with the new one.
+     * @param {Array<{url: string, bytes: Uint8Array, hash: string}>} changed
+     * @param {Object} newMeta - see setMeta; its `hashes` lists every file
+     * @returns {Promise<boolean>} false (never rejects) on failure
+     */
+    async function replaceSnapshot(changed, newMeta) {
+        if (broken || !db) return false;
+        try {
+            const record = { ...newMeta, schemaVersion: SNAPSHOT_VERSION };
+            const tx = db.transaction([FILES_STORE, META_STORE], 'readwrite');
+            const done = _txDone(tx);
+            done.catch(() => {}); // also rejects when a request below fails first
+            const files = tx.objectStore(FILES_STORE);
+            for (const url of await _req(files.getAllKeys())) {
+                if (!(url in record.hashes)) files.delete(url);
+            }
+            // Waiting for each request keeps the transaction open and copies one
+            // file per task, instead of ~25 MB in a single one.
+            const savedAt = Date.now();
+            for (const { url, bytes, hash } of changed) await _req(files.put({ url, bytes, hash, savedAt }));
+            tx.objectStore(META_STORE).put(record, META_KEY);
+            await done;
+            meta = record;
+            return true;
+        } catch (error) {
+            if (error && error.name === 'QuotaExceededError') {
+                try { await clearAll(); } catch (e) {}
+            }
+            _markBroken(error);
+            return false;
+        }
+    }
+
+    /**
      * Wipe both stores (files + meta). Used on schema mismatch and quota
      * exhaustion. Leaves the DB itself in place.
      * @returns {Promise<void>}
@@ -341,6 +378,7 @@ const DataCache = (() => {
         put,
         putMany,
         setMeta,
+        replaceSnapshot,
         clearAll,
         encodeText,
         parseBytes,

@@ -24,9 +24,13 @@ const FomoQueries = (() => {
                     const [name, hash] = queue.shift();
                     if (!/^(manifest|tag_hierarchy|organizers|events\.(day\d+|remainder\d*)|events\.(day\d+|remainder\d*)\.desc|locations\.(day\d+|remainder))\.json$/.test(name)) C.fail('snapshot_mismatch');
                     try {
-                        const r = await fetch('data/' + name); if (!r.ok) throw Error();
-                        const bytes = await r.arrayBuffer();
-                        if (await sha(bytes) !== hash) throw Error('hash');
+                        // Most files are already here, from loading the map.
+                        let { bytes } = await DataCache.get('data/' + name) || {};
+                        if (!bytes || await sha(bytes) !== hash) {
+                            const r = await fetch(`data/${name}?schema=${DataCache.schemaVersion}`, { cache: 'no-cache' }); if (!r.ok) throw Error();
+                            bytes = await r.arrayBuffer();
+                            if (await sha(bytes) !== hash) throw Error('hash');
+                        }
                         files[name] = JSON.parse(new TextDecoder().decode(bytes));
                     } catch (_) { missing.push(name); }
                 }
@@ -46,7 +50,9 @@ const FomoQueries = (() => {
                 else if (name.startsWith('locations.')) for (const l of records) locations.set(l.id || `${l.lat},${l.lng}|${l.name}`, l);
             }
             const catalogRevision = await sha(new TextEncoder().encode(JSON.stringify([manifest.revision, window.__CITY__.cityId, window.__CITY__.timezone, window.__CITY__.areaIds, window.__CITY__.neighborhoodSelector])));
-            const loaded = { events: [...events.values()], locations: [...locations.values()], descriptions,
+            // Only old links need these names, so a missing file is not missing data.
+            const retiredTags = await fetch('data/retired_tags.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+            const loaded = { retiredTags, events: [...events.values()], locations: [...locations.values()], descriptions,
                 descriptionsComplete: !missing.some(n => n.includes('.desc.')), hierarchy: files['tag_hierarchy.json'],
                 organizers: files['organizers.json'], coverage: { complete: !missing.length, missing,
                     generatedAt: manifest.generatedAt, sourceExportedAt: manifest.sourceExportedAt || null, revision: catalogRevision, sourceRevision: manifest.revision, dates: expected.days },
@@ -64,7 +70,7 @@ const FomoQueries = (() => {
         const manualFilters = {
             dates: (app?.state.datePickerInstance?.selectedDates || []).map(d => URLParams.formatDate(d)),
             tags: Object.fromEntries(Object.entries(FilterPanelUI.getTagStates()).filter(([, s]) => s !== 'unselected')),
-            formats: FormatSelector.selection(), regions: NeighborhoodSelector.selection(), text: app?.state.searchTerm || ''
+            times: TimeSelector.selection(), formats: FormatSelector.selection(), regions: NeighborhoodSelector.selection(), text: app?.state.searchTerm || ''
         };
         const signature = JSON.stringify([selectedKey, DiscoveryRanking.revision(), manualFilters]);
         if (lastContextSignature !== undefined && signature !== lastContextSignature) contextRevision++;
@@ -137,7 +143,8 @@ const FomoQueries = (() => {
         }).filter(Boolean);
     }
     function label(p) {
-        if (p.id) return (catalog?.records.get(p.id)?.name || p.id) + (p.kind === 'tag' && p.scope !== 'event' ? ` (${p.scope})` : '');
+        const record = p.id && catalog?.record(p.id);
+        if (p.id) return ((p.kind === 'format' && record?.displayName) || record?.name || p.id) + (p.kind === 'tag' && p.scope !== 'event' ? ` (${p.scope})` : '');
         if (p.kind === 'circle') return `Within ${(p.radiusMeters / 1000).toFixed(2)} km of ${p.center.latitude.toFixed(4)}, ${p.center.longitude.toFixed(4)}`;
         if (p.kind === 'bounds') return `Area ${p.south.toFixed(3)}, ${p.west.toFixed(3)} to ${p.north.toFixed(3)}, ${p.east.toFixed(3)}`;
         return `“${p.value}” (${p.fields.join(', ')})`;
@@ -232,7 +239,7 @@ const FomoQueries = (() => {
             await load();
             if (method === 'get_catalog_records') {
                 if (!Array.isArray(input.ids) || input.ids.length > 50) C.fail('query_limit_exceeded');
-                return { records: input.ids.map(id => selectFields(catalog.records.get(id) || { id, error: 'unknown_reference' }, input.fields)) };
+                return { records: input.ids.map(id => selectFields(catalog.record(id) || { id, error: 'unknown_reference' }, input.fields)) };
             }
             if (!['exact', 'prefix', 'tokens'].includes(input.match) || typeof input.text !== 'string' || input.text.length > 200
                 || !Array.isArray(input.kinds) || !input.kinds.length || input.kinds.some(k => !['tag', 'region', 'place', 'organizer', 'event', 'format'].includes(k))) C.fail('invalid_schema');
@@ -286,7 +293,7 @@ const FomoQueries = (() => {
         // Optional native search entry; a webpage cannot invoke the model itself.
         const host = window.webkit?.messageHandlers?.fomoAssistant;
         if (host) {
-            const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Search & saved events'; b.setAttribute('role', 'menuitem');
+            const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Search & saved events';
             b.onclick = () => host.postMessage({ action: 'open' }); document.getElementById('logo-menu').append(b);
         }
         if (initialError) showLinkError({ code: initialError });

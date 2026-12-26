@@ -8,10 +8,9 @@
  * - Accessibility focus indicators
  * - Map container positioning
  * - Results container and scrolling
- * - Tab navigation
  * - Loading states and animations
  *
- * Mobile behavior: Touch-friendly scrolling and collapsible controls
+ * Mobile behavior: Touch-friendly scrolling
  */
 
 body {
@@ -31,7 +30,7 @@ body {
 
 /* Focus indicators for accessibility */
 *:focus-visible {
-    outline: 2px solid var(--accent-color);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
 }
 
@@ -39,7 +38,7 @@ button:focus-visible,
 input:focus-visible,
 a:focus-visible,
 .tag-button:focus-visible {
-    outline: 2px solid var(--accent-color);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
 }
 
@@ -60,6 +59,7 @@ a:focus-visible,
     flex-grow: 1;
     position: relative;
     overflow: hidden; /* Hide the parts of the map that extend beyond the container */
+    overflow: clip; /* and never scroll to them, for a focused button out there */
     opacity: 0;
     transition: opacity 0.3s ease-in-out;
 }
@@ -97,51 +97,20 @@ a:focus-visible,
     scrollbar-width: none;
 }
 
+/* Text for screen readers only */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
 #results-container::-webkit-scrollbar,
-#filter-panel::-webkit-scrollbar,
-.popup-events-list::-webkit-scrollbar {
+#filter-panel::-webkit-scrollbar {
     display: none;
-}
-
-#expand-filter-panel-button {
-    display: none;
-}
-
-.tab-link {
-    padding: 10px 5px;
-    background-color: var(--primary-bg);
-    color: var(--secondary-text);
-    border: none;
-    border-left: 4px solid transparent;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-family: var(--font-family);
-    font-size: 1.08em;
-    text-transform: uppercase;
-}
-
-.tab-link.active {
-    color: var(--primary-text);
-    border-left-color: var(--accent-color);
-    background-color: var(--secondary-bg);
-}
-
-.tab-link svg {
-    color: var(--accent-color);
-}
-
-.tab-link.active svg {
-    color: var(--primary-text);
-}
-
-.tab-link:not(.active):hover {
-    color: var(--primary-text);
-}
-
-.tab-link:not(.active):hover svg {
-    fill: var(--accent-hover);
 }
 
 .loading-message {
@@ -180,7 +149,6 @@ a:focus-visible,
 }
 
 /* === Mobile Responsive Styles === */
-/* Touch-optimized scrolling and toggle button */
 @media (max-width: 768px) {
     #app-container {
         position: relative;
@@ -196,20 +164,27 @@ a:focus-visible,
         height: var(--app-height, 100dvh);
     }
 
-    #expand-filter-panel-button {
-        display: none;
-    }
-
-    .tab-link {
-        padding: 8px 4px;
-        font-size: 0.92em;
-    }
-
     .loading-message {
         padding: 20px 20px 10px;
     }
 
     .loading-progress {
         margin: 0 auto 20px;
+    }
+}
+
+/* === Reduced Motion === */
+/* Every animation and transition jumps to its end state. Not `none`, so that
+   anything animated in from opacity 0 still arrives. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after,
+    ::backdrop {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        transition-delay: 0s !important;
     }
 }

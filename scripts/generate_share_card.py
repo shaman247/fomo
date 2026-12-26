@@ -10,6 +10,7 @@ src/, which index.html's og:image points at).
 Usage:
     ./venv/bin/python scripts/generate_share_card.py                # from https://<domain>/
     ./venv/bin/python scripts/generate_share_card.py --url http://127.0.0.1:8765/
+    ./venv/bin/python scripts/generate_share_card.py --at 2026-12-26T12:00-05:00   # on a quiet day: the map of a busier one
 Then deploy with scripts/upload_public_html.py.
 """
 
@@ -18,6 +19,7 @@ import base64
 import html
 import os
 import sys
+from datetime import datetime
 
 import yaml
 from playwright.sync_api import sync_playwright
@@ -31,14 +33,14 @@ CAPTURE_MAP = """(() => { let lib; Object.defineProperty(window, 'maplibregl', {
   get() { return lib; }, set(value) { lib = value; const proto = value.Map.prototype, addImage = proto.addImage;
   proto.addImage = function (...args) { window.__shareMap = this; return addImage.apply(this, args); }; } }); })();"""
 HIDE_LABELS = """() => { const map = window.__shareMap; if (!map) return false;
-  for (const id of ['marker-symbols', 'marker-symbols-hover']) if (map.getLayer(id)) map.setPaintProperty(id, 'text-opacity', 0);
+  for (const id of ['marker-pill', 'marker-pill-on']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none');
   return true; }"""
 
 # Everything but the map canvas is hidden for the screenshot.
 HIDE_CHROME = """
 body > *:not(#app-container), #app-container > *:not(#map-container),
 #map-container > *:not(#map-wrapper), .maplibregl-control-container,
-.maplibregl-popup, #sheet, #sheet-handle, #welcome-modal { visibility: hidden !important; }
+.maplibregl-popup, #sheet, #welcome-modal { visibility: hidden !important; }
 """
 
 
@@ -83,6 +85,7 @@ body {{ width: {WIDTH}px; height: {HEIGHT}px; overflow: hidden; background: #111
 def main():
     parser = argparse.ArgumentParser(description='Generate the og:image link-preview card from the live map')
     parser.add_argument('--url', help='Site to screenshot (default https://<frontend.domain>/)')
+    parser.add_argument('--at', type=datetime.fromisoformat, metavar='TIME', help='Show the map as of this time instead of now (ISO 8601 with offset)')
     args = parser.parse_args()
 
     frontend = load_frontend_config()
@@ -93,6 +96,8 @@ def main():
         browser = p.chromium.launch()
         page = browser.new_page(viewport={'width': WIDTH, 'height': HEIGHT}, device_scale_factor=2, color_scheme='dark')
         page.add_init_script(CAPTURE_MAP)
+        if args.at:
+            page.clock.set_fixed_time(args.at)
         page.goto(url, wait_until='load')
         page.wait_for_timeout(1500)
         page.keyboard.press('Escape')  # close the first-visit welcome modal and its backdrop

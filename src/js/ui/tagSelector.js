@@ -19,8 +19,7 @@ const VenueTags = (() => {
 /** Shared hierarchical navigation, with independently scoped labels and resets. */
 function createTagSelector({ id, noun, searchLabel, includes }) {
     let names = [], children = {}, roots = [], branches = new Map();
-    let panel, button, onChange, counts = {}, search = '', lastState = '';
-    const expanded = new Set(), searchCollapsed = new Set();
+    let onChange, counts = {}, lastState = '';
     const activeEntries = () => Object.entries(TagStateManager.getTagStates())
         .filter(([name, state]) => includes(name) && state !== 'unselected');
     const active = name => TagStateManager.getTagState(name) !== 'unselected';
@@ -72,7 +71,7 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         branches = new Map(names.map(name => [name, descend(name)]));
         // Unapproved/disconnected components stay out of navigation, including
         // cycles. Active legacy selections remain removable in the active list.
-        if (panel) render();
+        panel.refresh();
     }
     function count(name) { return counts[name] || 0; }
     function updateCounts(events, locations = {}) {
@@ -87,12 +86,11 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         }
         const changed = names.some(name => count(name) !== (next[name] || 0));
         counts = next;
-        if (changed && panel) render();
+        if (changed) panel.refresh();
         else refresh();
     }
-    function setSearch(value) { search = value; searchCollapsed.clear(); }
     function visibleNames() {
-        const query = Utils.normalizeForSearch(search.trim());
+        const query = Utils.normalizeForSearch(panel.query());
         const direct = new Set(names.filter(name => query
             ? [name, displayName(name)].some(term => Utils.normalizeForSearch(term).includes(query))
             : active(name) || count(name) > 0));
@@ -126,39 +124,22 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         const [name, state] = entries[0];
         return state === 'forbidden' ? `Exclude ${displayName(name)}` : displayName(name);
     }
-    function sync() {
-        if (!button || !panel) return;
-        button.querySelector('span').textContent = label();
-        button.setAttribute('aria-label', `${noun}: ${label()}`);
-        panel.querySelectorAll('[data-topic]').forEach(input => Object.assign(input, groupState(input.dataset.topic)));
-        const all = panel.querySelector('[data-all-tags]');
-        all.checked = activeEntries().length === 0;
-        all.indeterminate = !all.checked;
-    }
+    /** Tag states also change outside the panel. The list of active filters may need new rows. */
     function refresh() {
-        if (!panel) return;
-        const signature = JSON.stringify(activeEntries());
-        if (signature !== lastState) render();
-        else sync();
+        if (JSON.stringify(activeEntries()) === lastState) panel.sync();
+        else panel.refresh();
     }
-    function checkbox(name, focusKey = name || 'all', text = name ? displayName(name) : `All ${noun}`) {
-        const row = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.dataset.focusKey = focusKey;
-        if (name) input.dataset.topic = name;
-        else input.dataset.allTags = '';
-        row.append(input, document.createTextNode(text));
-        if (name && text !== displayName(name)) input.setAttribute('aria-label', displayName(name));
-        const state = name && TagStateManager.getTagState(name);
+    function tagRow(name, key, text = displayName(name)) {
+        const row = panel.checkbox({ key, text, name: displayName(name), state: () => groupState(name),
+            onChange: () => setTagSelection(name, !active(name)) });
+        const state = TagStateManager.getTagState(name);
         if (state === 'required' || state === 'forbidden') {
             const badge = document.createElement('span');
             badge.className = 'tag-selector-state';
             badge.textContent = state === 'required' ? 'Required' : 'Excluded';
             row.append(badge);
         }
-        input.addEventListener('change', () => name ? setTagSelection(name, !active(name)) : clear());
-        if (name) row.addEventListener('contextmenu', event => {
+        row.addEventListener('contextmenu', event => {
             event.preventDefault();
             const cycle = ['unselected', 'selected', 'required', 'forbidden'];
             TagStateManager.setTagState(name, cycle[(cycle.indexOf(TagStateManager.getTagState(name)) + 1) % cycle.length]);
@@ -166,123 +147,41 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         });
         return row;
     }
-    function render() {
-        const focused = panel.contains(document.activeElement) ? document.activeElement : null;
-        const focusKey = focused?.dataset.focusKey;
-        const focusDisclosure = focused?.dataset.disclosure !== undefined;
-        const focusSearch = focused?.type === 'search';
-        const caret = focusSearch ? focused.selectionStart : null;
-        const scrollTop = panel.scrollTop;
-        const searchInput = document.createElement('input');
-        searchInput.type = 'search';
-        searchInput.className = 'neighborhood-search';
-        searchInput.placeholder = searchLabel;
-        searchInput.setAttribute('aria-label', searchLabel);
-        searchInput.value = search;
-        const tree = document.createElement('div');
-        panel.replaceChildren(searchInput, checkbox());
+    function node(name, visible, path = []) {
+        const nextPath = [...path, name];
+        const key = JSON.stringify(nextPath);
+        return panel.group({ key, name: displayName(name), foldKey: name, contents: `${displayName(name)} tags`,
+            row: tagRow(name, key, treeLabel(name, path.at(-1))),
+            children: children[name].filter(child => !nextPath.includes(child) && visible.has(child))
+                .map(child => () => node(child, visible, nextPath)) });
+    }
+    function draw() {
+        const entries = activeEntries();
+        lastState = JSON.stringify(entries);
+        const rows = [panel.checkbox({ key: '', text: `All ${noun}`, onChange: clear,
+            state: () => { const none = activeEntries().length === 0; return { checked: none, indeterminate: !none }; } })];
         // Active filters remain removable even if a date/format change gives them
         // zero matches, or an organizer is selected outside the curated hierarchy.
-        const entries = activeEntries();
         if (entries.length) {
             const selected = document.createElement('div');
             selected.className = 'tag-selector-active';
             selected.setAttribute('role', 'group');
             selected.setAttribute('aria-label', `Active ${id} filters`);
-            entries.forEach(([name]) => selected.append(checkbox(name, `active:${name}`)));
-            panel.append(selected);
+            selected.append(...entries.map(([name]) => tagRow(name, `active:${name}`)));
+            rows.push(selected);
         }
-        panel.append(tree);
-        let index = 0, visible;
-        function node(name, path = new Set()) {
-            const group = document.createElement('div');
-            const heading = document.createElement('div');
-            heading.className = 'format-selector-group-heading';
-            const nodeKey = JSON.stringify([...path, name]);
-            heading.append(checkbox(name, nodeKey, treeLabel(name, [...path].at(-1))));
-            group.append(heading);
-            const nextPath = new Set([...path, name]);
-            const descendants = children[name].filter(child => !nextPath.has(child) && visible.has(child));
-            if (descendants.length) {
-                const list = document.createElement('div');
-                list.className = 'format-selector-children';
-                list.id = `${id}-group-${index++}`;
-                list.setAttribute('role', 'group');
-                list.setAttribute('aria-label', `${displayName(name)} tags`);
-                const disclosure = document.createElement('button');
-                disclosure.type = 'button';
-                disclosure.className = 'format-selector-disclosure';
-                disclosure.dataset.disclosure = name;
-                disclosure.dataset.focusKey = nodeKey;
-                disclosure.setAttribute('aria-controls', list.id);
-                const arrow = document.createElement('span');
-                arrow.textContent = '›';
-                arrow.setAttribute('aria-hidden', 'true');
-                disclosure.append(arrow);
-                const syncExpanded = () => {
-                    const open = search.trim() ? !searchCollapsed.has(name) : expanded.has(name);
-                    list.hidden = !open;
-                    disclosure.setAttribute('aria-expanded', String(open));
-                    disclosure.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} ${displayName(name)}`);
-                    // Build branches only when opened: the exported graph has thousands
-                    // of nodes and multiple parents, so eager rendering duplicates work.
-                    if (open && !list.childElementCount) descendants.forEach(child => list.append(node(child, nextPath)));
-                };
-                disclosure.addEventListener('click', () => {
-                    const toggles = search.trim() ? searchCollapsed : expanded;
-                    if (toggles.has(name)) toggles.delete(name); else toggles.add(name);
-                    syncExpanded();
-                    sync();
-                });
-                syncExpanded();
-                heading.append(disclosure);
-                group.append(list);
-            }
-            return group;
-        }
-        function drawTree() {
-            visible = new Set(visibleNames());
-            index = 0;
-            tree.replaceChildren(...roots.filter(name => visible.has(name)).map(name => node(name)));
-            if (!tree.childElementCount) {
-                const empty = document.createElement('p');
-                empty.className = 'selector-empty-message';
-                empty.textContent = search.trim() ? `No matching ${noun.toLowerCase()}` : 'No matching events';
-                tree.append(empty);
-            }
-            sync();
-        }
-        searchInput.addEventListener('input', () => { setSearch(searchInput.value); drawTree(); });
-        drawTree();
-        lastState = JSON.stringify(activeEntries());
-        if (focused) {
-            const replacement = focusSearch ? searchInput : [...panel.querySelectorAll(focusDisclosure ? 'button' : 'input')]
-                .find(el => el.dataset.focusKey === focusKey);
-            (replacement || searchInput).focus({ preventScroll: true });
-            if (focusSearch) searchInput.setSelectionRange(caret, caret);
-        }
-        panel.scrollTop = scrollTop;
+        const visible = new Set(visibleNames());
+        const tree = roots.filter(name => visible.has(name)).map(name => node(name, visible));
+        return [...rows, ...(tree.length ? tree
+            : [panel.message(panel.query() ? `No matching ${noun.toLowerCase()}` : 'No matching events')])];
     }
-    function position() {
-        const rect = button.getBoundingClientRect();
-        const width = Math.min(350, window.innerWidth - 16);
-        panel.style.width = `${width}px`;
-        panel.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
-        panel.style.top = `${rect.bottom + 6}px`;
-        panel.style.maxHeight = `${Math.max(100, window.innerHeight - rect.bottom - 22)}px`;
-    }
+    const panel = createSelectorPanel({ id, noun, label, isOn: () => activeEntries().length > 0, draw, width: 350, search: { placeholder: searchLabel } });
     function init(config) {
-        button = document.getElementById(`${id}-selector-button`);
-        panel = document.getElementById(`${id}-selector-panel`);
         onChange = config.onChange;
         configure(config.childrenOf, config.names);
-        panel.addEventListener('beforetoggle', event => {
-            button.setAttribute('aria-expanded', String(event.newState === 'open'));
-            if (event.newState === 'open') { refresh(); position(); }
-        });
-        window.addEventListener('resize', () => { if (PopoverSupport.isOpen(panel)) position(); });
+        panel.attach();
     }
-    return { init, configure, updateCounts, count, setSearch, visibleNames, groupState, setTagSelection, clear, label, refresh,
+    return { init, configure, updateCounts, count, setSearch: panel.setSearch, visibleNames, groupState, setTagSelection, clear, label, refresh,
         displayName, treeLabel, childrenOf: name => children[name] || [] };
 }
 

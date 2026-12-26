@@ -1,8 +1,8 @@
 <?php
 /**
- * Shared helpers for the first-party beacon endpoints (client_errors.php,
- * analytics.php): same-origin POST checks, bounded JSON bodies, URL scrubbing,
- * the private data directory outside the web root, and an exclusive lock.
+ * Shared helpers for the public POST endpoints (client_errors.php, analytics.php,
+ * feedback.php): same-origin POST checks, bounded JSON bodies, URL scrubbing,
+ * the private data directory outside the web root, an exclusive lock, and hourly caps.
  * Defines functions only; requesting it directly returns 404.
  */
 
@@ -93,6 +93,40 @@ function beacon_write_state($path, $state) {
     if (@file_put_contents($tmp, json_encode($state, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) !== false) {
         @rename($tmp, $path);
     }
+}
+
+/**
+ * Count this request against hourly caps in $dir/ratelimit.json. Call while holding
+ * beacon_lock(). False (and nothing counted) once $class has $classCap requests this
+ * hour or this client has $clientCap.
+ *
+ * A client is a hash of the address with a random salt, and an IPv6 client is its /64,
+ * which one device can walk through freely. The salt and the hashes are replaced every
+ * hour. The user agent is left out: a script can send a new one with every request.
+ */
+function beacon_within_limits($dir, $class, $classCap, $clientCap) {
+    $path = "$dir/ratelimit.json";
+    $hour = gmdate('YmdH');
+    $state = beacon_read_state($path, []);
+    if (($state['hour'] ?? '') !== $hour || !is_string($state['salt'] ?? null)
+            || !is_array($state['totals'] ?? null) || !is_array($state['clients'] ?? null)) {
+        $state = ['hour' => $hour, 'salt' => bin2hex(random_bytes(16)), 'totals' => [], 'clients' => []];
+    }
+    $address = (string)@inet_pton($_SERVER['REMOTE_ADDR'] ?? '');
+    if (strlen($address) === 16) $address = substr($address, 0, 8);
+    $client = substr(hash('sha256', $state['salt'] . $address), 0, 16);
+    $total = $state['totals'][$class] ?? 0;
+    $count = $state['clients'][$client] ?? 0;
+    if ($total >= $classCap || $count >= $clientCap) return false;
+    $state['totals'][$class] = $total + 1;
+    $state['clients'][$client] = $count + 1;
+    beacon_write_state($path, $state);
+    return true;
+}
+
+/** $value when it is a string matching $pattern, else $fallback. */
+function beacon_pick($value, $pattern, $fallback = '') {
+    return is_string($value) && preg_match($pattern, $value) ? $value : $fallback;
 }
 
 /** Width of a "WxH" string, or 0. */

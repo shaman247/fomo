@@ -15,9 +15,12 @@ const Constants = (() => {
         ONE_DAY_MS: 24 * 60 * 60 * 1000,
         FIVE_DAYS_MS: 5 * 24 * 60 * 60 * 1000,
 
-        // Early morning cutoff for event end times (hour in 24h format)
-        // Events ending before this hour are treated as ending the previous day
+        // When a night is over (hour in 24h format). What starts earlier belongs to
+        // the day before, see Utils.daysOf
         EARLY_MORNING_CUTOFF_HOUR: 5,
+
+        // How long an event without a listed end counts as still on
+        ASSUMED_LENGTH_MS: 3 * 60 * 60 * 1000,
 
         // Debounce delay (in milliseconds)
         SEARCH_DEBOUNCE_MS: 100
@@ -40,20 +43,16 @@ const Constants = (() => {
         // Responsive breakpoints (in pixels)
         MOBILE_BREAKPOINT: 768,
 
-        // Toast notification durations (in milliseconds)
-        TOAST_DURATION_MEDIUM: 5000,
+        // Toast notification duration (in milliseconds)
         TOAST_DURATION_LONG: 7000,
 
         // Filter panel dimensions (in pixels)
         FILTER_PANEL_MOBILE_HEIGHT: 90,
-        FILTER_PANEL_DESKTOP_HEIGHT: 60,
+        FILTER_PANEL_DESKTOP_HEIGHT: 44,
 
         // Gesture thresholds (in pixels)
         SWIPE_THRESHOLD_PX: 50,
-        SWIPE_MAX_DISPLACEMENT_PX: 100,
-
-        // Animation delays (in milliseconds)
-        EMOJI_RERENDER_DELAY_MS: 500
+        SWIPE_MAX_DISPLACEMENT_PX: 100
     };
 
     // ========================================

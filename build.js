@@ -5,7 +5,12 @@ const crypto = require('crypto');
 const yaml = require('yaml');
 
 const SRC = path.join(__dirname, 'src');
-const DIST = path.join(__dirname, 'dist');
+// FOMO_DIST builds into a private folder (tests, side-by-side checks). The build empties
+// its output folder first, so only a folder under .scratch/ is accepted.
+const DIST = path.resolve(__dirname, process.env.FOMO_DIST || 'dist');
+if (process.env.FOMO_DIST && !DIST.startsWith(path.join(__dirname, '.scratch') + path.sep)) {
+    throw new Error('FOMO_DIST must be a folder under .scratch/');
+}
 const FLATPICKR_JS = path.join(__dirname, 'node_modules', 'flatpickr', 'dist', 'flatpickr.js');
 const FLATPICKR_CSS = path.join(__dirname, 'node_modules', 'flatpickr', 'dist', 'flatpickr.css');
 
@@ -14,8 +19,31 @@ const FLATPICKR_CSS = path.join(__dirname, 'node_modules', 'flatpickr', 'dist', 
 const FOMO_CITY = process.env.FOMO_CITY || 'nyc';
 const CITY_CONFIG_PATH = path.join(__dirname, 'config', `${FOMO_CITY}.yaml`);
 
-// Directories to include in dist/ (everything the server needs)
-const ASSET_DIRS = ['data', 'images', 'fonts', 'api', 'admin', 'vendor', '.well-known'];
+// Directories to include in dist/ (everything the server needs). src/admin is not one: it
+// works on the local database and is opened from src/admin/.
+const ASSET_DIRS = ['data', 'images', 'fonts', 'api', 'vendor', '.well-known'];
+
+// Everything the finished pages load, as a policy that only reports: nothing is blocked, and
+// anything outside it shows in the browser console. Inline scripts are listed by hash.
+function reportOnlyCsp() {
+    const hashes = new Set();
+    for (const page of ['index.html', 'about.html', 'privacy.html']) {
+        const html = fs.readFileSync(path.join(DIST, page), 'utf8');
+        for (const [, body] of html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g)) {
+            // Browsers hash the script after turning CRLF into LF.
+            hashes.add(`'sha256-${crypto.createHash('sha256').update(body.replace(/\r\n?/g, '\n')).digest('base64')}'`);
+        }
+    }
+    return [
+        "default-src 'self'",
+        `script-src 'self' ${[...hashes].join(' ')}`,
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "connect-src 'self' https://api.protomaps.com",
+        "worker-src 'self' blob:",
+        "form-action 'self'",
+    ].join('; ');
+}
 
 // Assistant queries must not silently combine files from different exports.
 function emitQueryManifest() {
@@ -73,9 +101,29 @@ function writeGeneratedTagsJson(cfg) {
     fs.writeFileSync(out, JSON.stringify({ geotags, bgcolors: {} }, null, 2) + '\n');
 }
 
+// Where api/weather.php asks for the weather: the map's center. A generated file, because PHP
+// does not read the YAML. No frontend.weather block, no file, and the endpoint answers 204.
+function writeWeatherConfig(fe) {
+    const out = path.join(SRC, 'api', 'weather_config.json');
+    if (!fe.weather) { fs.rmSync(out, { force: true }); return; }
+    const [latitude, longitude] = fe.map.center;
+    const unit = fe.weather.unit === 'celsius' ? 'celsius' : 'fahrenheit';
+    fs.writeFileSync(out, JSON.stringify({ latitude, longitude, unit }) + '\n');
+}
+
+// The city's rail and ferry lines (js/map/transitLines.js), a file of its own beside the
+// bundles, named by its content. Returns that name, or '' for a city without the file.
+function writeTransitLines(fe) {
+    if (!fe.transit) return '';
+    const content = fs.readFileSync(path.join(__dirname, 'config', fe.transit));
+    const name = `transit.${crypto.createHash('md5').update(content).digest('hex').slice(0, 12)}.json`;
+    fs.writeFileSync(path.join(DIST, name), content);
+    return name;
+}
+
 // Runtime values injected as a window.__CITY__ global at the head of the JS bundle,
 // so they're available before any IIFE module evaluates.
-function cityPrelude(fe, isDev) {
+function cityPrelude(fe, isDev, transit) {
     const jsSubset = {
         map: {
             center: fe.map.center,
@@ -90,6 +138,9 @@ function cityPrelude(fe, isDev) {
         filterRoots: fe.filter_roots || {},
         domain: fe.domain,
         nativeAppUa: fe.native_app_ua || '',
+        weather: Boolean(fe.weather),
+        headline: fe.headline || {},
+        transit,
         // <meta theme-color> per in-app theme (themeManager.js keeps it in sync).
         themeColors: { dark: fe.theme_color, light: fe.theme_color_light || fe.theme_color },
         // Service worker opt-out: config frontend.sw_enabled: false, or any dev
@@ -169,6 +220,9 @@ function webManifest(fe) {
     }, null, 2) + '\n';
 }
 
+// The logos keep their file names when they are redrawn, so the worker fetches them anew at each install.
+const LOGOS = ['images/torch.svg', 'images/logo.svg'];
+
 // Emit dist/sw.js from the src/sw.js template: inject the precache manifest
 // (split into immutable hashed/versioned URLs vs unversioned ones the SW must
 // revalidate at install) and a version hash so any shell change produces a
@@ -190,7 +244,6 @@ function emitServiceWorker({ htmlSource, manifest, frontend, jsBundleName, cssBu
         ...vendorUrls,
         versionedAssetUrl('fonts/inter/InterVariable.woff2'),
         versionedAssetUrl('fonts/inter/InterVariable-Italic.woff2'),
-        'images/torch.svg',
         'images/trumpet.svg',
     ];
     const revalidate = [
@@ -200,20 +253,21 @@ function emitServiceWorker({ htmlSource, manifest, frontend, jsBundleName, cssBu
         // Unversioned, and browsers re-read it to update an installed app,
         // which would otherwise hit the cache-first runtime cache forever.
         'manifest.webmanifest',
+        ...LOGOS,
         'data/map-style-light.json',
         'data/map-style-dark.json',
     ];
 
     // Version over everything precache-relevant: bundle names cover JS/CSS
-    // content; style bytes are hashed directly (they're revalidate-class, so
-    // their content doesn't change the manifest itself).
+    // content; style and logo bytes are hashed directly (they're revalidate-class,
+    // so their content doesn't change the manifest itself).
     const versionHash = crypto.createHash('md5');
     versionHash.update(JSON.stringify({ immutable, revalidate, disabled }));
     versionHash.update(htmlSource);
     versionHash.update(manifest);
-    for (const style of ['map-style-light.json', 'map-style-dark.json']) {
-        const stylePath = path.join(SRC, 'data', style);
-        if (fs.existsSync(stylePath)) versionHash.update(fs.readFileSync(stylePath));
+    for (const file of ['data/map-style-light.json', 'data/map-style-dark.json', ...LOGOS]) {
+        const filePath = path.join(SRC, file);
+        if (fs.existsSync(filePath)) versionHash.update(fs.readFileSync(filePath));
     }
 
     const sw = fs.readFileSync(path.join(SRC, 'sw.js'), 'utf8')
@@ -249,7 +303,16 @@ function applyBranding(html, fe) {
     return html;
 }
 
-function copyDirSync(src, dest) {
+// The similarity generations a production build ships: the one manifest.json names, and
+// the two of the last publication (served now, and the one a rollback returns to).
+// The rest stay in src/, 30-50 MB each. See pipeline/similarity.md.
+function shippedSimilarityGenerations(similarityDir, publicationsFile) {
+    const read = file => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
+    const last = (read(publicationsFile).publications || []).at(-1) || {};
+    return new Set([read(path.join(similarityDir, 'manifest.json')).generation, last.generation, last.previous].filter(Boolean));
+}
+
+function copyDirSync(src, dest, skip = () => false) {
     fs.mkdirSync(dest, { recursive: true });
     for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
         // Example files are a build-time fallback, not a shipped asset — keep them out of dist/.
@@ -257,9 +320,10 @@ function copyDirSync(src, dest) {
         // Agent notes (CLAUDE.md), READMEs and Finder metadata are local-only; dist/ is published as-is.
         if (entry.name.endsWith('.md') || entry.name === '.DS_Store') continue;
         const srcPath = path.join(src, entry.name);
+        if (skip(srcPath)) continue;
         const destPath = path.join(dest, entry.name);
         if (entry.isDirectory()) {
-            copyDirSync(srcPath, destPath);
+            copyDirSync(srcPath, destPath, skip);
         } else {
             fs.copyFileSync(srcPath, destPath);
         }
@@ -278,6 +342,22 @@ function ensureSeededData() {
             console.log(`  Seeded src/data/${live} from ${example} (no pipeline export found)`);
         }
     }
+}
+
+// Event and venue pages (src/pages, PHP). Copied in dev too: page.css is put together here, with
+// the app's variables and the font address the app uses, so a browser has the font already.
+async function buildPages(isDev) {
+    const target = path.join(DIST, 'pages');
+    copyDirSync(path.join(SRC, 'pages'), target);
+    const css = await esbuild.build({
+        entryPoints: [path.join(SRC, 'pages', 'page.css')],
+        bundle: true,
+        minify: !isDev,
+        write: false,
+        external: ['*.woff2'],
+    });
+    fs.writeFileSync(path.join(target, 'page.css'),
+        css.outputFiles[0].text.replace(/fonts\/[\w./-]+\.woff2/g, versionedAssetUrl));
 }
 
 async function build(isDev) {
@@ -318,7 +398,7 @@ async function build(isDev) {
         return content;
     }).join('\n;\n');
     // Prepend the city config global so it exists before any module evaluates.
-    const concatenated = cityPrelude(frontend, isDev) + flatpickrJs + '\n;\n' + appJs;
+    const concatenated = cityPrelude(frontend, isDev, writeTransitLines(frontend)) + flatpickrJs + '\n;\n' + appJs;
 
     // Minify JS in prod, pass through in dev
     let jsContent;
@@ -413,8 +493,14 @@ async function build(isDev) {
     // Copy about.html, privacy.html, robots.txt and .htaccess
     fs.copyFileSync(path.join(SRC, 'about.html'), path.join(DIST, 'about.html'));
     fs.copyFileSync(path.join(SRC, 'privacy.html'), path.join(DIST, 'privacy.html'));
-    fs.copyFileSync(path.join(SRC, 'robots.txt'), path.join(DIST, 'robots.txt'));
+    const robots = fs.readFileSync(path.join(SRC, 'robots.txt'), 'utf8');
+    fs.writeFileSync(path.join(DIST, 'robots.txt'), applyBranding(robots, frontend));
     fs.copyFileSync(path.join(SRC, '.htaccess'), path.join(DIST, '.htaccess'));
+    fs.appendFileSync(path.join(DIST, '.htaccess'), `
+<IfModule mod_headers.c>
+    Header set Content-Security-Policy-Report-Only "${reportOnlyCsp()}"
+</IfModule>
+`);
     if (isDev) {
         // Dev bundles use STABLE filenames (app.js/app.css), so the 1-year
         // ExpiresByType cache above would pin a stale bundle in the browser
@@ -441,9 +527,13 @@ async function build(isDev) {
 
     // Generate src/data/tags.json from the city config (geotags live in config, not git).
     writeGeneratedTagsJson(cfg);
+    writeWeatherConfig(frontend);
 
     // Copy asset directories into dist/
     // Dev: symlinks (fast, live updates); Prod: full copies (self-contained)
+    const similarityDir = path.join(SRC, 'data', 'similarity');
+    const generations = shippedSimilarityGenerations(similarityDir, path.join(__dirname, 'scripts', 'similarity_publications.json'));
+    const oldGeneration = file => path.dirname(file) === similarityDir && /^[0-9a-f]{16}$/.test(path.basename(file)) && !generations.has(path.basename(file));
     for (const dir of ASSET_DIRS) {
         const target = path.join(SRC, dir);
         const link = path.join(DIST, dir);
@@ -451,9 +541,11 @@ async function build(isDev) {
         if (isDev) {
             fs.symlinkSync(target, link);
         } else {
-            copyDirSync(target, link);
+            copyDirSync(target, link, oldGeneration);
         }
     }
+
+    await buildPages(isDev);
 
     // Print summary
     const jsBundleSize = Buffer.byteLength(jsContent, 'utf8');
@@ -469,7 +561,7 @@ async function build(isDev) {
     }
     console.log(`  CSS: ${(cssBundleSize / 1024).toFixed(1)} KB (${cssBundleName})`);
     console.log(`  SW:  sw.js (${swDisabled ? 'DISABLED — self-unregistering' : 'enabled'})`);
-    console.log(`  Output: dist/\n`);
+    console.log(`  Output: ${path.relative(__dirname, DIST)}/\n`);
 }
 
 // Watch mode: rebuild on file changes in src/js/ and src/css/
@@ -517,16 +609,20 @@ function watch() {
     console.log('Watching for changes... (Ctrl+C to stop)\n');
 }
 
-// CLI
-const args = process.argv.slice(2);
-const isDev = args.includes('--dev');
-const isWatch = args.includes('--watch');
+module.exports = { copyDirSync, shippedSimilarityGenerations };
 
-build(isDev)
-    .then(() => {
-        if (isWatch) watch();
-    })
-    .catch(err => {
-        console.error('Build failed:', err);
-        process.exit(1);
-    });
+// CLI
+if (require.main === module) {
+    const args = process.argv.slice(2);
+    const isDev = args.includes('--dev');
+    const isWatch = args.includes('--watch');
+
+    build(isDev)
+        .then(() => {
+            if (isWatch) watch();
+        })
+        .catch(err => {
+            console.error('Build failed:', err);
+            process.exit(1);
+        });
+}

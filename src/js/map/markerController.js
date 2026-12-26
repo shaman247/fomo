@@ -20,7 +20,12 @@ const MarkerController = (() => {
         // refreshes hit the cache for already-computed locations.
         _labelCache: new Map(), // signature -> Map<locationKey, Event[]>
         _labelCacheOrder: [],   // signatures in MRU order (max 2)
-        _lastDisplay: null      // { locationsToDisplay } for moveend label refresh
+        _lastDisplay: null,     // { locationsToDisplay } for moveend label refresh
+        _popupContentSig: null, // what the open popup shows (see _popupSignature)
+        _openedForEventId: null, // the event a link or search result opened the popup for
+        _leadEventId: null, // the event the open popup lists first: that one, else the one its marker shows
+        _showsOtherEvents: false, // whether the open popup lists what the dates and filters leave out
+        _venueIdByKey: new Map() // locationKey -> id of the venue last shown under it
     };
 
     const LABEL_CACHE_MAX = 2;
@@ -40,6 +45,7 @@ const MarkerController = (() => {
         const endMs = sortCtx.selectedEndDate ? sortCtx.selectedEndDate.getTime() : 0;
         const forceId = sortCtx.forceDisplayEventId || '';
         parts.push(`formats:${typeof FormatSelector !== 'undefined' ? JSON.stringify(FormatSelector.selection()) : 'all'}`);
+        parts.push(`times:${typeof TimeSelector !== 'undefined' ? JSON.stringify(TimeSelector.selection()) : 'all'}`);
         parts.push(`neighborhoods:${typeof NeighborhoodSelector !== 'undefined' ? JSON.stringify(NeighborhoodSelector.selection()) : 'all'}`);
         return `${startMs}-${endMs}|${forceId}|${DiscoveryRanking.revision()}|${parts.join(',')}`;
     }
@@ -63,19 +69,47 @@ const MarkerController = (() => {
         return bucket;
     }
 
+    /**
+     * Forgets everything derived from the loaded events: cached labels, the last
+     * display, idle warming in progress and the "popup already shows this" check.
+     * Call after the data is replaced and before the next render. The caches are
+     * keyed by filters, not by data, so without this they keep the old events.
+     */
+    function invalidateLabels() {
+        state._labelCache.clear();
+        state._labelCacheOrder.length = 0;
+        state._lastDisplay = null;
+        state._popupContentSig = null;
+        _cancelIdleWarm();
+    }
+
     // ========================================
     // POPUP CONTENT
     // ========================================
 
     /**
+     * The key a venue has now. Loading more dates can move a venue onto a new key,
+     * when another venue turns out to share its exact coordinates (see the
+     * coordinate offsets in DataManager). A marker, an open popup or a history
+     * entry from before that still uses the old one.
+     */
+    function _currentKey(locationKey) {
+        const byKey = state.appState.locationsByLatLng;
+        const venueId = state._venueIdByKey.get(locationKey);
+        if (venueId == null || byKey[locationKey]?.id === venueId) return locationKey;
+        return Object.keys(byKey).find(key => byKey[key].id === venueId) || locationKey;
+    }
+
+    /**
      * Builds the shared render inputs for a location popup from current
      * filter/forced-event state, so the lazy popup callback and the
      * open-popup refresh stay in sync.
-     * @param {string} locationKey - Location key in "lat,lng" format
+     * @param {string} popupKey - Location key the popup was opened with
      * @returns {Object} { locationInfo, eventsToDisplay, currentPopupFilters,
      *                     filterFunctions, forceDisplayEventId, selectedDates }
      */
-    function _buildPopupRenderInputs(locationKey) {
+    function _buildPopupRenderInputs(popupKey) {
+        const locationKey = _currentKey(popupKey);
         const selectedDates = state.filterProvider.getSelectedDates();
         const currentPopupFilters = {
             sliderStartDate: selectedDates[0],
@@ -83,22 +117,46 @@ const MarkerController = (() => {
             tagStates: state.filterProvider.getTagStates()
         };
 
-        const filterFunctions = {
-            getLocationInfo: (key) => state.appState.locationsByLatLng[key]
-        };
-
         // Handle forced display event (e.g., from search)
-        let eventsToDisplay = state.appState.eventsByLatLngInDateRange[locationKey] || [];
+        // Events stay grouped by the old key until the next render regroups them
+        const eventsByKey = state.appState.eventsByLatLngInDateRange;
+        let eventsToDisplay = eventsByKey[locationKey] || eventsByKey[popupKey] || [];
         const forceDisplayEventId = state.eventProvider.getForceDisplayEventId();
-        if (forceDisplayEventId) {
-            const isForcedEventPresent = eventsToDisplay.some(e => e.id === forceDisplayEventId);
+        const openedForId = forceDisplayEventId || state._openedForEventId;
+        if (openedForId) {
+            const isForcedEventPresent = eventsToDisplay.some(e => e.id === openedForId);
             if (!isForcedEventPresent) {
-                const forcedEvent = state.appState.eventsById[forceDisplayEventId];
+                const forcedEvent = state.appState.eventsById[openedForId];
                 if (forcedEvent && forcedEvent.locationKey === locationKey) {
                     eventsToDisplay = [...eventsToDisplay, forcedEvent];
                 }
             }
         }
+
+        // The date filter's copies can be older than the descriptions, which load later
+        eventsToDisplay = eventsToDisplay.map(event => {
+            const description = !event.description && state.appState.eventsById[event.id]?.description;
+            return description ? { ...event, description } : event;
+        });
+
+        const shown = new Set(eventsToDisplay.map(event => event.id));
+        const filterFunctions = {
+            getLocationInfo: (key) => state.appState.locationsByLatLng[key],
+            getAreaName: (key) => NeighborhoodSelector.smallestArea(state.appState.locationsByLatLng[key]?.tags),
+            // The visitor turned the card to another event: it stays, and the marker shows it too
+            onOpen: (event) => {
+                state._leadEventId = state._openedForEventId = event.id;
+                // It goes before the event the popup was opened for
+                state.eventProvider.setForceDisplayEventId(null);
+                if (state._lastDisplay) displayEventsOnMap(state._lastDisplay.locationsToDisplay);
+            },
+            others: {
+                events: state.appState.allEvents.filter(event => event.locationKey === locationKey && !shown.has(event.id) && event.occurrences?.length),
+                isShown: state._showsOtherEvents,
+                isFiltered: FormatSelector.selection() !== null || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours(),
+                onShow: () => { state._showsOtherEvents = true; }
+            }
+        };
 
         return {
             locationInfo: state.appState.locationsByLatLng[locationKey],
@@ -106,34 +164,105 @@ const MarkerController = (() => {
             currentPopupFilters,
             filterFunctions,
             forceDisplayEventId,
+            leadEventId: state._leadEventId,
             selectedDates
         };
     }
 
     /**
+     * Everything that decides what a popup shows, so an unrelated filter change
+     * can skip the rebuild (the costliest part of a tag toggle with a popup
+     * open, ~3-10ms). The event list at a location is date-filtered, not
+     * tag-filtered, so the only filter changes that alter the popup (event sort
+     * order, tag-chip styling) are:
+     *   - a change to any required/forbidden tag (can reorder anything), or
+     *   - a change to a *selected* tag these events are filtered by: their own
+     *     tags, their venue's, or an organizer.
+     * Toggling any other selected tag — the common case while filtering the
+     * whole map with a popup open — can't change anything here.
+     */
+    function _popupSignature(locationKey, inputs) {
+        const { locationInfo, eventsToDisplay, currentPopupFilters, forceDisplayEventId, filterFunctions } = inputs;
+        const tagStates = currentPopupFilters.tagStates || {};
+        const localTags = new Set();
+        for (const event of eventsToDisplay) {
+            for (const tag of Utils.eventFilterTags(event, locationInfo)) localTags.add(tag);
+        }
+        const relevantTagParts = [];
+        for (const tag in tagStates) {
+            const st = tagStates[tag];
+            if (st === 'required' || st === 'forbidden') relevantTagParts.push(tag + ':' + st);
+            else if (st === 'selected' && localTags.has(tag)) relevantTagParts.push(tag + ':s');
+        }
+        relevantTagParts.sort();
+        return [
+            locationKey,
+            currentPopupFilters.sliderStartDate, currentPopupFilters.sliderEndDate,
+            forceDisplayEventId || '',
+            // The dates it shows change with the time of day too
+            eventsToDisplay.map(e => [e.id, ...(e.matching_occurrences || []).map(o => o.start.getTime())].join('@')).join(','),
+            filterFunctions.others.events.length, filterFunctions.others.isFiltered,
+            DiscoveryRanking.revision(),
+            relevantTagParts.join('|')
+        ].join('§');
+    }
+
+    /** Builds popup content and remembers what it shows. */
+    function _renderPopupContent(inputs, signature, previousView = null) {
+        const content = PopupContentBuilder.createLocationPopupContent(
+            inputs.locationInfo,
+            inputs.eventsToDisplay,
+            inputs.currentPopupFilters,
+            state.appState.geotagsSet,
+            inputs.filterFunctions,
+            inputs.forceDisplayEventId,
+            inputs.selectedDates[0],
+            previousView,
+            inputs.leadEventId
+        );
+        // Forced-display renders inject a transient event, so don't record them
+        // as the steady state.
+        state._popupContentSig = inputs.forceDisplayEventId ? null : signature;
+        return content;
+    }
+
+    /**
      * Creates a popup content callback for a location
      * @param {string} locationKey - Location key in "lat,lng" format
-     * @returns {Function} Callback that generates popup HTML
+     * @returns {Function} Callback that generates the popup's element
      */
     function createPopupContentCallback(locationKey) {
+        const venueId = state.appState.locationsByLatLng[locationKey]?.id;
+        if (venueId != null) state._venueIdByKey.set(locationKey, venueId);
         return () => {
-            const { locationInfo, eventsToDisplay, currentPopupFilters, filterFunctions,
-                    forceDisplayEventId, selectedDates } = _buildPopupRenderInputs(locationKey);
-            return PopupContentBuilder.createLocationPopupContent(
-                locationInfo,
-                eventsToDisplay,
-                currentPopupFilters,
-                state.appState.geotagsSet,
-                filterFunctions,
-                forceDisplayEventId,
-                selectedDates[0]
-            );
+            // A popup opened for one event (a link, a search result) keeps it while
+            // it is open, even if the event is over or outside the filters.
+            state._openedForEventId = state.eventProvider.getForceDisplayEventId();
+            state._leadEventId = state._openedForEventId ?? MapManager.getMarkerEventId(locationKey);
+            state._showsOtherEvents = false;
+            const inputs = _buildPopupRenderInputs(locationKey);
+            return _renderPopupContent(inputs, _popupSignature(locationKey, inputs));
         };
     }
 
     // ========================================
     // MARKER DISPLAY
     // ========================================
+
+    /**
+     * What the open popup leads with, for its marker to show too: the event it was
+     * opened for or turned to or, once the filters leave that out, the best one left.
+     * @param {Object} sortCtx - From _buildSortCtx
+     * @returns {{locationKey: string, eventId: *}|null} Null without an open popup
+     */
+    function _openPopupLead(sortCtx) {
+        const popupKey = findOpenPopup()?.locationKey;
+        if (!popupKey) return null;
+        const locationKey = _currentKey(popupKey);
+        const events = state.appState.eventsByLatLngInDateRange[locationKey] || [];
+        const { sectionEvents } = PopupContentBuilder.getDefaultSectionAndEvents(events, { ...sortCtx, leadEventId: state._leadEventId });
+        return sectionEvents.length ? { locationKey, eventId: sectionEvents[0].id } : null;
+    }
 
     /**
      * Displays markers for locations with matching events
@@ -237,7 +366,8 @@ const MarkerController = (() => {
             labelEventsByKey,
             state.appState.locationsByLatLng,
             callbacks,
-            locationsToDisplay
+            locationsToDisplay,
+            _openPopupLead(sortCtx)
         );
 
         if (FP) {
@@ -253,12 +383,15 @@ const MarkerController = (() => {
 
     let _idleWarmHandle = null;
     let _idleWarmGeneration = 0;
+    function _cancelIdleWarm() {
+        _idleWarmGeneration++;
+        if (_idleWarmHandle == null) return;
+        (window.cancelIdleCallback || clearTimeout)(_idleWarmHandle);
+        _idleWarmHandle = null;
+    }
     function _scheduleIdleWarm(sortCtx, locationsToDisplay, cacheBucket) {
-        const generation = ++_idleWarmGeneration;
-        if (_idleWarmHandle != null) {
-            (window.cancelIdleCallback || clearTimeout)(_idleWarmHandle);
-            _idleWarmHandle = null;
-        }
+        _cancelIdleWarm();
+        const generation = _idleWarmGeneration;
         const ric = window.requestIdleCallback || ((cb) => setTimeout(() => cb({ timeRemaining: () => 16, didTimeout: false }), 50));
         const keysToWarm = [];
         for (const locationKey in locationsToDisplay) {
@@ -328,16 +461,11 @@ const MarkerController = (() => {
             labelEventsByKey,
             state.appState.locationsByLatLng,
             callbacks,
-            locationsToDisplay
+            locationsToDisplay,
+            _openPopupLead(sortCtx)
         );
     }
 
-    /**
-     * Updates the content of an open popup with current filters
-     *
-     * @param {maplibregl.Popup} openPopup - The open popup to update
-     * @returns {boolean} True if popup was updated, false otherwise
-     */
     /**
      * Force a rebuild of the currently open popup/bottom sheet, bypassing the
      * unchanged-content early-out in updateOpenPopupContent (whose signature
@@ -349,6 +477,14 @@ const MarkerController = (() => {
         return updateOpenPopupContent(MapManager.getCurrentPopup());
     }
 
+    /**
+     * Updates the content of an open popup with current filters, keeping the
+     * event the visitor turned to, what they unfolded, their scroll position and
+     * keyboard focus.
+     *
+     * @param {maplibregl.Popup} openPopup - The open popup to update
+     * @returns {boolean} True if popup was updated, false otherwise
+     */
     function updateOpenPopupContent(openPopup) {
         // Handle sheet detail case (mobile) — openPopup is null but sheet is open
         const isSheetDetail = !openPopup && typeof Sheet !== 'undefined' && Sheet.isDetailMode();
@@ -359,85 +495,27 @@ const MarkerController = (() => {
             : MapManager.getCurrentPopupLocationKey();
         if (!locationKey) return false;
 
-        const { locationInfo, eventsToDisplay, currentPopupFilters, filterFunctions,
-                forceDisplayEventId, selectedDates } = _buildPopupRenderInputs(locationKey);
-
-        // Early-out: rebuilding the popup DOM is the costliest part of a tag
-        // toggle when a popup is open (~3-10ms). The event list at a location is
-        // date-filtered, not tag-filtered, so it's stable across tag toggles;
-        // the only filter changes that alter this popup's rendering (event sort
-        // order, dimming of non-matching events, tag-chip styling) are:
-        //   - a change to any required/forbidden tag (can dim/reorder anything), or
-        //   - a change to a *selected* tag that actually appears on these events.
-        // Toggling a selected tag absent from this location's events — the common
-        // case while filtering the whole map with a popup open — can't change
-        // anything here, so we skip the rebuild. Signature captures exactly those
-        // inputs plus the date range, the event set, and any forced event.
-        const tagStates = currentPopupFilters.tagStates || {};
-        const localTags = new Set();
-        for (const ev of eventsToDisplay) {
-            if (ev.tags) for (const t of ev.tags) localTags.add(t);
-        }
-        const relevantTagParts = [];
-        for (const tag in tagStates) {
-            const st = tagStates[tag];
-            if (st === 'required' || st === 'forbidden') relevantTagParts.push(tag + ':' + st);
-            else if (st === 'selected' && localTags.has(tag)) relevantTagParts.push(tag + ':s');
-        }
-        relevantTagParts.sort();
-        const contentSig = [
-            locationKey,
-            currentPopupFilters.sliderStartDate, currentPopupFilters.sliderEndDate,
-            forceDisplayEventId || '',
-            eventsToDisplay.map(e => e.id).join(','),
-            DiscoveryRanking.revision(),
-            relevantTagParts.join('|')
-        ].join('§');
-
-        if (!forceDisplayEventId && state._popupContentSig === contentSig) {
+        const inputs = _buildPopupRenderInputs(locationKey);
+        const signature = _popupSignature(locationKey, inputs);
+        if (!inputs.forceDisplayEventId && state._popupContentSig === signature) {
             return true; // popup already shows the current content — nothing to do
         }
 
-        // Preserve the currently active tab across rebuilds
-        const currentPopupEl = isSheetDetail
-            ? document.querySelector('#sheet .sheet-detail .maplibre-popup-content')
-            : openPopup.getElement()?.querySelector('.maplibre-popup-content');
-        const activeTabBtn = currentPopupEl?.querySelector('.popup-tab-bar .popup-tab.active');
-        const previousActiveTab = activeTabBtn ? activeTabBtn.textContent : null;
+        const root = isSheetDetail ? document.querySelector('#sheet .sheet-detail') : openPopup.getElement();
+        const view = PopupContentBuilder.readView(root);
 
-        const newContent = PopupContentBuilder.createLocationPopupContent(
-            locationInfo,
-            eventsToDisplay,
-            currentPopupFilters,
-            state.appState.geotagsSet,
-            filterFunctions,
-            forceDisplayEventId,
-            selectedDates[0],
-            previousActiveTab
-        );
-
-        // Update popup content
         const wrapper = document.createElement('div');
         wrapper.className = 'maplibre-popup-content';
-        if (newContent instanceof HTMLElement) {
-            wrapper.appendChild(newContent);
-        } else {
-            wrapper.innerHTML = newContent;
-        }
+        wrapper.appendChild(_renderPopupContent(inputs, signature, view));
         if (isSheetDetail) {
             Sheet.updateContent(wrapper);
         } else {
-            openPopup.setDOMContent(wrapper);
+            MapManager.setPopupContent(openPopup, wrapper);
         }
+        PopupContentBuilder.restoreFocus(root, view);
 
         // Clear forced display after updating
         state.eventProvider.setForceDisplayEventId(null);
-
-        // Remember what we just rendered so an unrelated next toggle can skip
-        // the rebuild. Forced-display renders inject a transient event, so don't
-        // cache them as the steady-state signature.
-        state._popupContentSig = forceDisplayEventId ? null : contentSig;
-
         return true;
     }
 
@@ -495,6 +573,7 @@ const MarkerController = (() => {
         init,
         displayEventsOnMap,
         refreshLabelsForViewport,
+        invalidateLabels,
         updateOpenPopupContent,
         refreshOpenPopupContent,
         findOpenPopup,

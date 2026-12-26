@@ -6,11 +6,10 @@
  * target FilterPanelUI and ListView write into (event list when the search box
  * is empty, search sections when a term is active) — but dock differently:
  *
- *   Desktop (>768px): a panel that slides in from the LEFT edge. A separate
- *   floating "Show list" handle (#sheet-handle), vertically centered at the
- *   screen's left edge, opens it; it is hidden while the sheet is open — the
- *   open sheet is dismissed by clicking empty map space (MapManager's click
- *   handler calls dismissToMini()). The sheet always starts collapsed — its
+ *   Desktop (>768px): a panel that slides in from the LEFT edge. The number
+ *   of events in the headline (#list-toggle) opens and closes it; clicking
+ *   empty map space closes it too (MapManager's click handler calls
+ *   dismissToMini()). The sheet always starts collapsed — its
  *   open state is not persisted across reloads. Marker popups stay as
  *   floating MapLibre popups.
  *
@@ -21,12 +20,15 @@
  *   strip itself. The sheet also has a DETAIL mode: tapping a marker shows
  *   the location popup content inside the sheet (in `.sheet-detail`, swapped
  *   with the browse content); a horizontal swipe dismisses it back to browse.
+ *   Typing a search puts the results in front of an open venue, and emptying
+ *   the box brings the venue back (showResultsOverDetail).
  *
  * This module owns only the open/snap/detail state — it does not render the
  * browse content. Whenever the browse content newly becomes visible (desktop
  * open, mobile snap up from closed, detail dismissed) it fires `onToggle(true)`
  * so FilterPanelUI re-renders; the list is skipped while hidden to avoid
- * rendering 200 cards off-screen on every map pan.
+ * rendering 200 cards off-screen on every map pan. When the sheet closes it
+ * fires `onToggle(false)`.
  *
  * @module Sheet
  */
@@ -54,9 +56,10 @@ const Sheet = (() => {
         // DOM (static markup in index.html)
         sheet: null,        // #sheet
         dragArea: null,     // .sheet-drag-area (mobile grip)
+        contentEl: null,    // .sheet-content (everything below the grip)
         browseEl: null,     // #tags-wrapper
         detailEl: null,     // .sheet-detail
-        edgeHandle: null,   // #sheet-handle (desktop "Show list" button)
+        toggleButton: null, // #list-toggle (desktop: the number of events in the headline)
 
         // Desktop open/collapsed state (persisted)
         desktopOpen: false,
@@ -67,7 +70,11 @@ const Sheet = (() => {
         // Detail mode (mobile)
         activeLocationKey: null,
         activeLngLat: null,
-        detailHasPopupTabs: false,
+        resultsOverDetail: false, // search results shown in front of the open detail
+
+        // Bumped each time the sheet opens from closed, so the list can tell a
+        // fresh opening from a return to the place the reader left.
+        openCount: 0,
 
         // Vertical drag gesture (grip)
         isDragging: false,
@@ -80,7 +87,7 @@ const Sheet = (() => {
         detailSwipeStartX: 0,
         detailSwipeStartY: 0,
 
-        onToggle: null,     // callback(true) — re-render content when browse becomes visible
+        onToggle: null,     // callback(true, { opened }) — re-render content when browse becomes visible; callback(false) — closed
         initialized: false,
         wasDesktop: null,   // breakpoint tracking for resize transitions
     };
@@ -98,28 +105,52 @@ const Sheet = (() => {
         return isDesktop() ? state.desktopOpen : state.currentSnap > 0;
     }
 
-    /** Notify the content layer that the browse content newly became visible. */
-    function _emitBrowseShown() {
-        if (typeof state.onToggle === 'function') state.onToggle(true);
+    /** Whether the detail, not the browse content, is what the sheet displays. */
+    function _isDetailShowing() {
+        return state.activeLocationKey !== null && !state.resultsOverDetail;
+    }
+
+    /**
+     * Take whatever a closed sheet hides out of the tab order: the whole panel
+     * on desktop, the content under the grip strip on mobile.
+     */
+    function _syncInert() {
+        const closed = !_isSheetShowing();
+        state.sheet.inert = isDesktop() && closed;
+        state.contentEl.inert = !isDesktop() && closed;
+    }
+
+    /**
+     * Notify the content layer that the browse content newly became visible.
+     * @param {boolean} opened - because the sheet opened, not because a venue closed
+     */
+    function _emitBrowseShown(opened) {
+        if (typeof state.onToggle === 'function') state.onToggle(true, { opened });
+    }
+
+    /** The sheet closed: what counted the list goes back to counting the map. */
+    function _emitClosed() {
+        if (typeof state.onToggle === 'function') state.onToggle(false);
     }
 
     // ========================================
-    // DESKTOP — open / collapse (click toggle, persisted)
+    // DESKTOP — open / collapse (click toggle)
     // ========================================
-
-    /** Toggle a class on both the sheet and the (separate) floating handle. */
-    function _toggleBoth(cls, on) {
-        if (state.sheet) state.sheet.classList.toggle(cls, on);
-        if (state.edgeHandle) state.edgeHandle.classList.toggle(cls, on);
-    }
 
     function _applyOpenState() {
-        _toggleBoth('sheet-collapsed', !state.desktopOpen);
-        // The handle is hidden while the sheet is open (CSS); its label is the
-        // static "Show list" from the markup. Empty-map clicks dismiss the open
-        // sheet (MapManager's click handler).
-        if (state.edgeHandle) {
-            state.edgeHandle.setAttribute('aria-expanded', state.desktopOpen ? 'true' : 'false');
+        state.sheet.classList.toggle('sheet-collapsed', !state.desktopOpen);
+        state.toggleButton?.setAttribute('aria-expanded', String(state.desktopOpen));
+        _syncInert();
+    }
+
+    /** What the list holds ("353 events"), on the desktop button and the closed mobile strip. */
+    function setListLabel(text) {
+        if (text === state.listLabel) return;
+        state.listLabel = text;
+        for (const [el, label] of [[state.toggleButton, state.toggleButton], [state.dragArea, state.dragArea?.querySelector('.sheet-handle-label')]]) {
+            if (!label) continue;
+            label.textContent = text;
+            el.setAttribute('aria-label', `Event list: ${text}`);
         }
     }
 
@@ -133,7 +164,7 @@ const Sheet = (() => {
         const panel = document.getElementById('filter-panel');
         if (!panel) return;
         const rect = panel.getBoundingClientRect();
-        const height = Math.max(48, Math.round(rect.bottom));
+        const height = Math.round(rect.bottom);
         document.documentElement.style.setProperty('--top-bar-height', height + 'px');
     }
 
@@ -148,9 +179,11 @@ const Sheet = (() => {
         const next = !!v;
         const changed = next !== state.desktopOpen;
         state.desktopOpen = next;
+        if (changed && next) state.openCount++;
         if (state.desktopOpen) _measureTopOffset();
         _applyOpenState();
-        if (changed && state.desktopOpen) _emitBrowseShown();
+        if (!changed) return;
+        if (next) _emitBrowseShown(true); else _emitClosed();
     }
 
     // ========================================
@@ -160,11 +193,13 @@ const Sheet = (() => {
     function _showBrowse() {
         if (state.browseEl) state.browseEl.style.display = '';
         if (state.detailEl) state.detailEl.style.display = 'none';
+        state.sheet?.classList.remove('is-detail');
     }
 
     function _showDetail() {
         if (state.browseEl) state.browseEl.style.display = 'none';
         if (state.detailEl) state.detailEl.style.display = 'block';
+        state.sheet?.classList.add('is-detail');
     }
 
     function _snapTo(snapRatio) {
@@ -175,10 +210,14 @@ const Sheet = (() => {
         state.sheet.style.height = `${h}px`;
         state.sheet.classList.toggle('open', snapRatio > 0);
         state.sheet.classList.toggle('full', snapRatio >= SNAP_FULL);
-        // Browse content newly visible → ask the content layer to render it.
-        if (prev <= 0 && snapRatio > 0 && !state.activeLocationKey) {
-            _emitBrowseShown();
+        if (state.dragArea) state.dragArea.setAttribute('aria-expanded', String(snapRatio > 0));
+        _syncInert();
+        if (prev <= 0 && snapRatio > 0) {
+            state.openCount++;
+            // Browse content newly visible → ask the content layer to render it.
+            if (!_isDetailShowing()) _emitBrowseShown(true);
         }
+        if (prev > 0 && snapRatio <= 0) _emitClosed();
     }
 
     function _clearDetail() {
@@ -187,14 +226,14 @@ const Sheet = (() => {
 
         state.activeLocationKey = null;
         state.activeLngLat = null;
-        state.detailHasPopupTabs = false;
+        state.resultsOverDetail = false;
 
         if (state.detailEl) state.detailEl.innerHTML = '';
         _showBrowse();
 
         // Browse content is stale/empty behind the detail layer — repopulate
         // if the sheet is still open (either platform).
-        if (_isSheetShowing()) _emitBrowseShown();
+        if (_isSheetShowing()) _emitBrowseShown(false);
 
         // Clear marker highlight
         if (typeof MapManager !== 'undefined') {
@@ -328,7 +367,6 @@ const Sheet = (() => {
 
     function _onDetailSwipeEnd(e) {
         if (!state.activeLocationKey) return;
-        if (state.detailHasPopupTabs) return; // Don't dismiss via swipe when popup has its own tabs
         const touch = e.changedTouches?.[0];
         if (!touch) return;
 
@@ -356,6 +394,27 @@ const Sheet = (() => {
             _clearAndClose(true);
         }
         HistoryManager.push();
+    }
+
+    /** Keyboard equivalents: the grip acts as a button, and Escape inside the
+     *  sheet steps back out of it (venue → list → closed). */
+    function _onGripKeydown(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        _onGripTap();
+    }
+
+    function _onSheetKeydown(e) {
+        // A desktop popup in front of the list takes the key first (MapManager).
+        if (e.key !== 'Escape' || e.defaultPrevented || !_isSheetShowing()) return;
+        e.preventDefault();
+        if (_isDetailShowing()) {
+            _clearDetail();
+            HistoryManager.push();
+        } else {
+            dismissToMini();
+            (isDesktop() ? state.toggleButton : state.dragArea)?.focus();
+        }
     }
 
     // --- Shared drag helpers ---
@@ -401,7 +460,7 @@ const Sheet = (() => {
                 _measureTopOffset();
             } else {
                 // Crossed to mobile: start closed (mini strip).
-                _toggleBoth('sheet-collapsed', false);
+                state.sheet.classList.remove('sheet-collapsed');
                 state.sheet.classList.add('no-transition');
                 _snapTo(0);
                 state.sheet.offsetHeight;
@@ -449,8 +508,7 @@ const Sheet = (() => {
 
     /**
      * Exits detail mode back to the browse list, keeping the sheet open.
-     * Desktop panel-detail's "← Back to list" and history restores use this;
-     * a no-op when no detail is active.
+     * History restores use this; a no-op when no detail is active.
      */
     function closeDetail() {
         if (state.activeLocationKey) _clearDetail();
@@ -463,11 +521,22 @@ const Sheet = (() => {
     /** Whether the browse content (#results-container) is actually on screen —
      *  the gate for rendering the list view. */
     function isBrowseVisible() {
-        return _isSheetShowing() && !state.activeLocationKey;
+        return _isSheetShowing() && !_isDetailShowing();
     }
 
     function isDetailMode() {
         return state.activeLocationKey !== null;
+    }
+
+    /**
+     * Shows the search results in front of an open venue (mobile), or brings
+     * the venue back. The venue stays open meanwhile: its marker stays selected
+     * and its content keeps refreshing. A no-op when no venue is open.
+     */
+    function showResultsOverDetail(on) {
+        if (!state.activeLocationKey || state.resultsOverDetail === on) return;
+        state.resultsOverDetail = on;
+        if (on) _showBrowse(); else _showDetail();
     }
 
     function snapTo(snap) {
@@ -479,46 +548,21 @@ const Sheet = (() => {
     }
 
     /**
-     * Desktop detail gets a "← Back to list" header above the content; the
-     * content itself goes into .sheet-detail-body so updateContent refreshes
-     * can never clobber the header. Mobile keeps the bare content (its exit
-     * affordance is the horizontal swipe).
-     */
-    function _wrapDetailContent(contentElement) {
-        if (!isDesktop()) return contentElement;
-        const frag = document.createDocumentFragment();
-        const back = document.createElement('button');
-        back.type = 'button';
-        back.className = 'sheet-detail-back';
-        back.textContent = '← Back to list';
-        // closeDetail fires popupclose, whose handler owns the history push
-        back.addEventListener('click', () => closeDetail());
-        const body = document.createElement('div');
-        body.className = 'sheet-detail-body';
-        body.appendChild(contentElement);
-        frag.appendChild(back);
-        frag.appendChild(body);
-        return frag;
-    }
-
-    /**
      * Shows a location's popup content inside the mobile sheet.
      */
     function openDetail(locationKey, lngLat, contentElement) {
         // Already showing this location
-        if (state.activeLocationKey === locationKey && _isSheetShowing()) return;
+        if (state.activeLocationKey === locationKey && _isSheetShowing() && _isDetailShowing()) return;
 
         state.activeLocationKey = locationKey;
         state.activeLngLat = lngLat;
+        state.resultsOverDetail = false;
 
         // Set detail content
         state.detailEl.innerHTML = '';
-        state.detailEl.appendChild(_wrapDetailContent(contentElement));
+        state.detailEl.appendChild(contentElement);
         state.detailEl.scrollTop = 0;
         _showDetail();
-
-        // Track whether popup has its own tab bar (prevents swipe-to-dismiss)
-        state.detailHasPopupTabs = !!contentElement.querySelector('.popup-tab-bar');
 
         // Open the mobile sheet if closed.
         if (state.currentSnap < SNAP_PEEK) {
@@ -537,12 +581,9 @@ const Sheet = (() => {
 
     function updateContent(contentElement) {
         if (!state.activeLocationKey) return;
-        const body = state.detailEl.querySelector('.sheet-detail-body');
-        const target = body || state.detailEl;
-        target.innerHTML = '';
-        target.appendChild(contentElement);
-        target.scrollTop = 0;
-        state.detailHasPopupTabs = !!contentElement.querySelector('.popup-tab-bar');
+        state.detailEl.innerHTML = '';
+        state.detailEl.appendChild(contentElement);
+        state.detailEl.scrollTop = 0;
     }
 
     function setMap(mapInstance) {
@@ -552,16 +593,18 @@ const Sheet = (() => {
     /**
      * @param {Object} config
      * @param {Function} [config.onToggle] - called with `true` whenever the
-     *   browse content newly becomes visible (open / snap up / detail dismissed)
+     *   browse content newly becomes visible (open / snap up / detail dismissed),
+     *   and `{ opened }`: whether the sheet itself has just opened
      */
     function init(config = {}) {
         if (state.initialized) return;
         state.sheet = document.getElementById('sheet');
         if (!state.sheet) return;
         state.dragArea = state.sheet.querySelector('.sheet-drag-area');
+        state.contentEl = state.sheet.querySelector('.sheet-content');
         state.browseEl = document.getElementById('tags-wrapper');
         state.detailEl = state.sheet.querySelector('.sheet-detail');
-        state.edgeHandle = document.getElementById('sheet-handle');
+        state.toggleButton = document.getElementById('list-toggle');
         state.onToggle = config.onToggle || null;
         state.wasDesktop = isDesktop();
 
@@ -570,10 +613,11 @@ const Sheet = (() => {
         _measureTopOffset();
         _applyOpenState();
 
-        // Desktop edge handle — only visible (and clickable) while collapsed
-        if (state.edgeHandle) {
-            state.edgeHandle.addEventListener('click', () => _setDesktopOpen(true));
-        }
+        state.toggleButton?.addEventListener('click', () => {
+            if (state.desktopOpen) dismissToMini(); else _setDesktopOpen(true);
+        });
+        state.sheet.addEventListener('keydown', _onSheetKeydown);
+        state.toggleButton?.addEventListener('keydown', _onSheetKeydown); // the focus stays on it when it opens the list
 
         // Mobile grip — drag + tap. Touch events follow the touchstart target,
         // so move/end fire even when the finger leaves the grip.
@@ -583,6 +627,9 @@ const Sheet = (() => {
             state.dragArea.addEventListener('touchend', _onDragEnd, { passive: true });
             state.dragArea.addEventListener('touchcancel', _onDragEnd, { passive: true });
             state.dragArea.addEventListener('click', _onGripTap);
+            state.dragArea.addEventListener('keydown', _onGripKeydown);
+            state.dragArea.tabIndex = 0;
+            state.dragArea.setAttribute('aria-expanded', 'false');
         }
 
         // Detail content — horizontal swipe to dismiss
@@ -606,11 +653,14 @@ const Sheet = (() => {
         isOpen,
         isBrowseVisible,
         isDetailMode,
+        showResultsOverDetail,
         openDetail,
         updateContent,
         snapTo,
+        setListLabel,
         getCurrentSnap: () => (isDesktop() ? 0 : state.currentSnap),
         getCurrentLocationKey: () => state.activeLocationKey,
+        getOpenCount: () => state.openCount,
         measureTopOffset: _measureTopOffset,
         SNAP_PEEK,
     };

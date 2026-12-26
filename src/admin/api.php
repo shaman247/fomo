@@ -34,22 +34,58 @@ require_once 'db_config.php';
 // POST ACTIONS
 // ============================================================================
 
+/** Set events columns and record each change in the edit log, as EditLogger does in Python. */
+function updateEvent($pdo, $eventId, $fields) {
+    $pdo->beginTransaction();
+    $columns = implode(', ', array_keys($fields));
+    $stmt = $pdo->prepare("SELECT $columns FROM events WHERE id = ? FOR UPDATE");
+    $stmt->execute([$eventId]);
+    $current = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$current) {
+        $pdo->rollBack();
+        return false;
+    }
+    $log = $pdo->prepare("
+        INSERT INTO edits (edit_uuid, table_name, record_id, field_name, action, old_value, new_value,
+                           source, editor_info, applied_at)
+        VALUES (UUID(), 'events', ?, ?, 'UPDATE', ?, ?, 'local', 'admin', NOW())");
+    foreach ($fields as $column => $value) {
+        if ((string)$current[$column] === (string)$value) continue;
+        $pdo->prepare("UPDATE events SET $column = ? WHERE id = ?")->execute([$value, $eventId]);
+        $log->execute([$eventId, $column, $current[$column], $value]);
+    }
+    $pdo->commit();
+    return true;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // Another site can send a POST here, but not with a custom header: the browser asks first
+    // (CORS preflight) and this server never agrees.
+    if (($_SERVER['HTTP_X_FOMO_ADMIN'] ?? '') !== '1') {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'error' => 'Missing X-Fomo-Admin header']);
+        exit;
+    }
     $input = json_decode(file_get_contents('php://input'), true);
     $action = $input['action'] ?? '';
 
     switch ($action) {
         case 'toggle_suppressed':
             $eventId = (int)($input['event_id'] ?? 0);
-            $suppressed = (int)($input['suppressed'] ?? 0);
+            $suppressed = empty($input['suppressed']) ? 0 : 1;
 
             if ($eventId <= 0) {
                 echo json_encode(['success' => false, 'error' => 'Invalid event ID']);
                 exit;
             }
 
-            $stmt = $pdo->prepare("UPDATE events SET suppressed = ? WHERE id = ?");
-            $stmt->execute([$suppressed, $eventId]);
+            // Hiding or showing an event by hand is a review decision, so mark it reviewed:
+            // suppressed = 1 with reviewed = 0 reads as "hidden by mistake" (see merge_pair in
+            // scripts/find_duplicate_events.py).
+            if (!updateEvent($pdo, $eventId, ['suppressed' => $suppressed, 'reviewed' => 1])) {
+                echo json_encode(['success' => false, 'error' => 'Event not found']);
+                exit;
+            }
 
             echo json_encode(['success' => true, 'event_id' => $eventId, 'suppressed' => $suppressed]);
             exit;

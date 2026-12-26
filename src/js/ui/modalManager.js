@@ -1,13 +1,14 @@
 /**
  * ModalManager Module
  *
- * Manages modal dialogs for the application.
- * Handles welcome modal and settings modal functionality.
+ * Manages the welcome and settings dialogs, and what every dialog shares.
+ *
+ * All dialogs are native <dialog>s opened with showModal(), which keeps focus
+ * inside them, closes them on Escape and returns focus to what opened them.
  *
  * Features:
- * - Welcome modal for first-time visitors
- * - Settings modal for user preferences (theme, emoji font)
- * - Keyboard navigation (Escape key support)
+ * - Welcome dialog for first-time visitors
+ * - Settings dialog (theme)
  * - Click-outside-to-close behavior
  *
  * @module ModalManager
@@ -22,37 +23,28 @@ const ModalManager = (() => {
      */
     const state = {
         // Callbacks
-        onThemeChange: null,
-
-        // DOM references
-        settingsModal: null,
-        welcomeModal: null
+        onThemeChange: null
     };
 
     // ========================================
-    // SHARED DISMISS WIRING
+    // SHARED
     // ========================================
 
-    /**
-     * Wires standard dismiss behavior onto a modal: click-to-close and
-     * Escape-to-close while the modal is shown.
-     * @param {HTMLElement} modal - The modal overlay element
-     * @param {Function} close - Closes the modal
-     * @param {Object} [options]
-     * @param {boolean} [options.closeOnAnyClick=false] - Close on any click on
-     *   the modal (including its content), not just the backdrop
-     */
-    function wireDismiss(modal, close, { closeOnAnyClick = false } = {}) {
-        modal.addEventListener('click', (e) => {
-            if (closeOnAnyClick || e.target === modal) {
-                close();
-            }
-        });
+    /** Opens a dialog as a modal. Showing one that is already open throws. */
+    function show(dialog) {
+        if (!dialog.open) dialog.showModal();
+    }
 
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && modal.classList.contains('show')) {
-                close();
-            }
+    /**
+     * Closes a dialog on a click outside it. The backdrop belongs to the dialog,
+     * so only the position tells it from the dialog's own padding.
+     * @param {HTMLDialogElement} dialog
+     */
+    function closeOnBackdropClick(dialog) {
+        dialog.addEventListener('click', (e) => {
+            if (e.target !== dialog) return;
+            const r = dialog.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
         });
     }
 
@@ -76,22 +68,16 @@ const ModalManager = (() => {
     function initSettingsModal(callbacks = {}) {
         state.onThemeChange = callbacks.onThemeChange;
 
-        const modal = document.getElementById('settings-modal');
+        const dialog = document.getElementById('settings-modal');
         const closeBtn = document.getElementById('settings-close-btn');
         const themeOptions = document.getElementById('theme-options');
 
         _syncThemeRadios();
 
-        if (!modal || !closeBtn || !themeOptions) return;
-        state.settingsModal = modal;
+        if (!dialog || !closeBtn || !themeOptions) return;
 
-        // Close modal when clicking close button
-        closeBtn.addEventListener('click', () => {
-            closeSettingsModal();
-        });
-
-        // Close modal when clicking outside or on Escape
-        wireDismiss(modal, closeSettingsModal);
+        closeBtn.addEventListener('click', () => dialog.close());
+        closeOnBackdropClick(dialog);
 
         // Handle changes to the Dark and Light options.
         themeOptions.addEventListener('change', (e) => {
@@ -105,21 +91,8 @@ const ModalManager = (() => {
      * Opens the settings modal
      */
     function openSettingsModal() {
-        const modal = state.settingsModal || document.getElementById('settings-modal');
-        if (modal) {
-            _syncThemeRadios();
-            modal.classList.add('show');
-        }
-    }
-
-    /**
-     * Closes the settings modal
-     */
-    function closeSettingsModal() {
-        const modal = state.settingsModal || document.getElementById('settings-modal');
-        if (modal) {
-            modal.classList.remove('show');
-        }
+        _syncThemeRadios();
+        show(document.getElementById('settings-modal'));
     }
 
     // ========================================
@@ -130,14 +103,10 @@ const ModalManager = (() => {
      * Initializes the welcome modal
      */
     function initWelcomeModal() {
-        const modal = document.getElementById('welcome-modal');
+        const dialog = document.getElementById('welcome-modal');
 
-        if (!modal) return;
-
-        state.welcomeModal = modal;
-
-        // Close modal when clicking anywhere on it, or on Escape
-        wireDismiss(modal, closeWelcomeModal, { closeOnAnyClick: true });
+        // Closes on a click anywhere, inside it or out
+        dialog?.addEventListener('click', () => dialog.close());
     }
 
     /**
@@ -153,28 +122,8 @@ const ModalManager = (() => {
 
             // Show the welcome modal after a short delay to let the page load
             setTimeout(() => {
-                openWelcomeModal();
+                show(document.getElementById('welcome-modal'));
             }, 50);
-        }
-    }
-
-    /**
-     * Opens the welcome modal
-     */
-    function openWelcomeModal() {
-        const modal = state.welcomeModal || document.getElementById('welcome-modal');
-        if (modal) {
-            modal.classList.add('show');
-        }
-    }
-
-    /**
-     * Closes the welcome modal
-     */
-    function closeWelcomeModal() {
-        const modal = state.welcomeModal || document.getElementById('welcome-modal');
-        if (modal) {
-            modal.classList.remove('show');
         }
     }
 
@@ -184,7 +133,8 @@ const ModalManager = (() => {
 
     return {
         // Shared
-        wireDismiss,
+        show,
+        closeOnBackdropClick,
 
         // Settings modal
         initSettingsModal,

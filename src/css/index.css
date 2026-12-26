@@ -28,7 +28,9 @@
 /* === Components === */
 /* Each component file is self-contained with its own mobile styles */
 
-@import './filter-panel.css';  /* Left sidebar with filters and search */
+@import './filter-panel.css';  /* Top bar: logo, search, filters, and the headline */
+@import './menus.css';         /* What drops down from them, and the phone's list of filters */
+@import './event-list.css';    /* The event list and search results in the sheet */
 @import './tags.css';          /* Tag button component and states */
 @import './map.css';           /* MapLibre map, markers, and controls */
 @import './popups.css';        /* Location popups with event details */
@@ -36,4 +38,6 @@
 @import './modals.css';        /* Dialogs, settings, and notifications */
 
 @import './interests.css';
+@import './favorites-calendar.css';
 @import 'structured-search.css';
+@import './motion.css';        /* Press feedback; extends the transitions above */

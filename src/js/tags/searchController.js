@@ -4,7 +4,8 @@
  * Handles the search input UI functionality including:
  * - Debounced search input handling
  * - Special search term detection (debug, noto)
- * - Mobile sheet auto-open on typing
+ * - Mobile sheet auto-open on typing, in front of any open venue
+ * - Telling screen readers what a search came to, once typing stops
  * - Search input event management
  *
  * Note: This is distinct from SearchManager which handles the search algorithm/scoring.
@@ -13,6 +14,9 @@
  * @module SearchController
  */
 const SearchController = (() => {
+    /** Without typing for this long, a search is what the reader meant. */
+    const SETTLED_MS = 1500;
+
     // ========================================
     // STATE
     // ========================================
@@ -23,12 +27,15 @@ const SearchController = (() => {
     const state = {
         searchTimer: null,
         searchVersion: 0,
+        settledTimer: null,
         // DOM elements
         searchInputDOM: null,
+        announcementDOM: null,
 
         // Callbacks
         onSpecialSearchTerm: null,
-        performSearchCallback: null
+        performSearchCallback: null,
+        summarizeSearch: null
     };
 
     // ========================================
@@ -41,21 +48,35 @@ const SearchController = (() => {
      */
     function handleSearchKeydown(e) {
         if (e.key === 'Escape') {
-            clearSearch();
+            clearSearch({ keepFocus: true });
         }
     }
 
     /**
      * Clears the search input and results
+     * @param {Object} [options]
+     * @param {boolean} [options.keepFocus] - Stay in the box (Escape); otherwise a phone's keyboard closes
      */
-    function clearSearch() {
+    function clearSearch({ keepFocus = false } = {}) {
         if (state.searchInputDOM) {
             state.searchInputDOM.value = '';
         }
+        showResults(false);
         scheduleSearch('');
-        if (state.searchInputDOM) {
+        announceResults();
+        if (state.searchInputDOM && !keepFocus) {
             state.searchInputDOM.blur();
         }
+    }
+
+    /**
+     * Mobile: while there is a term, the results take the sheet, opening it and
+     * covering any venue it shows; without one, that venue comes back.
+     */
+    function showResults(on) {
+        if (typeof Sheet === 'undefined' || !Utils.isMobileLayout()) return;
+        Sheet.showResultsOverDetail(on);
+        if (on && Sheet.getCurrentSnap() < Sheet.SNAP_PEEK) Sheet.open();
     }
 
     function scheduleSearch(term) {
@@ -73,6 +94,30 @@ const SearchController = (() => {
         }
     }
 
+    /**
+     * Announces the results once they have settled, not with every letter.
+     * @param {boolean} [isTyped] - Count it when there are none
+     */
+    function announceResults(isTyped = false) {
+        clearTimeout(state.settledTimer);
+        state.settledTimer = setTimeout(() => {
+            const { text, isEmpty } = state.summarizeSearch?.() || { text: '', isEmpty: false };
+            if (state.announcementDOM) state.announcementDOM.textContent = text;
+            if (isTyped && isEmpty && state.searchInputDOM.value.trim().length > 1 && typeof Analytics !== 'undefined') {
+                Analytics.count('search_empty');
+            }
+        }, SETTLED_MS);
+    }
+
+    /** Announces how many events a filter change left, or what it did to the open search. */
+    function announceFilterResult(countText) {
+        if (state.searchInputDOM?.value.trim()) return announceResults();
+        clearTimeout(state.settledTimer);
+        state.settledTimer = setTimeout(() => {
+            if (state.announcementDOM) state.announcementDOM.textContent = countText;
+        }, SETTLED_MS);
+    }
+
     // ========================================
     // PUBLIC API
     // ========================================
@@ -82,10 +127,12 @@ const SearchController = (() => {
      * @param {Object} config - Configuration object
      * @param {Function} [config.onSpecialSearchTerm] - Callback for special search terms (debug, noto)
      * @param {Function} config.performSearchCallback - Callback to perform search
+     * @param {Function} [config.summarizeSearch] - () => { text, isEmpty } of the last search
      */
     function init(config) {
         state.onSpecialSearchTerm = config.onSpecialSearchTerm || null;
         state.performSearchCallback = config.performSearchCallback;
+        state.summarizeSearch = config.summarizeSearch || null;
 
         state.searchInputDOM = document.getElementById('omni-search-input');
 
@@ -93,6 +140,12 @@ const SearchController = (() => {
             console.warn("SearchController: searchInputDOM not found.");
             return;
         }
+
+        // Screen readers only follow a live region that was there before its text
+        state.announcementDOM = document.createElement('div');
+        state.announcementDOM.className = 'visually-hidden';
+        state.announcementDOM.setAttribute('role', 'status');
+        document.body.appendChild(state.announcementDOM);
 
         // Add keydown handler for Escape
         state.searchInputDOM.addEventListener('keydown', handleSearchKeydown);
@@ -108,14 +161,14 @@ const SearchController = (() => {
             // Debounce regular search
             scheduleSearch(searchTerm);
 
-            // On mobile, open the sheet to peek as soon as the user starts
-            // typing (renderFilters' auto-open only fires after the debounce)
-            if (searchTerm && Utils.isMobileLayout()) {
-                if (typeof Sheet !== 'undefined' && Sheet.getCurrentSnap() < Sheet.SNAP_PEEK) {
-                    Sheet.open();
-                }
-            }
+            // Right away, not after the debounce (renderFilters' auto-open)
+            showResults(!!searchTerm);
+            announceResults(true);
+        });
 
+        // Back to the box from a venue opened out of the results: show them again
+        state.searchInputDOM.addEventListener('click', () => {
+            if (state.searchInputDOM.value) showResults(true);
         });
 
         state.searchInputDOM.addEventListener('focus', (e) => {
@@ -132,6 +185,8 @@ const SearchController = (() => {
 
     return {
         init,
-        clearSearch
+        clearSearch,
+        announceFilterResult,
+        announceResults
     };
 })();

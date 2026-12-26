@@ -17,7 +17,7 @@ const Analytics = (() => {
     const MILESTONES = [[10, 'engaged_10s'], [60, 'engaged_60s'], [300, 'engaged_5m']];
     const MAX_SECONDS_PER_BEACON = 1800;
     // URL parameters that only a shared view link carries (see URLParams).
-    const SHARED_VIEW_PARAMS = ['lat', 'lng', 'zoom', 'start', 'end', 'tags', 'formats', 'neighborhoods', 'event'];
+    const SHARED_VIEW_PARAMS = ['lat', 'lng', 'zoom', 'start', 'end', 'time', 'tags', 'required', 'excluded', 'formats', 'neighborhoods', 'event'];
 
     let counts = {};
     let firsts = new Set();
@@ -118,9 +118,16 @@ const Analytics = (() => {
         ['a.popup-external-link', 'event_link'],
         ['#share-view-btn', 'share'],
         ['.popup-share-link', 'event_share'],
+        ['.popup-calendar-option', 'event_calendar'],
+        ['.popup-directions-link', 'event_directions'],
+        ['.favorite-toggle', 'favorite_toggle'],
+        ['#clear-filters-btn', 'filters_clear'],
+        ['.list-view-tab', 'list_section'],
+        ['.flatpickr-preset-btn', 'date_preset'],
         ['#feedback-btn', 'feedback_open'],
-        ['#sheet-handle, .sheet-drag-area', 'list_toggle'],
-        ['#results-container .popup-event-card', 'list_event_open'],
+        ['#list-toggle, .sheet-drag-area', 'list_toggle'],
+        ['#transit-toggle', 'transit_toggle'],
+        ['#results-container .list-row', 'list_event_open'],
         ['.tag-button, .tag-keyword', 'tag_click']
     ];
     const CHANGES = [
@@ -128,7 +135,8 @@ const Analytics = (() => {
         ['#venue-selector-panel', 'filter_venue'],
         ['#format-selector-panel', 'filter_format'],
         ['#neighborhood-selector-panel', 'filter_area'],
-        ['#date-filter-container', 'date_change'],
+        ['#time-selector-panel', 'filter_time'],
+        ['#date-filter-container, .flatpickr-calendar', 'date_change'],
         ['#theme-options', 'theme_change']
     ];
 

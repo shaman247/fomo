@@ -85,7 +85,7 @@ const FomoQueryCore = (() => {
                 } catch (_) { errors.push(problem('invalid_timezone_offset', p + '/timezone')); }
             });
             const check = (p, path) => {
-                if (p.id && catalog && !catalog.records.has(p.id)) errors.push(problem('unknown_reference', path + '/id', { id: p.id }));
+                if (p.id && catalog && !catalog.record(p.id)) errors.push(problem('unknown_reference', path + '/id', { id: p.id }));
                 if (p.kind === 'bounds' && p.south > p.north) errors.push(problem('invalid_bounds', path));
                 if (p.kind === 'text' && !normalize(p.value)) errors.push(problem('invalid_schema', path + '/value'));
             };
@@ -108,8 +108,13 @@ const FomoQueryCore = (() => {
         data.events.forEach(e => (e.tags || []).forEach(t => tagNames.add(t)));
         data.locations.forEach(e => (e.tags || []).forEach(t => tagNames.add(t)));
         for (const name of tagNames) add('tag', name, {}, hierarchy.tag_ids?.[name] ? `tag:${hierarchy.tag_ids[name]}` : undefined);
+        const redirectsTo = new Map();
+        for (const [alias, target] of Object.entries(hierarchy.tag_redirects || {})) {
+            if (!redirectsTo.has(target)) redirectsTo.set(target, []);
+            redirectsTo.get(target).push(alias);
+        }
         for (const t of hierarchy.tags || []) {
-            Object.assign(records.get(ids.get('tag:' + t.name)), { scope: t.scope || 'event', displayName: t.display_name || t.name, aliases: [t.display_name || t.name, ...(t.aliases || []), ...Object.entries(hierarchy.tag_redirects || {}).filter(([, target]) => target === t.name).map(([alias]) => alias)],
+            Object.assign(records.get(ids.get('tag:' + t.name)), { scope: t.scope || 'event', displayName: t.display_name || t.name, aliases: [t.display_name || t.name, ...(t.aliases || []), ...(redirectsTo.get(t.name) || [])],
                 parents: (t.parents || []).map(n => ids.get('tag:' + n)).filter(Boolean) });
             for (const parent of t.parents || []) {
                 const list = children.get(parent) || new Set(); list.add(t.name); children.set(parent, list);
@@ -151,9 +156,21 @@ const FomoQueryCore = (() => {
             places.set(`${l.lat},${l.lng}|${l.name}`, records.get(identity));
         }
         for (const [id, o] of Object.entries(data.organizers || {})) add('organizer', o.name, o, `organizer:${id}`);
-        for (const name of new Set([...Object.values(hierarchy.formats || {}).flat(), ...data.events.map(e => e.event_type || 'Other')])) add('format', name);
+        for (const name of new Set([...Object.values(hierarchy.formats || {}).flat(), ...data.events.map(e => e.event_type || 'Other')])) {
+            const label = hierarchy.format_labels?.[name]; // the name people read; the stored one keeps the identity
+            add('format', name, label ? { displayName: label, aliases: [label] } : {});
+        }
         for (const e of data.events) add('event', e.name, {}, `event:${e.id}`);
-        return { cityId: city.cityId, timezone: city.timezone, records, ids, descendants, areaNames, places };
+        // Tags that were filters when a link was made: merged into another, or search-only
+        // now. Kept out of `records`, which is also the list people and assistants browse.
+        const record = id => {
+            if (records.has(id)) return records.get(id);
+            const key = String(id).startsWith('tag:') ? id.slice(4) : '';
+            if (!data.retiredTags || !Object.hasOwn(data.retiredTags, key)) return undefined;
+            const name = data.retiredTags[key];
+            return records.get(ids.get('tag:' + name)) || { id, kind: 'tag', name, searchOnly: true };
+        };
+        return { cityId: city.cityId, timezone: city.timezone, records, record, ids, descendants, areaNames, places };
     }
     const timeCache = new Map();
     function localInstant(date, time, zone) {
@@ -227,13 +244,14 @@ const FomoQueryCore = (() => {
         const definite = [], possible = []; let unknownCount = 0;
         const regionSets = new Map();
         function predicate(p, e, loc) {
-            const record = p.id ? cat.records.get(p.id) : null;
+            const record = p.id ? cat.record(p.id) : null;
             const orgs = (e.organizer_ids || []).map(id => data.organizers?.[id]).filter(Boolean);
             if (p.kind === 'event') return p.id === `event:${e.id}`;
             if (p.kind === 'place') return loc ? p.id === loc.id : null;
             if (p.kind === 'organizer') return (e.organizer_ids || []).some(id => p.id === `organizer:${id}`);
             if (p.kind === 'format') return (e.event_type || 'Other') === record.name;
             if (p.kind === 'tag') {
+                if (record.searchOnly) return ((p.scope === 'event' ? e : p.scope === 'place' ? loc : null)?.keywords || []).includes(record.name);
                 const tags = p.scope === 'event' ? e.tags : p.scope === 'place' ? loc?.tags
                     : orgs.every(o => Array.isArray(o.tags)) ? orgs.flatMap(o => o.tags) : undefined;
                 if (!Array.isArray(tags)) return null;

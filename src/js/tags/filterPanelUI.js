@@ -34,12 +34,17 @@ const FilterPanelUI = (() => {
         initialGlobalFrequencies: {},
         currentDynamicFrequencies: {},
 
+        // Events matching the dates and filters, from the last updateView; null
+        // until the first one, while there is nothing to call empty yet.
+        matchingEvents: null,
+
         // Tag states (managed by TagStateManager)
         tagStates: {},
 
         // Search state (SearchController handles input events)
         searchTerm: '',
         lastSearchResults: [],
+        searchMessage: '',
         onSearchResultClick: null,
         getSearchTerm: null,
 
@@ -83,6 +88,10 @@ const FilterPanelUI = (() => {
      */
     const providers = {
         getSelectedLocationKey: () => null,
+        getEvent: () => null,       // (id) => event
+        getLocation: () => null,    // (location key) => venue
+        getMissingParts: () => null, // what has not loaded, see DataLoader.missingParts
+        showOnMap: () => {},         // (events) => moves the map to them
     };
 
     /**
@@ -179,13 +188,12 @@ const FilterPanelUI = (() => {
         // of search sections. We only render it while the browse content is
         // actually on screen (skip rendering 200 cards off-screen on every map
         // pan); the sheet fires onToggle when it opens, triggering a re-render.
+        // Behind an open venue (mobile) the list is left as it is, so the reader
+        // comes back to their place in it.
         if (!searchTerm && !debugMode && typeof ListView !== 'undefined') {
-            const showList = (!sheet || sheet.isBrowseVisible()) && ListView.hasContent();
-            if (showList) {
-                ListView.render();
-            } else {
-                state.resultsContainerDOM.innerHTML = '';
-                state.resultsContainerDOM.scrollTop = 0;
+            if (sheet && !sheet.isOpen()) ListView.teardown();
+            else if (!sheet || sheet.isBrowseVisible()) {
+                if (!ListView.render(listContextKey(sheet)) && state.matchingEvents) renderEmptyList();
             }
             // Mirror SectionRenderer's onAfterRender: keep the tag selector in sync.
             TagSelector.refresh(); VenueSelector.refresh();
@@ -196,8 +204,11 @@ const FilterPanelUI = (() => {
         // down any list view that was showing.
         if (typeof ListView !== 'undefined') ListView.teardown();
 
+        const message = searchTerm ? createSearchMessage(searchResults || [], searchTerm) : null;
+        state.searchMessage = message?.querySelector('p').textContent || '';
+
         if (!searchResults || searchResults.length === 0) {
-            state.resultsContainerDOM.innerHTML = '';
+            state.resultsContainerDOM.replaceChildren(...(message ? [message] : []));
             state.resultsContainerDOM.scrollTop = 0;
             // Mirror SectionRenderer's onAfterRender so the tag selector resyncs
             // to the current term even when the search has no results.
@@ -220,6 +231,183 @@ const FilterPanelUI = (() => {
 
         // Render using SectionRenderer
         SectionRenderer.renderFilters(groupedResults, hiddenResults, searchTerm, debugMode);
+
+        if (message) state.resultsContainerDOM.prepend(message);
+    }
+
+    // ========================================
+    // MESSAGES
+    // ========================================
+
+    /** Events that match may still be on their way. */
+    const isStillLoading = () => ['dates', 'events'].includes(providers.getMissingParts());
+
+    /**
+     * What there is to say about the results of a search: how it was understood,
+     * and that none of them is on the map. Results cover every date and ignore the
+     * filters, but the map does not, and it should not just be left blank.
+     * @returns {HTMLElement|null} See createMessage
+     */
+    function createSearchMessage(searchResults, searchTerm) {
+        const { corrected, presets, isDated, isOpen } = SearchManager.describe(searchTerm);
+        if (!searchResults.length) {
+            const advice = isStillLoading() ? ' in the events loaded so far.'
+                : `. ${/\S\s+\S/.test(searchTerm) ? 'Try fewer words.' : 'Check the spelling or try another word.'}`;
+            return createMessage(`No results for “${searchTerm.trim()}”${advice}`,
+                [...(isDated ? suggestions(wideningActions()) : []), ['Clear search', () => SearchController.clearSearch()]]);
+        }
+        const offers = presets.map(label => [`Show ${label.toLowerCase()}`, () => UIManager.applyPreset(label)]);
+        const isOffMap = state.matchingEvents && !anyInView(searchResults);
+        if (!corrected && !offers.length && !isOffMap) return null;
+
+        const subject = corrected ? `Showing results for “${corrected}”` : `Showing ${isOpen ? 'events' : 'results'}`;
+        let text = `${subject}.`;
+        if (isOffMap) {
+            text = corrected ? `${subject}, but none are on the map ${viewDescription()}.`
+                : `Nothing on the map matches “${searchTerm.trim()}” ${viewDescription()}.`;
+            offers.push(...wideningActions());
+        } else if (offers.length) {
+            text = `${subject} ${isOpen ? viewDescription() : 'on all dates'}.`;
+        }
+        return createMessage(text, suggestions(offers));
+    }
+
+    /** Actions of a search message, counted. The results they lead to are announced like typed ones. */
+    function suggestions(actions) {
+        return actions.map(([label, action]) => [label, () => {
+            if (typeof Analytics !== 'undefined') Analytics.count('search_suggestion');
+            action();
+            SearchController.announceResults();
+        }]);
+    }
+
+    /**
+     * What a search came to, for screen readers.
+     * @returns {{ text: string, isEmpty: boolean }} isEmpty: nothing has it, on any date
+     */
+    function summarizeSearch() {
+        if (!state.searchTerm) return { text: '', isEmpty: false };
+        const counts = [['event', 'events'], ['location', 'places'], ['tag', 'tags'], ['organizer', 'organizers']]
+            .map(([type, plural]) => [state.lastSearchResults.filter(result => result.type === type).length, plural])
+            .filter(([count]) => count > 0)
+            .map(([count, plural]) => `${count} ${count === 1 ? plural.slice(0, -1) : plural}`);
+        return {
+            text: [state.searchMessage, counts.length ? `Found ${counts.join(', ')}.` : ''].filter(Boolean).join(' '),
+            isEmpty: !state.lastSearchResults.length && !isStillLoading()
+        };
+    }
+
+    /**
+     * What the list is ranked for: this opening of the sheet, the filters and
+     * the dates. While it stays the same the list keeps its order.
+     */
+    function listContextKey(sheet) {
+        const query = typeof FomoQueries !== 'undefined' ? FomoQueries.query() : null;
+        return JSON.stringify([sheet?.getOpenCount(), activeTags(), FormatSelector.selection(),
+            NeighborhoodSelector.selection(), TimeSelector.selection(), UIManager.getDateRange(), query]);
+    }
+
+    function activeTags() {
+        return Object.entries(state.tagStates).filter(([, tagState]) => tagState !== TAG_STATE.UNSELECTED);
+    }
+
+    function hasActiveFilters() {
+        return activeTags().length > 0 || FormatSelector.selection() !== null
+            || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours();
+    }
+
+    /** Whether any of the search results is an event or venue on the map. */
+    function anyInView(searchResults) {
+        const placed = searchResults.filter(({ type }) => type === 'event' || type === 'location');
+        if (placed.some(result => result.isVisible)) return true;
+        const refs = {
+            event: new Set(state.matchingEvents.map(event => event.id)),
+            location: new Set(state.matchingEvents.map(event => event.locationKey))
+        };
+        return placed.some(({ type, ref }) => refs[type].has(ref));
+    }
+
+    function viewDescription() {
+        return hasActiveFilters() ? 'with these dates and filters' : 'on these dates';
+    }
+
+    /** The ways out of an empty view that would change something. */
+    function wideningActions() {
+        const actions = [];
+        if (hasActiveFilters()) actions.push(['Clear filters', clearFilters]);
+        else if (!TimeSelector.showsOver()) actions.push(['Show events that are over', TimeSelector.showAny]);
+        if (!UIManager.isShowingAllDates()) actions.push(['Show all dates', UIManager.showAllDates]);
+        return actions;
+    }
+
+    function clearFilters() {
+        for (const [tag] of activeTags()) TagStateManager.setTagState(tag, TAG_STATE.UNSELECTED);
+        FormatSelector.setSelection(null);
+        NeighborhoodSelector.setSelection(null);
+        TimeSelector.reset();
+        TagStateManager.updateAllTagVisuals();
+        TagSelector.refresh(); VenueSelector.refresh();
+        state.onFilterChangeCallback?.(true);
+    }
+
+    function renderEmptyList() {
+        let message;
+        if (state.matchingEvents.length > 0) {
+            const count = ListView.count(state.matchingEvents);
+            message = createMessage('No events in this part of the map.',
+                [[`Show ${count.toLocaleString('en-US')} ${count === 1 ? 'event' : 'events'} elsewhere`, () => providers.showOnMap(state.matchingEvents)]]);
+        } else if (typeof FomoQueries !== 'undefined' && FomoQueries.active()) {
+            message = createMessage('No events match this search.'); // it replaces the dates and filters
+        } else if (providers.getMissingParts() === 'dates') {
+            message = createMessage('The events for these dates have not loaded yet.');
+        } else {
+            message = createMessage(hasActiveFilters() ? 'No events match these dates and filters.'
+                : TimeSelector.showsOver() ? 'No events match these dates.' : 'No events are left on these dates.', wideningActions());
+        }
+        message.querySelector('p').setAttribute('role', 'status');
+        state.resultsContainerDOM.replaceChildren(message);
+    }
+
+    /**
+     * A line of text with buttons under it, in the results container. Not a live
+     * region: a search redraws it with every letter (see SearchController).
+     * @param {string} text
+     * @param {Array<[string, Function]>} [actions] - Button label and handler
+     */
+    function createMessage(text, actions = []) {
+        const message = document.createElement('div');
+        message.className = 'results-message';
+        const line = document.createElement('p');
+        line.textContent = text;
+        message.appendChild(line);
+        for (const [label, action] of actions) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'tag-button state-unselected';
+            button.textContent = label;
+            button.addEventListener('click', () => {
+                // The message goes away with its button; keep keyboard focus here.
+                state.resultsContainerDOM.tabIndex = -1;
+                state.resultsContainerDOM.focus({ preventScroll: true });
+                action();
+            });
+            message.appendChild(button);
+        }
+        return message;
+    }
+
+    /**
+     * What tells a search result from others of the same name: when and where an
+     * event is, or a venue's street address.
+     * @returns {{ venue: string, time: string }|null}
+     */
+    function describeResult(result) {
+        if (result.type === 'event') {
+            const event = providers.getEvent(result.ref);
+            return event ? ListView.describe(event) : null;
+        }
+        const location = result.type === 'location' ? providers.getLocation(result.ref) : null;
+        return location ? { venue: (location.address || '').split(',')[0], time: '' } : null;
     }
 
     // ========================================
@@ -232,7 +420,8 @@ const FilterPanelUI = (() => {
      * @param {Array} config.allAvailableTags - All available tags
      * @param {Object} config.initialGlobalFrequencies - Initial tag frequencies
      * @param {HTMLElement} config.resultsContainerDOM - Container for search results
-     * @param {Function} config.onFilterChangeCallback - Callback when filters change
+     * @param {Function} config.onFilterChangeCallback - Callback when filters change;
+     *   passed true when the time, formats or areas may have changed too
      * @param {Function} config.onSearchResultClick - Callback when search result clicked
      * @param {Function} config.performSearch - Function to perform search
      * @param {Function} config.getSearchTerm - Function to get current search term
@@ -300,7 +489,8 @@ const FilterPanelUI = (() => {
         SectionRenderer.init({
             resultsContainerDOM: state.resultsContainerDOM,
             sectionOrder: state.sectionOrder,
-            createSearchResultButton: (result) => TagStateManager.createSearchResultButton(result, state.onSearchResultClick, state.debugMode),
+            createSearchResultButton: (result, detail) => TagStateManager.createSearchResultButton(result, state.onSearchResultClick, state.debugMode, detail),
+            describeResult,
             onSectionReorder: (newOrder) => {
                 state.sectionOrder = newOrder;
             },
@@ -370,6 +560,7 @@ const FilterPanelUI = (() => {
     function updateView(filteredEvents) {
         FilterProfiler.mark('fp:updateView:start');
 
+        state.matchingEvents = filteredEvents || [];
         state.currentDynamicFrequencies = {};
         state.allAvailableTags.forEach(tag => state.currentDynamicFrequencies[tag] = 0);
 
@@ -477,7 +668,8 @@ const FilterPanelUI = (() => {
         // Delegate to SearchController
         SearchController.init({
             onSpecialSearchTerm: config.onSpecialSearchTerm,
-            performSearchCallback: performSearchCallback
+            performSearchCallback: performSearchCallback,
+            summarizeSearch
         });
     }
 
@@ -508,5 +700,7 @@ const FilterPanelUI = (() => {
         render: renderFilters,
         refreshTagSelector: () => { TagSelector.refresh(); VenueSelector.refresh(); },
         rerender,
+        hasActiveFilters,
+        clearFilters,
     };
 })();

@@ -15,6 +15,12 @@ const DiscoveryRanking = (() => {
         ['exhibition', 'art opening'],
         ['free', 'free admission']
     ];
+    // Starting within this many hours counts as soon; until this long after the
+    // start, someone can still walk in without missing much.
+    const SOON_HOURS = 4, JUST_STARTED_HOURS = 1, WORTH_JOINING_HOURS = 1;
+    // Under chosen hours, what starts in them goes ahead of what began before, and that
+    // ahead of what has no listed time: more than appeal (at most 6) and timing (3) add up to.
+    const HOURS_POINTS = 10;
     let storageAvailable = true;
     const indexes = { event: new Map(), place: new Map(), tag: new Map(), term: new Map() };
 
@@ -150,6 +156,43 @@ const DiscoveryRanking = (() => {
         return appeal;
     }
 
+    /**
+     * After midnight, the hours until the early morning: what starts later is on
+     * the coming day, behind what is still on. At other times, no limit.
+     */
+    function nightHoursLeft(now) {
+        if (nightOf.now !== now) {
+            const left = Constants.TIME.EARLY_MORNING_CUTOFF_HOUR - Utils.minuteOfDayInZone(now) / 60;
+            Object.assign(nightOf, { now, left: left > 0 ? left : Infinity });
+        }
+        return nightOf.left;
+    }
+    const nightOf = { now: null, left: Infinity }; // one pass scores every event for the same instant
+
+    /**
+     * Points for a session someone can still make, most for one that starts soon.
+     * A run of days gets none: it can be seen on another day. Nor does what is over.
+     * @param {Object[]} occurrences - Parsed occurrences
+     * @param {Date} now
+     * @returns {number} 0 to 3
+     */
+    function timing(occurrences, now) {
+        let best = 0;
+        for (const occurrence of occurrences) {
+            if (best === 3) break;
+            if (Utils.isRun(occurrence)) continue;
+            let points = 1; // nearly over, or no time listed
+            if (Utils.isTimeListed(occurrence.originalStartTime)) {
+                const hours = (occurrence.start - now) / 3600000;
+                if (hours >= 0) points = hours <= SOON_HOURS ? 3 : hours <= nightHoursLeft(now) ? 2 : 1;
+                else if (Utils.isOccurrenceOver(occurrence, now)) points = 0;
+                else if (hours >= -JUST_STARTED_HOURS || Utils.listedEnd(occurrence) - now >= WORTH_JOINING_HOURS * 3600000) points = 2;
+            }
+            if (points > best) best = points;
+        }
+        return best;
+    }
+
     function details(event, place) {
         const pk = placeKey(place);
         const cached = cache.get(event);
@@ -172,7 +215,9 @@ const DiscoveryRanking = (() => {
         const personal = matches.reduce((sum, e) => sum + e.stance, 0);
         const appeal = baseline(event);
         const similarity = typeof SimilarityModel !== 'undefined' ? SimilarityModel.score(event) : 0;
-        const value = { personal, appeal, similarity, score: personal * 100 + similarity * 20 + appeal, matches };
+        // event.timing and event.hoursPlace: from FilterManager, for the dates and times on screen
+        const value = { personal, appeal, similarity,
+            score: personal * 100 + similarity * 20 + appeal + (event.timing || 0) - (event.hoursPlace || 0) * HOURS_POINTS, matches };
         cache.set(event, { pk, description: event.description, value });
         return value;
     }
@@ -202,7 +247,7 @@ const DiscoveryRanking = (() => {
             document.dispatchEvent(new CustomEvent('fomo:preferences-changed'));
         }
     });
-    return { normalize, placeKey, set, migratePlaces, migrateTagAliases, remove, renameTerm, details, score, baseline, topPlaces,
+    return { normalize, placeKey, set, migratePlaces, migrateTagAliases, remove, renameTerm, details, score, baseline, timing, topPlaces,
         entries: () => entries.map(e => ({ ...e })), revision: () => revision,
         canPersist: () => storageAvailable,
         stance: (type, id) => indexes[type]?.get(['tag', 'term'].includes(type) ? normalize(id) : String(id))?.stance || 0 };

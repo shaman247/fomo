@@ -4,68 +4,60 @@
  *
  * Receives user feedback submissions and stores them in MySQL database.
  *
- * POST /api/feedback.php
- * Body: { "message": "User feedback text" }
+ * POST /api/feedback.php   (same-origin only)
+ * Body: { "message": "User feedback text", "page_url": "optional" }
+ *
+ * GET /api/feedback.php?check=1
+ * Health check: opens the connection a submission uses and reads the table. The
+ * site can't tell when this breaks: in 2026 feedback was lost for a month after a
+ * database password change.
  *
  * Response: { "success": true } or { "success": false, "error": "..." }
  */
 
-// Set response headers first (before any output)
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type');
+require __DIR__ . '/beacon_lib.php';
 
-// Handle preflight requests immediately
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-    http_response_code(200);
+const MAX_BODY_BYTES = 65536;
+const MAX_MESSAGE_CHARS = 10000;
+const GLOBAL_PER_HOUR = 60;
+const PER_CLIENT_PER_HOUR = 10;
+
+header('Content-Type: application/json');
+
+function respond($status, $error = null) {
+    http_response_code($status);
+    echo json_encode($error === null ? ['success' => true] : ['success' => false, 'error' => $error]);
     exit;
 }
+
+$isCheck = $_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['check'] ?? '') === '1';
+if (!$isCheck) beacon_require_same_origin_post();
 
 // Load database configuration
 $configPath = __DIR__ . '/config.php';
-if (!file_exists($configPath)) {
-    http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Server configuration missing']);
-    exit;
-}
+if (!file_exists($configPath)) respond(500, 'Server configuration missing');
 require_once $configPath;
 
-// Only allow POST requests
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    echo json_encode(['success' => false, 'error' => 'Method not allowed']);
-    exit;
+if (!$isCheck) {
+    $data = beacon_read_json(MAX_BODY_BYTES);
+    if (!is_string($data['message'] ?? null)) respond(400, 'Missing message field');
+    $message = trim($data['message']);
+    if ($message === '') respond(400, 'Message cannot be empty');
+    if (mb_strlen($message) > MAX_MESSAGE_CHARS) respond(400, 'Message too long (max 10000 characters)');
+
+    // Get optional metadata
+    $userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? mb_substr($_SERVER['HTTP_USER_AGENT'], 0, 500) : null;
+    $pageUrl = is_string($data['page_url'] ?? null) ? mb_substr($data['page_url'], 0, 500) : null;
+
+    // If the counter can't be kept, accept the message: losing feedback is worse.
+    $limitDir = beacon_data_dir('FOMO_FEEDBACK_DIR', 'feedback');
+    $lock = $limitDir !== '' ? beacon_lock($limitDir) : null;
+    if ($lock) {
+        $allowed = beacon_within_limits($limitDir, 'all', GLOBAL_PER_HOUR, PER_CLIENT_PER_HOUR);
+        beacon_unlock($lock);
+        if (!$allowed) respond(429, 'Too many messages in the last hour. Please try again later.');
+    }
 }
-
-// Parse JSON body
-$input = file_get_contents('php://input');
-$data = json_decode($input, true);
-
-if (!$data || !isset($data['message'])) {
-    http_response_code(400);
-    echo json_encode(['success' => false, 'error' => 'Missing message field']);
-    exit;
-}
-
-$message = trim($data['message']);
-
-// Validate message
-if (empty($message)) {
-    http_response_code(400);
-    echo json_encode(['success' => false, 'error' => 'Message cannot be empty']);
-    exit;
-}
-
-if (strlen($message) > 10000) {
-    http_response_code(400);
-    echo json_encode(['success' => false, 'error' => 'Message too long (max 10000 characters)']);
-    exit;
-}
-
-// Get optional metadata
-$userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? substr($_SERVER['HTTP_USER_AGENT'], 0, 500) : null;
-$pageUrl = isset($data['page_url']) ? substr($data['page_url'], 0, 500) : null;
 
 try {
     // Connect to database
@@ -80,6 +72,11 @@ try {
         ]
     );
 
+    if ($isCheck) {
+        $pdo->query("SELECT id FROM feedback LIMIT 1");
+        respond(200);
+    }
+
     // Insert feedback
     $stmt = $pdo->prepare("
         INSERT INTO feedback (message, user_agent, page_url, created_at)
@@ -92,11 +89,10 @@ try {
         ':page_url' => $pageUrl
     ]);
 
-    echo json_encode(['success' => true]);
+    respond(200);
 
 } catch (PDOException $e) {
     // Log error but don't expose details to client
     error_log("Feedback API error: " . $e->getMessage());
-    http_response_code(500);
-    echo json_encode(['success' => false, 'error' => 'Database error']);
+    respond(500, 'Database error');
 }

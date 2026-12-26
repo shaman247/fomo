@@ -20,8 +20,9 @@ function probe() {
         static now() { return NOW; }
     }
     const context = vm.createContext({ window: { __CITY__: { timezone: 'America/New_York' } }, Date: FixedDate,
+        FormatColors: { categoryFor: () => 'Other' },
         Constants: { TIME: { EARLY_MORNING_CUTOFF_HOUR: 5 } } });
-    for (const [file, name] of [['core/utils.js', 'Utils'], ['data/filterManager.js', 'FilterManager']]) {
+    for (const [file, name] of [['core/utils.js', 'Utils'], ['core/schedule.js', 'Schedule'], ['data/filterManager.js', 'FilterManager']]) {
         vm.runInContext(`${fs.readFileSync(path.join(__dirname, '..', file), 'utf8')}\nthis.${name} = ${name};`, context);
     }
     const { Utils, FilterManager } = context;
@@ -67,7 +68,7 @@ if (process.env.FOMO_TZ_PROBE) {
 }
 
 const EXPECTED = {
-    display: ['Oct 30, 7pm–11:30pm', 'Oct 30, 10pm – Oct 31, 2am', 'Oct 30: 7pm, 9pm; Oct 31: 7pm'],
+    display: ['Oct 30, 7pm–11:30pm', 'Oct 30, 10pm–2am', 'Oct 30: 7pm, 9pm; Oct 31: 7pm'],
     // EDT before the Nov 1 fall-back; EST from its 2am, including that evening.
     instants: ['2026-03-08T23:00:00.000Z', '2026-11-02T00:00:00.000Z', '2026-11-01T04:30:00.000Z'],
     days: [1, 1],
@@ -75,9 +76,9 @@ const EXPECTED = {
     dayStarts: ['2026-11-01T04:00:00.000Z', '2026-11-02T05:00:00.000Z'],
     today: [2026, 10, 30],
     filters: {
-        // The overnight show ending before 5am counts as an Oct 30 event only.
-        oct30: ['evening', 'late', 'overnight'],
-        oct31: ['afterMidnight', 'nextDay'],
+        // The overnight show and the one that starts after midnight are Oct 30 events only.
+        oct30: ['evening', 'late', 'afterMidnight', 'overnight'],
+        oct31: ['nextDay'],
         nov1: ['fallBack'],
     },
 };

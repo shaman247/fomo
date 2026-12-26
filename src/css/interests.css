@@ -1,30 +1,35 @@
 #interests-dialog {
-    color: var(--primary-text); width: min(680px, calc(100vw - 32px));
+    width: min(680px, calc(100vw - 32px));
     height: min(780px, calc(100dvh - 40px)); max-height: calc(100dvh - 40px);
-    max-width: none; padding: 0; box-sizing: border-box; font: inherit;
+    max-width: none; box-sizing: border-box; font: inherit;
 }
-#interests-dialog:not([open]) { display: none; }
-#interests-dialog::backdrop { background: rgb(0 0 0 / 40%); backdrop-filter: blur(3px); }
 #interests-dialog .modal-header { flex-shrink: 0; }
-.interests-body { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden; }
-#interests-dialog button:not(.tag-button):not(.modal-close-btn), #interests-dialog select, #interests-dialog input {
-    font-family: var(--font-family); font-size: 1.08em; letter-spacing: -0.03em; line-height: 1.2;
-    color: var(--secondary-text); background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    border: 1px solid var(--border-color); border-radius: var(--radius-pill); padding: 6px 12px;
+#interests-title:focus { outline: none; } /* takes focus only when what had it is gone */
+#interests-dialog .interests-body {
+    display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden;
+    padding: 16px 24px 0;
 }
-#interests-dialog button, .preference-controls button { cursor: pointer; }
-#interests-dialog :focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
+#interests-dialog :is(ul, p) { list-style: none; margin: 0; padding: 0; }
+#interests-dialog :is(select, input), #interest-editor button, .preference-controls button, .saved-over button {
+    font-family: var(--font-family); font-size: 1.08em; letter-spacing: -0.03em; line-height: 1.2;
+    color: var(--primary-text); background: var(--tertiary-bg);
+    border: 0; border-radius: var(--radius-pill); padding: 7px 12px;
+}
+:is(#interest-editor, .preference-controls, .saved-over) button { cursor: pointer; min-height: 32px; }
+:is(#interest-editor, .preference-controls, .saved-over) button:hover { background: var(--tertiary-hover-bg); }
+
+/* === Finder === */
 .interests-search-area { position: relative; flex-shrink: 0; z-index: 2; }
-.interests-finder { display: flex; gap: 10px; margin-bottom: 8px; }
-.interests-finder label { display: flex; flex-direction: column; gap: 5px; }
-.interests-finder label:last-child { flex: 1; min-width: 0; }
-#interest-finder { width: 100%; box-sizing: border-box; }
-#interests-dialog ul { list-style: none; margin: 0; padding: 0; }
+.interests-finder { display: flex; gap: 10px; }
+#interest-type { flex: none; cursor: pointer; }
+#interest-finder { flex: 1; min-width: 0; box-sizing: border-box; }
+#interest-finder::placeholder { color: var(--secondary-text); opacity: 0.8; }
+#interest-suggestions:focus { outline: none; }
 #interest-suggestions:not([hidden]) {
     position: absolute; top: calc(100% + 6px); left: 0; right: 0;
     max-height: min(300px, 40dvh); overflow-y: auto; overscroll-behavior: contain;
-    padding: 8px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-pill-sm);
-    background: var(--primary-bg); box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+    padding: 8px 12px; border-radius: var(--radius-menu);
+    background: var(--menu-bg); box-shadow: var(--menu-shadow);
 }
 #interest-suggestions li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0; }
 #interest-suggestions li + li { border-top: 1px solid var(--border-color); }
@@ -33,53 +38,105 @@
 #interest-suggestions .interest-suggestion-chip {
     max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left;
 }
+/* Nothing is typed yet: chips in the page's flow, not over the list */
 #interest-suggestions.is-model-suggestions:not([hidden]) {
-    position: static; display: flex; flex-wrap: wrap; gap: 6px; max-height: 160px;
-    padding: 4px 0; border: 0; box-shadow: none; background: transparent;
+    position: static; display: flex; flex-wrap: wrap; gap: 6px; max-height: none;
+    margin-top: 12px; padding: 0; border: 0; box-shadow: none; background: transparent; overflow: visible;
 }
 #interest-suggestions.is-model-suggestions li { padding: 0; border: 0; max-width: 100%; }
 #interest-suggestions .interest-suggestions-label { flex-basis: 100%; font-size: 12px; color: var(--secondary-text); }
-#interests-entries { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.interest-stance { padding: 10px; border: 2px solid transparent; border-radius: var(--radius-card); }
-.interest-stance + .interest-stance { margin-top: 8px; }
-.interest-stance h3 { font-family: var(--font-display); font-size: 1.14em; font-weight: 500; margin: 0 0 12px; }
-.interest-category { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: start; margin: 12px 0; }
-.interest-category h4 { margin: 5px 0; font-size: 0.95em; font-weight: 500; color: var(--secondary-text); }
+.preference-controls { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+.preference-controls button[aria-pressed="true"] {
+    border-color: var(--primary-text); box-shadow: inset 0 0 0 1px var(--primary-text);
+    color: var(--primary-text); font-weight: 700;
+}
+
+/* === What is saved === */
+/* The one part that scrolls. The side padding leaves room for focus rings and
+   for the rows' hover background, which reaches past the text. */
+#interests-entries {
+    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+    margin: 0 -12px; padding: 4px 12px 16px;
+}
+#interests-entries section > :is(h3, h4) { margin: 0; font-family: var(--font-display); font-weight: 500; }
+#interests-entries h3 { font-size: 1.14em; }
+.interest-stance { border-radius: var(--radius-card); }
+.interest-stance > section { margin-bottom: 20px; }
+.interest-stance section > h3 { padding-bottom: 6px; }
+#interests-dialog .interest-note { color: var(--secondary-text); font-size: 0.95em; line-height: 1.4; }
+
+.saved-row { display: flex; align-items: center; gap: 4px; margin: 0 -8px; }
+.saved-main {
+    display: flex; align-items: flex-start; gap: 8px; flex: 1; min-width: 0; box-sizing: border-box;
+    padding: 8px; border: none; border-radius: var(--radius-btn-lg); background: none;
+    color: var(--secondary-text); font: inherit; letter-spacing: inherit; line-height: 1.2; text-align: left;
+}
+button.saved-main { cursor: pointer; }
+button.saved-main:hover { background: var(--tertiary-bg); }
+.saved-icon { font-size: 1.2em; }
+.saved-text { min-width: 0; }
+.saved-name, .saved-details { display: block; overflow-wrap: anywhere; }
+.saved-name { font-size: 0.95em; font-weight: 500; }
+button.saved-main .saved-name { color: var(--saved-accent, var(--primary-text)); }
+.saved-details { margin-top: 3px; font-size: 0.85em; }
+.saved-row.is-unstarred .saved-main .saved-name { color: var(--secondary-text); font-weight: 400; }
+#interests-dialog .saved-row .favorite-toggle {
+    flex: none; width: 40px; height: 40px; border-radius: var(--radius-btn-lg); font-size: 1.25em; line-height: 1;
+}
+
+/* Kept apart from what can still be attended */
+.saved-over { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
+#interests-entries .saved-over > h3 { padding: 0; font-size: 1em; color: var(--secondary-text); }
+.saved-over > ul, .saved-over > .interest-note { grid-column: 1 / -1; }
+.saved-over .saved-main { padding-block: 4px; }
+.saved-over .saved-icon { font-size: 1em; filter: grayscale(1); }
+.saved-over .saved-name { font-size: 0.9em; font-weight: 400; }
+.saved-over .saved-details { margin-top: 1px; font-size: 0.8em; }
+
+.interest-category { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: start; margin: 8px 0; }
+#interests-entries .interest-category > h4 { margin: 5px 0; font-size: 0.95em; color: var(--secondary-text); }
 .interest-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .interest-chips li { display: flex; max-width: 100%; min-width: 0; }
-.interest-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; touch-action: none; }
-.interest-empty { padding: 5px 0; color: var(--secondary-text); font-size: 13px; opacity: 0.65; }
-.interest-stance.is-drop-target { border-color: var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
+.interest-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+
+/* === Dragging a chip === */
+/* Not interested comes within reach as one line, wherever the list is scrolled */
+.is-moving-favorite .interest-stance[data-stance="-1"] {
+    display: block; position: sticky; bottom: 0; padding: 10px;
+    background: var(--secondary-bg); box-shadow: 0 0 0 1px var(--border-color);
+}
+.is-moving-favorite .interest-stance[data-stance="-1"] .interest-category { display: none; }
+.interest-stance.is-drop-target { box-shadow: 0 0 0 2px var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
+.is-moving-favorite .interest-stance[data-stance="-1"].is-drop-target {
+    box-shadow: 0 0 0 2px var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, var(--secondary-bg));
+}
 .interest-chip.is-dragging { opacity: 0.35; }
-.interest-drag-ghost { position: absolute; z-index: 10; pointer-events: none; opacity: 0.9; box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
-#interest-editor:not([hidden]) {
-    position: absolute; bottom: 20px; left: 20px; right: 20px; z-index: 3;
-    padding: 16px; border: 1px solid var(--border-color); border-radius: var(--radius-pill-sm);
-    background: var(--primary-bg); box-shadow: 0 4px 24px rgb(0 0 0 / 25%);
-    max-height: 55%; overflow-y: auto;
+.interest-chip.interest-drag-ghost { position: absolute; z-index: 10; pointer-events: none; opacity: 0.9; box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
+
+/* === Chip editor === */
+#interest-editor {
+    flex-shrink: 0; margin-bottom: 16px; padding: 16px;
+    border-radius: var(--radius-card); background: var(--menu-bg);
 }
 #interest-editor strong { display: block; overflow-wrap: anywhere; margin-bottom: 10px; }
 #interest-editor input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 .interest-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-#interests-status { flex-shrink: 0; font-size: 12px; margin: 0; }
-.preference-controls { display: inline-flex; gap: 5px; flex-wrap: wrap; }
-.preference-controls button {
-    padding: 5px 8px; border: 1px solid var(--border-color); border-radius: var(--radius-pill-sm);
-    color: var(--primary-text); background: var(--secondary-bg); font-size: 11px;
-}
-.preference-controls button[aria-pressed="true"] { border-color: var(--primary-text); box-shadow: inset 0 0 0 1px var(--primary-text); font-weight: 700; }
-@media (max-width: 767px) {
+#interests-dialog #interests-status { flex-shrink: 0; padding-bottom: 12px; font-size: 12px; }
+
+@media (max-width: 768px) {
+    #interests-dialog .interests-body { padding: 12px 20px 0; }
     .interest-category { grid-template-columns: 72px minmax(0, 1fr); gap: 8px; }
-    #interest-editor:not([hidden]) { left: 16px; right: 16px; }
-    .preference-controls button { min-height: 32px; }
+    :is(#interest-editor, .preference-controls, .saved-over) button { min-height: 36px; }
+    .interest-chip, .interest-suggestion-chip { min-height: 32px; }
+    #interests-dialog .saved-row .favorite-toggle { width: 44px; height: 44px; }
 }
 
 /* Stars follow the title text at its inherited size and baseline. */
 .favorite-toggle {
     display: inline-block; width: 1em; padding: 0; margin: 0; vertical-align: baseline;
     border: none; border-radius: var(--radius-xs); background: transparent;
-    color: #f4c542; font: inherit; line-height: inherit; cursor: pointer;
+    color: var(--summary-open); font: inherit; line-height: inherit; cursor: pointer;
 }
 .favorite-toggle[aria-pressed="false"] { color: color-mix(in srgb, var(--secondary-text) 70%, transparent); }
 .favorite-toggle:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-.favorite-toggle:focus-visible { outline: 2px solid #f4c542; outline-offset: 2px; }
+.favorite-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

@@ -18,10 +18,11 @@ const URLParams = (() => {
         YEAR_MIN: 2000,
         YEAR_MAX: 2100,
 
-        // Tag validation
+        // Tag lists. Names are not judged by their characters ("21+", "Comedy /
+        // Film"): resolveTags keeps only the ones the loaded data has.
         MAX_TAG_LENGTH: 100,
-        MAX_TAGS_COUNT: 50,
-        TAG_PATTERN: /^[a-zA-Z0-9\s\-_&:]+$/,  // Alphanumeric, spaces, hyphens, underscores, ampersands, colons (organizer:<id> pseudo-tags)
+        MAX_TAGS_COUNT: 200,
+        MAX_TAG_LIST_LENGTH: 8000,
 
         // Input length limits (prevent DoS)
         MAX_PARAM_LENGTH: 1000,
@@ -30,8 +31,16 @@ const URLParams = (() => {
         EVENT_ID_PATTERN: /^[\w-]{1,64}$/
     };
 
-    // Zoom an event link opens at, close enough to pick out the venue
-    const EVENT_LINK_ZOOM = 16;
+    // One comma-separated list of names per tag state: the URL parameter, the key
+    // it has in parse()/generateShareUrl(), and the state it sets. Later lists
+    // win when a link names a tag twice.
+    const TAG_LISTS = [
+        { param: 'tags', key: 'tags', state: 'selected' },
+        { param: 'required', key: 'requiredTags', state: 'required' },
+        { param: 'excluded', key: 'excludedTags', state: 'forbidden' }
+    ];
+
+    const EVENT_SLUG_LENGTH = 60; // as in pipeline/page_data.py
 
     /**
      * Parse URL parameters and return an object with the values
@@ -41,7 +50,9 @@ const URLParams = (() => {
      * - zoom: map zoom level
      * - start: start date (YYYY-MM-DD format)
      * - end: end date (YYYY-MM-DD format)
-     * - tags: comma-separated list of tags to pre-select
+     * - time: time of day, see TimeSelector.linkValue
+     * - tags, required, excluded: comma-separated tag names, one list per tag
+     *   state. Pass the result to resolveTags once data has loaded.
      * - event: id of an event whose popup opens once it is loaded
      */
     function parse() {
@@ -66,24 +77,18 @@ const URLParams = (() => {
         const end = readDate(urlParams, warnings, 'end', 'End date');
         if (end !== undefined) params.end = end;
 
-        // Parse tags (comma-separated)
-        const tags = urlParams.get('tags');
-        if (tags !== null && tags.trim() !== '') {
-            if (tags.length > VALIDATION.MAX_PARAM_LENGTH) {
-                warnings.push('Tags parameter too long, ignoring');
-            } else {
-                const parsedTags = parseTags(tags);
-                if (parsedTags.tags.length > 0) {
-                    params.tags = parsedTags.tags;
-                }
-                if (parsedTags.warnings.length > 0) {
-                    warnings.push(...parsedTags.warnings);
-                }
-            }
+        for (const { param, key } of TAG_LISTS) {
+            const names = parseTagList(urlParams.get(param), param, warnings);
+            if (names.length > 0) params[key] = names;
         }
 
         if (urlParams.has('formats')) {
             params.formats = (urlParams.get('formats') || '').slice(0, 2000).split(',').map(t => t.trim()).filter(Boolean);
+        }
+
+        // Parts of the day or 'from-to' hours; TimeSelector drops what it does not know.
+        if (urlParams.has('time')) {
+            params.time = (urlParams.get('time') || '').slice(0, 200).split(',').map(t => t.trim()).filter(Boolean);
         }
 
         if (urlParams.has('neighborhoods')) {
@@ -193,50 +198,79 @@ const URLParams = (() => {
         return { date, error: null };
     }
 
+    // A comma separates names, so one inside a name is written %2C (and % as %25)
+    // before the URL encoding. Links made before this rule never contained a %.
+    const encodeTagName = tag => tag.replace(/[%,]/g, encodeURIComponent);
+    function decodeTagName(raw) {
+        try {
+            return decodeURIComponent(raw);
+        } catch {
+            return raw;
+        }
+    }
+
+    /** Names in one tag-list parameter, within the length and count limits. */
+    function parseTagList(raw, param, warnings) {
+        if (!raw) return [];
+        if (raw.length > VALIDATION.MAX_TAG_LIST_LENGTH) {
+            warnings.push(`${param} is too long, keeping the names that fit`);
+            // The last name may be cut in half, so drop it
+            raw = raw.slice(0, VALIDATION.MAX_TAG_LIST_LENGTH).replace(/,[^,]*$/, '');
+        }
+        const names = raw.split(',').map(name => decodeTagName(name.trim())).filter(Boolean);
+        if (names.length > VALIDATION.MAX_TAGS_COUNT) {
+            warnings.push(`Too many names in ${param} (${names.length}), limiting to ${VALIDATION.MAX_TAGS_COUNT}`);
+        }
+        return names.slice(0, VALIDATION.MAX_TAGS_COUNT).filter(name => name.length <= VALIDATION.MAX_TAG_LENGTH);
+    }
+
     /**
-     * Parse and validate tags from comma-separated string
-     * Returns an object with { tags: string[], warnings: string[] }
+     * Match a link's tag names to tags that exist in the loaded data. Changes
+     * nothing: apply `states`, and call again with `missing` as more data loads.
+     * @param {{tags?: string[], requiredTags?: string[], excludedTags?: string[]}} linkTags
+     * @param {Object} known
+     * @param {string[]} known.availableTags - Filterable tags in the loaded data
+     * @param {Object} [known.redirects] - Old tag name to current name
+     * @param {function(string): boolean} [known.isOrganizer] - Whether an
+     *   organizer:<id> pseudo-tag is a loaded organizer
+     * @returns {{states: Object<string, string>, missing: Object}} states maps a
+     *   current tag name to 'selected', 'required' or 'forbidden'; missing has
+     *   the names not found, in the shape of linkTags
      */
-    function parseTags(tagsStr) {
-        const tags = [];
-        const warnings = [];
+    function resolveTags(linkTags, { availableTags, redirects = {}, isOrganizer = () => false }) {
+        const available = new Set(availableTags);
+        let byLowerCase = null; // built only when a name does not match exactly
+        const find = name => {
+            const current = Object.hasOwn(redirects, name) ? redirects[name] : name;
+            if (available.has(current) || isOrganizer(current)) return current;
+            byLowerCase ??= new Map(availableTags.map(tag => [tag.toLowerCase(), tag]));
+            return byLowerCase.get(current.toLowerCase());
+        };
 
-        if (!tagsStr || typeof tagsStr !== 'string') {
-            return { tags, warnings };
-        }
-
-        // Split by comma and trim whitespace
-        const rawTags = tagsStr.split(',').map(tag => tag.trim());
-
-        // Check total count
-        if (rawTags.length > VALIDATION.MAX_TAGS_COUNT) {
-            warnings.push(`Too many tags (${rawTags.length}), limiting to ${VALIDATION.MAX_TAGS_COUNT}`);
-        }
-
-        // Validate each tag
-        for (let i = 0; i < Math.min(rawTags.length, VALIDATION.MAX_TAGS_COUNT); i++) {
-            const tag = rawTags[i];
-
-            if (tag.length === 0) {
-                continue; // Skip empty tags
+        const states = {};
+        const missing = {};
+        for (const { key, state } of TAG_LISTS) {
+            missing[key] = [];
+            for (const name of linkTags[key] || []) {
+                const tag = find(name);
+                if (tag === undefined) missing[key].push(name);
+                else states[tag] = state;
             }
-
-            // Check tag length
-            if (tag.length > VALIDATION.MAX_TAG_LENGTH) {
-                warnings.push(`Tag too long (${tag.length} chars): "${tag.substring(0, 20)}..." - skipping`);
-                continue;
-            }
-
-            // Check tag pattern (prevent XSS and injection attacks)
-            if (!VALIDATION.TAG_PATTERN.test(tag)) {
-                warnings.push(`Tag contains invalid characters: "${tag}" - skipping`);
-                continue;
-            }
-
-            tags.push(tag);
         }
+        return { states, missing };
+    }
 
-        return { tags, warnings };
+    /**
+     * What to search for when a link's only tag is search-only now (a filter once,
+     * a keyword today). With other tags beside it the link keeps those instead:
+     * a search would narrow them, not add to them.
+     * @param {{tags?: string[], requiredTags?: string[]}} linkTags
+     * @param {function(string): boolean} isSearchOnly
+     * @returns {string} The word, or ''
+     */
+    function retiredTagSearch({ tags = [], requiredTags = [] }, isSearchOnly) {
+        const names = [...tags, ...requiredTags];
+        return names.length === 1 && isSearchOnly(names[0]) ? names[0] : '';
     }
 
     /**
@@ -262,7 +296,10 @@ const URLParams = (() => {
      * @param {number} params.zoom - Zoom level
      * @param {Date} [params.start] - Start date
      * @param {Date} [params.end] - End date
+     * @param {Array<string>|null} [params.time] - Time of day, see TimeSelector.linkValue
      * @param {Array<string>} [params.tags] - Selected tags
+     * @param {Array<string>} [params.requiredTags] - Required tags
+     * @param {Array<string>} [params.excludedTags] - Excluded tags
      * @returns {string} The shareable URL
      */
     function generateShareUrl(params) {
@@ -278,27 +315,38 @@ const URLParams = (() => {
             urlParams.set('end', formatDate(params.end));
         }
 
-        if (params.tags && params.tags.length > 0) {
-            urlParams.set('tags', params.tags.join(','));
+        for (const { param, key } of TAG_LISTS) {
+            if (params[key]?.length > 0) urlParams.set(param, params[key].map(encodeTagName).join(','));
         }
 
+        if (params.time?.length) urlParams.set('time', params.time.join(','));
         if (Array.isArray(params.formats)) urlParams.set('formats', params.formats.join(','));
         if (Array.isArray(params.neighborhoods)) urlParams.set('neighborhoods', JSON.stringify(params.neighborhoods));
         return `${baseUrl}?${urlParams.toString()}`;
     }
 
+    /** The words in an address, as pipeline/page_data.py slug() writes them. */
+    function eventSlug(name) {
+        const words = name.normalize('NFKD').replace(/[^\x00-\x7f]/g, '').toLowerCase()
+            .replace(/'/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        return words.length > EVENT_SLUG_LENGTH ? words.slice(0, EVENT_SLUG_LENGTH).replace(/-[^-]*$/, '') : words;
+    }
+
     /**
-     * Generate a link that centers the map on an event's venue and opens it
-     * @param {Object} event - Event with id, lat and lng
+     * The address of an event's own page (src/pages/), which has a preview picture and
+     * a link back to the map. The page is found by the id: the words are for people.
+     * @param {Object} event - Event with id and name
      * @returns {string} The shareable URL
      */
     function generateEventUrl(event) {
-        const url = generateShareUrl({ lat: event.lat, lng: event.lng, zoom: EVENT_LINK_ZOOM });
-        return `${url}&event=${encodeURIComponent(event.id)}`;
+        const slug = eventSlug(event.name || '');
+        return new URL(`event/${event.id}${slug && `-${slug}`}`, window.location.origin + window.location.pathname).href;
     }
 
     return {
         parse,
+        resolveTags,
+        retiredTagSearch,
         parseDate,
         formatDate,
         generateShareUrl,

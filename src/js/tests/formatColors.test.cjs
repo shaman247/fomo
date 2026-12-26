@@ -22,25 +22,28 @@ test('only the canonical format controls hue, including shared topic names and m
     assert.equal(palette.categoryFor({ event_type: 'New format' }), 'Performance');
     assert.equal(palette.categoryFor({ event_type: 'Concert' }), 'Other');
 });
-test('all six category colors preserve their hues across themes and unknown formats are neutral', () => {
+test('a family keeps its hue on the map, darker on a light one, and unknown families use the neutral paper', () => {
     const { palette, color } = setup();
-    for (const [category, hue] of Object.entries({ Performance: 29, Social: 335, Participatory: 92, Outing: 148, Browsable: 215, Gathering: 262 })) {
-        for (const theme of ['light', 'dark']) {
-            const disc = palette.discColors(category, theme);
-            if (theme === 'dark') assert.equal(disc.fill, '#222222');
-            const colors = [disc.stroke, palette.dotColor(category, theme)];
-            if (theme === 'light') colors.push(disc.fill);
-            for (const hex of colors) {
-                const actual = color.oklchHueFromHex(hex);
-                const error = Math.abs((actual - hue + 540) % 360 - 180);
-                assert.ok(error < 4, `${category} ${theme}: ${hex} hue ${actual}`);
-            }
+    for (const [category, [lightness, , hue]] of Object.entries(palette.PAPERS)) {
+        assert.equal(palette.dotColor(category, 'dark'), palette.paper(category));
+        const lch = hex => { const n = parseInt(hex.slice(1), 16); return color.rgbToOklch(n >> 16, n >> 8 & 255, n & 255); };
+        assert.ok(lch(palette.dotColor(category, 'light')).L < lightness - .15, category);
+        for (const hex of [palette.paper(category), palette.dotColor(category, 'light')]) {
+            assert.ok(Math.abs((lch(hex).h - hue + 540) % 360 - 180) < 4, `${category}: ${hex}`);
         }
     }
-    for (const theme of ['light', 'dark']) {
-        for (const hex of [...Object.values(palette.discColors('Other', theme)), palette.dotColor('Other', theme)]) {
-            const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-            assert.ok(Math.max(...rgb) - Math.min(...rgb) <= 1);
-        }
+    for (const category of ['New family', '__proto__', undefined]) assert.equal(palette.paper(category), palette.paper('Other'));
+    assert.deepEqual([...palette.direction('Other')], [0, 0], 'neutral dots add no hue to the dark map');
+});
+test('every paper is light enough for dark ink, and the stylesheet has the same ones', () => {
+    const { palette } = setup();
+    const css = fs.readFileSync(path.join(__dirname, '../../css/variables.css'), 'utf8');
+    const luminance = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+    const ink = luminance(/--ink: (#[0-9a-f]{6});/.exec(css)[1]);
+    for (const category of Object.keys(palette.PAPERS)) {
+        const hex = palette.paper(category);
+        assert.ok((luminance(hex) + .05) / (ink + .05) >= 7, `${category} ${hex}`);
+        assert.equal(new RegExp(`--paper-${category.toLowerCase()}: (#[0-9a-f]{6});`).exec(css)?.[1], hex, category);
     }
 });

@@ -1,0 +1,671 @@
+/*
+ * ============================================================================
+ * Menus
+ * ============================================================================
+ *
+ * What drops down from the top bar and the headline:
+ * - The logo's menu
+ * - The selectors (createSelectorPanel in js/ui/formatSelector.js): times, formats,
+ *   areas, tags and venue types
+ * - The calendar (Flatpickr) with its date presets
+ * - On phones, the list of filters, which holds the last two
+ *
+ * All are one quiet surface. Only what is chosen has the color of its filter (--paper,
+ * set in filter-panel.css). The "Add to calendar" menu in popups.css follows them.
+ */
+
+#logo-menu,
+.selector-panel,
+.flatpickr-calendar {
+    border: 0;
+    border-radius: var(--radius-menu);
+    background: var(--menu-bg);
+    box-shadow: var(--menu-shadow);
+    color: var(--primary-text);
+    font-family: var(--font-display);
+}
+
+#logo-menu :is(a, button),
+.selector-panel label {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 7px 12px;
+    border: 0;
+    background: none;
+    color: var(--primary-text);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 580;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+#logo-menu :is(a, button):is(:hover, :focus-visible),
+.selector-panel label:is(:hover, :focus-visible) {
+    background: var(--menu-tint);
+}
+
+#logo-menu :focus-visible,
+.selector-panel :focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px;
+}
+
+/* === Logo Menu === */
+#logo-menu {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: var(--z-panel-menu);
+    min-width: 210px;
+    margin-top: 6px;
+    overflow: hidden;
+}
+
+#logo-menu.logo-menu-hidden {
+    display: none;
+}
+
+#logo-menu :is(a, button) {
+    display: block;
+    padding-block: 9px;
+}
+
+/* When the events were last updated; stands out once that is a while ago */
+#data-updated {
+    margin: 0;
+    padding: 8px 12px 9px;
+    border-top: 1px solid var(--menu-tint);
+    color: var(--secondary-text);
+    font-size: 14px;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+}
+
+#data-updated.stale {
+    color: var(--accent-text);
+    font-weight: 500;
+}
+
+/* === Selectors === */
+/* Native popovers, which escape the bar's clipping */
+.selector-panel {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+}
+
+.selector-panel::-webkit-scrollbar {
+    display: none;
+}
+
+.selector-panel label {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* What is chosen */
+:is(.selector-panel label, .format-selector-group-heading):has(input:checked) {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 660;
+}
+
+.selector-panel label:has(input:checked):hover {
+    background: color-mix(in oklab, var(--paper), white 20%);
+}
+
+.selector-panel label:has(input:checked) :focus-visible {
+    outline-color: var(--ink);
+    outline-offset: 2px;
+}
+
+.selector-panel input[type="checkbox"] {
+    appearance: none;
+    flex-shrink: 0;
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    border: 0;
+    border-radius: 3px;
+    background: var(--menu-box) center / 100% no-repeat;
+    cursor: pointer;
+}
+
+.selector-panel input[type="checkbox"]:checked {
+    background-color: var(--ink-block);
+}
+
+/* The check mark, in the color of the filter */
+.selector-panel input[type="checkbox"]:checked::before {
+    --mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 17'%3E%3Cpath d='M3.6 8.9l3.3 3.3 6.5-7' fill='none' stroke='%23000' stroke-width='2.6'/%3E%3C/svg%3E") center / 100% no-repeat;
+    content: '';
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--paper);
+    -webkit-mask: var(--mark);
+    mask: var(--mark);
+}
+
+/* Some of what is in it */
+.selector-panel input[type="checkbox"]:indeterminate {
+    background-image: linear-gradient(var(--primary-text), var(--primary-text));
+    background-size: 9px 2.8px;
+}
+
+.format-selector-group-heading {
+    display: flex;
+    align-items: stretch;
+}
+
+.format-selector-group-heading label {
+    flex: 1;
+}
+
+.format-selector-children {
+    padding-left: 26px;
+}
+
+:is(#neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) .format-selector-children {
+    padding-left: 16px;
+}
+
+/* Opens and folds a group */
+.format-selector-disclosure {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 40px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 22px;
+    font-weight: 700;
+    opacity: .75;
+    cursor: pointer;
+}
+
+.format-selector-disclosure:hover {
+    background: var(--menu-tint);
+    opacity: 1;
+}
+
+.format-selector-group-heading:has(input:checked) .format-selector-disclosure {
+    opacity: 1;
+}
+
+.format-selector-disclosure span {
+    display: block;
+}
+
+.format-selector-disclosure[aria-expanded="true"] span {
+    transform: rotate(90deg);
+}
+
+/* Beside a name: hours, "Required", "Excluded" */
+.tag-selector-state {
+    margin-left: auto;
+    font-size: .85em;
+    font-weight: 500;
+    opacity: .8;
+}
+
+.tag-selector-active {
+    padding-block: 0 6px;
+}
+
+.selector-empty-message {
+    margin: 8px 12px;
+    color: var(--secondary-text);
+    font-size: 14px;
+    letter-spacing: -.01em;
+    line-height: 1.3;
+}
+
+.neighborhood-search {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: color-mix(in oklab, var(--menu-bg), var(--primary-text) 11%);
+    color: var(--primary-text);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 560;
+    letter-spacing: -.02em;
+}
+
+.neighborhood-search::placeholder {
+    color: var(--secondary-text);
+    opacity: 1;
+}
+
+/* Hours, below the parts of the day. One above the other when large text leaves no
+   room for both. */
+.time-selector-range {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    margin-top: 4px;
+    padding: 6px 12px 8px;
+}
+
+.selector-panel .time-selector-range label {
+    flex: 1 1 6.4em;
+    width: auto;
+    gap: 6px;
+    padding: 0;
+    background: none;
+}
+
+.time-selector-range select {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 4px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--menu-tint);
+    color: var(--primary-text);
+    font: inherit;
+    letter-spacing: inherit;
+    cursor: pointer;
+}
+
+.time-selector-range option {
+    background: var(--secondary-bg);
+    color: var(--primary-text);
+}
+
+/* === Calendar (Flatpickr) === */
+/* The library's own rules come first in the bundle; `span` and `.flatpickr-calendar`
+   here are what it takes to outweigh them. */
+.flatpickr-calendar {
+    --between: color-mix(in oklab, var(--menu-bg), var(--paper) 26%);
+    box-sizing: content-box;
+    width: 252px;
+    padding: 0 6px 6px;
+    font-size: 17.6px;
+}
+
+[data-theme="light"] .flatpickr-calendar {
+    --between: color-mix(in oklab, var(--menu-bg), var(--paper) 55%);
+}
+
+.flatpickr-calendar::before,
+.flatpickr-calendar::after {
+    display: none;
+}
+
+/* Three days in one row, two spans of days in the next */
+.flatpickr-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 7px 0 5px;
+}
+
+.flatpickr-preset-btn {
+    flex: 1 1 auto;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--menu-tint);
+    color: var(--primary-text);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.flatpickr-preset-btn:nth-child(n + 4) {
+    flex-basis: 40%;
+}
+
+.flatpickr-preset-btn:hover {
+    background: var(--menu-box);
+}
+
+.flatpickr-preset-btn.active {
+    background: var(--paper);
+    color: var(--ink);
+    font-weight: 660;
+}
+
+.flatpickr-preset-btn:focus-visible,
+.flatpickr-calendar span.flatpickr-day:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 1px;
+}
+
+/* The arrows are placed in the row of the month, not at the top of the calendar,
+   where the presets are */
+.flatpickr-months {
+    position: relative;
+}
+
+.flatpickr-months :is(.flatpickr-month, .flatpickr-prev-month, .flatpickr-next-month) {
+    height: 30px;
+}
+
+.flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month) {
+    padding: 7px 10px;
+}
+
+.flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month) svg {
+    fill: var(--primary-text);
+}
+
+.flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month):hover svg {
+    fill: var(--accent-text-hover);
+}
+
+.flatpickr-current-month {
+    padding-top: 4px;
+    font-size: 125%;
+    letter-spacing: -.03em;
+}
+
+.flatpickr-calendar :is(.flatpickr-month, .cur-month, .cur-year, input.cur-year[disabled]) {
+    color: var(--primary-text);
+    font-weight: 680;
+    opacity: 1;
+}
+
+.flatpickr-current-month :is(input.cur-year, input.cur-year[disabled], span.cur-month) {
+    pointer-events: none;
+}
+
+.numInputWrapper :is(span.arrowUp, span.arrowDown) {
+    display: none;
+}
+
+.flatpickr-weekdays,
+.flatpickr-calendar span.flatpickr-weekday {
+    height: 22px;
+    line-height: 22px;
+}
+
+.flatpickr-calendar span.flatpickr-weekday {
+    color: var(--secondary-text);
+    font-weight: 560;
+}
+
+/* Seven times 36px */
+.flatpickr-days,
+.dayContainer {
+    width: 252px;
+    min-width: 252px;
+    max-width: 252px;
+}
+
+.flatpickr-calendar span.flatpickr-day {
+    max-width: 36px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    color: var(--primary-text);
+    font-weight: 600;
+    line-height: 32px;
+}
+
+.flatpickr-calendar span.flatpickr-day:is(.flatpickr-disabled, .prevMonthDay, .nextMonthDay):not(.selected, .startRange, .endRange, .inRange) {
+    font-weight: 450;
+    opacity: .45;
+}
+
+.flatpickr-calendar span.flatpickr-day.today {
+    box-shadow: inset 0 -3px 0 var(--paper);
+}
+
+.flatpickr-calendar span.flatpickr-day:is(:hover, :focus) {
+    background: var(--menu-tint);
+    color: var(--primary-text);
+}
+
+.flatpickr-calendar span.flatpickr-day.inRange {
+    border-radius: 0;
+    background: var(--between);
+    box-shadow: none;
+    opacity: 1;
+}
+
+.flatpickr-calendar span.flatpickr-day:is(.selected, .startRange, .endRange),
+.flatpickr-calendar span.flatpickr-day:is(.selected, .startRange, .endRange):is(:hover, :focus, .inRange) {
+    border-radius: var(--radius-btn) !important;
+    background: var(--paper);
+    box-shadow: none !important;
+    color: var(--ink);
+    font-weight: 700;
+    opacity: 1;
+}
+
+/* A phone held sideways, or a zoomed page: the calendar scrolls */
+@media (max-height: 440px) {
+    .flatpickr-calendar.open {
+        max-height: calc(var(--app-height, 100dvh) - 48px);
+        overflow: hidden auto;
+        overscroll-behavior: contain;
+    }
+}
+
+/* === The List of Filters, on Phones === */
+/* A row for each filter with what it is set to. One at a time unfolds in place, with
+   its menu below its name; the others stay in view above and below it. */
+#filter-list {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    #logo-menu {
+        position: fixed;
+        top: auto;
+        left: 6px;
+        margin-top: 4px;
+    }
+
+    #filter-list {
+        position: fixed;
+        inset: var(--filter-list-top, 100px) 6px auto;
+        z-index: calc(var(--z-panel) + 2);
+        max-height: calc(var(--app-height, 100dvh) - var(--filter-list-top, 100px) - max(6px, var(--safe-area-bottom, env(safe-area-inset-bottom, 0px))));
+        flex-direction: column;
+        gap: 4px;
+        box-sizing: border-box;
+        width: auto;
+        margin: 0;
+        padding: 6px;
+        border: 0;
+        border-radius: 10px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        background: var(--secondary-bg);
+        box-shadow: var(--menu-shadow);
+        color: var(--primary-text);
+        font-family: var(--font-display);
+    }
+
+    #filter-list.is-open {
+        display: flex;
+    }
+
+    .filter-list-item {
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        border-radius: 6px;
+        overflow: hidden;
+    }
+
+    /* Room for some of its menu, also when the others leave little */
+    .filter-list-item.is-open {
+        flex: 0 1 auto;
+        min-height: 236px;
+    }
+
+    .filter-list-row {
+        display: flex;
+        flex: none;
+        align-items: center;
+        gap: 10px;
+        min-height: 46px;
+        padding: 0 13px;
+        border: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 500 15px/1.1 var(--font-display);
+        letter-spacing: -.015em;
+        text-align: left;
+        cursor: pointer;
+    }
+
+    #filter-list:has(.is-open) .filter-list-row {
+        min-height: 42px;
+    }
+
+    .filter-list-row span {
+        flex-shrink: 0;
+        width: 58px;
+        opacity: .86;
+    }
+
+    .filter-list-row b {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 17px;
+        font-weight: 680;
+        letter-spacing: -.03em;
+    }
+
+    .filter-list-row::after {
+        content: '▸';
+        content: '▸' / '';
+        transition: transform .16s ease;
+    }
+
+    .filter-list-row[aria-expanded="true"]::after {
+        transform: rotate(90deg);
+    }
+
+    /* On: the other way round, as in the bar on desktop */
+    .filter-list-row.is-on {
+        background: var(--ink-block);
+        color: var(--paper);
+    }
+
+    .filter-list-row:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -4px;
+    }
+
+    .filter-list-body {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background: var(--menu-bg);
+    }
+
+    .filter-list-body[hidden] {
+        display: none;
+    }
+
+    .filter-list-foot {
+        display: flex;
+        flex: none;
+        gap: 4px;
+    }
+
+    .filter-list-foot button {
+        flex: 1;
+        min-height: 42px;
+        border: 0;
+        border-radius: 6px;
+        background: var(--tertiary-bg);
+        color: var(--primary-text);
+        font: 650 15.5px/1 var(--font-display);
+        letter-spacing: -.02em;
+        cursor: pointer;
+    }
+
+    .filter-list-foot button[hidden] {
+        display: none;
+    }
+
+    .filter-list-foot .filter-list-done {
+        flex: 2;
+        background: var(--accent-color);
+        color: var(--ink);
+    }
+
+    .filter-list-foot button:focus-visible {
+        outline: 2px solid var(--accent-text);
+        outline-offset: 2px;
+    }
+
+    /* A menu inside its row. It was placed and sized as a floating one, which it is not here. */
+    .is-docked {
+        position: static !important;
+        inset: auto !important;
+        box-sizing: border-box !important;
+        width: 100% !important;
+        max-height: none !important;
+        min-height: 0;
+        overflow-y: auto !important;
+        overscroll-behavior: contain;
+        border-radius: 0;
+        background: none;
+        box-shadow: none;
+        animation: none !important;
+    }
+
+    .flatpickr-calendar.is-docked {
+        display: block;
+        padding: 0 9px 9px;
+        opacity: 1;
+        visibility: visible;
+    }
+
+    .is-docked :is(.flatpickr-days, .dayContainer) {
+        width: 100%;
+        min-width: 0;
+        max-width: none;
+    }
+
+    .flatpickr-calendar.is-docked span.flatpickr-day {
+        max-width: none;
+        height: 36px;
+        line-height: 36px;
+    }
+
+    .selector-panel label {
+        padding-block: 9px;
+    }
+}
+
+/* BL97: browsers without the Popover API (iOS 16 WebKit). PopoverSupport toggles this class. */
+html.no-popover [popover]:not(.popover-fallback-open) { display: none; }
+html.no-popover [popover].popover-fallback-open { display: block; z-index: 10000; }

@@ -7,7 +7,9 @@ const tree = { Neighborhood:['Borough','Region'], Borough:['Village','Heights'],
 const names = ['Neighborhood','Borough','Region','Village','Heights','Quarter','Town, East'];
 function selector() {
     const ctx = vm.createContext({console, Set, Map});
-    vm.runInContext(fs.readFileSync(path.join(__dirname,'../ui/neighborhoodSelector.js'),'utf8')+'\nthis.s=NeighborhoodSelector;',ctx);
+    for (const file of ['core/utils.js','ui/formatSelector.js','ui/neighborhoodSelector.js'])
+        vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ctx);
+    vm.runInContext('this.s=NeighborhoodSelector;',ctx);
     ctx.s.configure(tree,names);
     return ctx.s;
 }
@@ -19,27 +21,37 @@ test('neighborhoods use event and venue geography with OR matching', () => {
     assert.equal(s.matches({tags:['Heights']}),false);
     assert.equal(s.matches({tags:['Music']}),false);
 });
+test('the smallest area is the most specific one a venue is tagged with', () => {
+    const s=selector();
+    assert.equal(s.smallestArea(['Music','Borough','Quarter','Village']),'Quarter');
+    assert.equal(s.smallestArea(['venue:Region']),'Region');
+    assert.equal(s.smallestArea(['Neighborhood','Music']),'');
+    assert.equal(s.smallestArea(undefined),'');
+});
 test('deselecting a neighborhood cannot match its inherited selected borough', () => {
     const s=selector();
+    s.setGroupSelection('Borough',true);
     s.setGroupSelection('Village',false);
     assert.equal(s.matches({tags:['Neighborhood','Borough','Village','Quarter']}),false);
     assert.equal(s.matches({tags:['Borough','Heights']}),true);
     assert.equal(s.matches({tags:['Borough']}),true);
     assert.equal(s.groupState('Borough').indeterminate,true);
     s.setGroupSelection('Borough',true);
+    s.setGroupSelection('Region',true);
+    assert.equal(s.groupState('Borough').checked,false,'every area is everywhere, with nothing to tick off');
     assert.equal(s.selection(),null);
 });
-test('clear all remains unchecked and permits selecting one area or a whole branch', () => {
+test('choosing an area from everywhere shows only that area or branch', () => {
     const s=selector();
-    s.setSelection([]);
     assert.equal(s.matches({tags:[]}),true);
     assert.equal(s.label(),'Everywhere');
     assert.equal(s.groupState('Borough').checked,false);
     s.setGroupSelection('Village',true);
     assert.equal(s.label(),'Village');
     assert.deepEqual([...s.selection()].sort(),['Quarter','Village']);
+    assert.equal(s.matches({tags:['Borough','Heights']}),false);
     s.setGroupSelection('Village',false);
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     s.setGroupSelection('Quarter',true);
     assert.deepEqual([...s.selection()],['Quarter']);
 });
@@ -78,16 +90,13 @@ test('city configuration groups existing areas without changing their membership
     const s=selector();
     const options={groups:{Metro:['Borough','Region']},order:['Metro'],expanded:['Metro']};
     s.configure(tree,names,options);
-    s.setSelection([]);
     s.setGroupSelection('Metro',true);
     assert.equal(s.selection(),null);
     assert.equal(s.matches({tags:['Quarter']}),true);
-    s.setGroupSelection('Region',false);
+    s.setGroupSelection('Borough',true);
     assert.equal(s.matches({tags:['Region','Town, East']}),false);
     assert.equal(s.matches({tags:['Borough','Village','Quarter']}),true);
     assert.equal(s.groupState('Metro').indeterminate,true);
-    s.setSelection([]);
-    s.setGroupSelection('Borough',true);
     assert.equal(s.label(),'Borough');
     s.configure(tree,names,options);
     assert.equal(s.label(),'Borough');
@@ -107,6 +116,8 @@ test('non-empty searches reveal matching empty areas and their ancestors', () =>
     s.setSearch('town, east');
     assert.deepEqual([...s.visibleNames()].sort(),['Region','Town, East']);
     s.setSearch('   ');
+    assert.equal(s.visibleNames().includes('Quarter'),true,'a selected area stays removable at zero events');
+    s.setSelection(null);
     assert.equal(s.visibleNames().includes('Quarter'),false);
     s.setSearch('no such area');
     assert.equal(s.visibleNames().length,0);
@@ -155,4 +166,13 @@ test('venue-scoped geography preserves names, branch exclusions and counts', () 
     s.updateCounts([e],{a:l});
     assert.equal(s.count('Village'),1);
     assert.deepEqual([...s.fromLegacyTags(['venue:Village'])].sort(),['Quarter','Village']);
+});
+
+test('an area with an apostrophe is found whichever apostrophe is typed', () => {
+    const s=selector();
+    s.configure({Borough:["Hell's Kitchen"]},['Borough',"Hell's Kitchen"]);
+    for (const typed of ["hell's",'hell\u2019s']) {
+        s.setSearch(typed);
+        assert.deepEqual([...s.visibleNames()],['Borough',"Hell's Kitchen"]);
+    }
 });

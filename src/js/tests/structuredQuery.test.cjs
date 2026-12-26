@@ -91,6 +91,19 @@ test('uncertain earlier occurrences never outrank a definite matching start', ()
     assert.notEqual(result.definite[0].event.id,1);
     assert.equal(result.definite.find(e=>e.event.id===1).possibleOccurrences.length,1);
 });
+test('a format label is an alias; the stored name keeps the identity and matches events', () => {
+    const {data}=fixture();
+    data.events[0].event_type='Service';
+    data.hierarchy.formats={Gathering:['Service','Talk']};
+    const city={cityId:'nyc',timezone:'America/New_York'}, id=C.namedId('format','Service');
+    assert.deepEqual(clone(C.catalog(data,city).records.get(id)),{id,kind:'format',name:'Service'});
+    data.hierarchy.format_labels={Service:'Worship Service'};
+    const cat=C.catalog(data,city);
+    assert.deepEqual(clone(cat.records.get(id)),{id,kind:'format',name:'Service',displayName:'Worship Service',aliases:['Worship Service']});
+    assert.equal(cat.records.get(C.namedId('format','Talk')).displayName,undefined);
+    const q=base();q.groups=[{anyOf:[{kind:'format',id}]}];q.exclude=[];
+    assert.deepEqual(clone(C.evaluate(q,data,cat).definite.map(x=>x.event.id)),[1]);
+});
 test('exported database IDs survive label changes; stale legacy IDs are not guessed', () => {
     const {data}=fixture();data.hierarchy.tag_ids={Jazz:42};
     const city={cityId:'nyc',timezone:'America/New_York'};
@@ -100,4 +113,15 @@ test('exported database IDs survive label changes; stale legacy IDs are not gues
     assert.equal(C.evaluate(q,data,cat).definite.length,2);
     q.groups[0].anyOf[0].id=C.namedId('tag','Jazz');
     assert.ok(C.validate(q,cat).some(e=>e.code==='unknown_reference'));
+});
+test('links to a merged or search-only tag keep working and stay out of the catalog', () => {
+    const {data}=fixture();data.hierarchy.tag_ids={Jazz:42};
+    data.retiredTags={7:'Jazz',8:'Podcast'};
+    data.events[1].keywords=['Podcast'];
+    const cat=C.catalog(data,{cityId:'nyc',timezone:'America/New_York'});
+    const found=id=>{const q=base();q.exclude=[];q.groups=[{anyOf:[{kind:'tag',id,scope:'event',includeDescendants:true}]}];return clone(C.evaluate(q,data,cat));};
+    assert.deepEqual(found('tag:7').definite,found('tag:42').definite);
+    assert.deepEqual([...found('tag:8').definite,...found('tag:8').possible].map(x=>x.event.id),[data.events[1].id]);
+    for (const id of ['tag:9','tag:constructor']) assert.equal(found(id).errors[0].code,'unknown_reference');
+    assert.equal(cat.records.has('tag:7')||cat.records.has('tag:8'),false);
 });

@@ -167,8 +167,14 @@ test('a body that stalls mid-download times out and is retried', async () => {
     assert.equal(calls.length, 2);
 });
 
-test('server errors are answers, not dropped connections, and are not retried', async () => {
-    const { manager, calls } = setup([{ status: 503 }]);
-    await assert.rejects(manager.fetchData('data/events.day1.json'), /Server error \(503\)/);
-    assert.equal(calls.length, 1);
+test('an overloaded server is asked again, at most twice; other errors are its answer', async () => {
+    const busy = setup([{ status: 503 }, { body: '[{"id":7}]' }]);
+    assert.equal((await busy.manager.fetchData('data/events.day1.json'))[0].id, 7);
+    assert.equal(busy.calls.length, 2);
+    const down = setup([{ status: 503 }, { status: 429 }, { status: 500 }]);
+    await assert.rejects(down.manager.fetchData('data/events.day1.json'), error => error.status === 500 && /Server error \(500\)/.test(error.message));
+    assert.equal(down.calls.length, 3);
+    const refused = setup([{ status: 403 }]);
+    await assert.rejects(refused.manager.fetchData('data/events.day1.json'), /403/);
+    assert.equal(refused.calls.length, 1);
 });

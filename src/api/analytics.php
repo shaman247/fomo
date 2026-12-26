@@ -15,6 +15,8 @@
  * Response: 204 for accepted/dropped beacons.
  *
  * Only counters are stored: no per-visit rows, no IP addresses, no visitor IDs.
+ * To keep one script from drowning real traffic, beacons are capped per hour, in
+ * total and per client (beacon_within_limits(): a salted hash, dropped each hour).
  * The user agent is reduced to browser/OS family on arrival. Automated traffic
  * (beacon_traffic(): crawlers, webdriver, phone-UA renderers with desktop-size
  * viewports) is kept, but in its own "automated" section with the same shape
@@ -27,12 +29,16 @@
 require __DIR__ . '/beacon_lib.php';
 
 const MAX_BODY_BYTES = 4096;
-const GLOBAL_PER_HOUR = 30000;
+// In Dec 2026 the busiest hour had 63 beacons, and the busiest client 47 in an hour.
+const GLOBAL_PER_HOUR = 2000;
+const PER_CLIENT_PER_HOUR = 120;
 const MAX_KEYS = 100;
 const MAX_SECONDS_PER_BEACON = 1800;
 const ACTIONS = [
-    'event_link', 'outbound', 'popup_open', 'list_toggle', 'list_event_open', 'tag_click', 'search',
+    'event_link', 'outbound', 'popup_open', 'list_toggle', 'transit_toggle', 'list_event_open', 'tag_click', 'search',
     'filter_topic', 'filter_venue', 'filter_format', 'filter_area', 'date_change', 'theme_change',
+    'filter_time', 'filters_clear', 'date_preset', 'list_section', 'event_expand', 'event_calendar', 'event_directions',
+    'favorite_toggle', 'favorite_open', 'dot_tap', 'search_empty', 'search_suggestion',
     'share', 'event_share', 'feedback_open', 'engaged_10s', 'engaged_60s', 'engaged_5m',
 ];
 const PLATFORMS = ['web', 'pwa', 'ios-app', 'android-app'];
@@ -63,16 +69,11 @@ if (!$lock) {
     exit;
 }
 
-$hourKey = gmdate('YmdH');
-$limit = beacon_read_state("$dir/ratelimit.json", []);
-if (($limit['hour'] ?? '') !== $hourKey) $limit = ['hour' => $hourKey, 'total' => 0];
-if ($limit['total'] >= GLOBAL_PER_HOUR) {
+if (!beacon_within_limits($dir, 'all', GLOBAL_PER_HOUR, PER_CLIENT_PER_HOUR)) {
     beacon_unlock($lock);
     http_response_code(204);
     exit;
 }
-$limit['total']++;
-beacon_write_state("$dir/ratelimit.json", $limit);
 
 $path = "$dir/$day.json";
 $section_skeleton = ['views' => 0, 'engage_beacons' => 0, 'seconds' => 0, 'dims' => [], 'actions' => [], 'views_with' => []];
@@ -85,10 +86,6 @@ function bump(&$stats, $group, $dim, $key, $by = 1) {
     $bucket = &$stats[$group][$dim];
     if (!isset($bucket[$key]) && count($bucket ?? []) >= MAX_KEYS) $key = '(other)';
     $bucket[$key] = ($bucket[$key] ?? 0) + $by;
-}
-
-function pick($value, $pattern, $fallback = '') {
-    return is_string($value) && preg_match($pattern, $value) ? $value : $fallback;
 }
 
 function ua_family($ua) {
@@ -115,19 +112,19 @@ if ($traffic === 'automated') {
 if ($type === 'view') {
     $section['views']++;
     [$browser, $os] = ua_family($ua);
-    $width = preg_match('/^(\d{1,5})x\d{1,5}$/', $data['viewport'] ?? '', $m) ? (int)$m[1] : 0;
+    $width = beacon_width($data['viewport'] ?? '');
     $dpr = is_numeric($data['dpr'] ?? null) ? round((float)$data['dpr'], 2) : 0;
     bump($section, 'dims', 'platform', $platform);
     bump($section, 'dims', 'device', $width === 0 ? 'unknown' : ($width < 600 ? 'phone' : ($width < 1024 ? 'tablet' : 'desktop')));
     bump($section, 'dims', 'browser', $browser);
     bump($section, 'dims', 'os', $os);
     bump($section, 'dims', 'dpr', $dpr ? rtrim(rtrim(number_format($dpr, 2, '.', ''), '0'), '.') : 'unknown');
-    bump($section, 'dims', 'tz', pick($data['tz'] ?? '', '~^[\w+\-/]{1,64}$~', 'unknown'));
-    bump($section, 'dims', 'lang', pick($data['lang'] ?? '', '/^[a-z]{2}$/', 'unknown'));
-    bump($section, 'dims', 'referrer', strtolower(pick($data['ref'] ?? '', '/^[A-Za-z0-9.-]{1,100}$/')));
-    bump($section, 'dims', 'utm_source', strtolower(pick($data['utm'] ?? '', '/^[\w.-]{1,40}$/')));
+    bump($section, 'dims', 'tz', beacon_pick($data['tz'] ?? '', '~^[\w+\-/]{1,64}$~', 'unknown'));
+    bump($section, 'dims', 'lang', beacon_pick($data['lang'] ?? '', '/^[a-z]{2}$/', 'unknown'));
+    bump($section, 'dims', 'referrer', strtolower(beacon_pick($data['ref'] ?? '', '/^[A-Za-z0-9.-]{1,100}$/')));
+    bump($section, 'dims', 'utm_source', strtolower(beacon_pick($data['utm'] ?? '', '/^[\w.-]{1,40}$/')));
     bump($section, 'dims', 'path', beacon_clean_text($data['path'] ?? '', 100));
-    bump($section, 'dims', 'bundle', pick($data['bundle'] ?? '', '/^[\w.-]{1,16}$/', 'unknown'));
+    bump($section, 'dims', 'bundle', beacon_pick($data['bundle'] ?? '', '/^[\w.-]{1,16}$/', 'unknown'));
     bump($section, 'dims', 'hour', $now->format('H'));
     bump($section, 'dims', 'shared_link', empty($data['shared']) ? 'no' : 'yes');
 } elseif ($type === 'timing') {

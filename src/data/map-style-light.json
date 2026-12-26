@@ -26,15 +26,6 @@
       }
     },
     {
-      "id": "water",
-      "type": "fill",
-      "source": "protomaps",
-      "source-layer": "water",
-      "paint": {
-        "fill-color": "transparent"
-      }
-    },
-    {
       "id": "landuse-park",
       "type": "fill",
       "source": "protomaps",
@@ -68,6 +59,17 @@
       "filter": ["==", "kind", "beach"],
       "paint": {
         "fill-color": "#f5e6c8"
+      }
+    },
+    {
+      "id": "water",
+      "type": "fill",
+      "source": "protomaps",
+      "source-layer": "water",
+      "filter": ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon"]]],
+      "paint": {
+        "fill-color": "#a2d8ea",
+        "fill-opacity": 0.999
       }
     },
     {

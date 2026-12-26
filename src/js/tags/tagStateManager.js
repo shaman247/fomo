@@ -29,6 +29,9 @@ const TagStateManager = (() => {
         FORBIDDEN: 'forbidden'
     };
 
+    /** What a dimmed search result means: other dates, filtered out, or elsewhere on the map. */
+    const NOT_IN_VIEW = 'Not in the current view';
+
     // ========================================
     // STATE
     // ========================================
@@ -138,37 +141,50 @@ const TagStateManager = (() => {
             buttonElement.style.setProperty('--chip-color', color);
         };
 
+        // The accessible name is the visible one plus what color alone shows.
+        const { detail } = buttonElement.dataset;
+        const label = [Utils.getTagDisplayName(tagValue), detail].filter(Boolean).join(' ');
         switch (tagState) {
             case TAG_STATE.SELECTED:
                 buttonElement.classList.add('state-selected');
                 buttonElement.setAttribute('aria-pressed', 'true');
-                buttonElement.setAttribute('aria-label', `${tagValue}`);
+                buttonElement.setAttribute('aria-label', label);
                 applyColor();
                 break;
 
             case TAG_STATE.REQUIRED:
                 buttonElement.classList.add('state-required');
                 buttonElement.setAttribute('aria-pressed', 'true');
-                buttonElement.setAttribute('aria-label', `${tagValue}`);
+                buttonElement.setAttribute('aria-label', `${label}, required`);
                 applyColor();
                 break;
 
             case TAG_STATE.FORBIDDEN:
                 buttonElement.classList.add('state-forbidden');
-                buttonElement.setAttribute('aria-pressed', 'mixed');
-                buttonElement.setAttribute('aria-label', `${tagValue}`);
+                buttonElement.setAttribute('aria-pressed', 'true');
+                buttonElement.setAttribute('aria-label', `${label}, excluded`);
                 break;
 
             case TAG_STATE.UNSELECTED:
             default:
                 buttonElement.classList.add('state-unselected');
                 buttonElement.setAttribute('aria-pressed', 'false');
-                buttonElement.setAttribute('aria-label', `${tagValue}`);
+                buttonElement.setAttribute('aria-label', label);
                 break;
         }
 
         buttonElement.textContent = '';
         Utils.appendChipContent(buttonElement, state.tagEmojiMap[tagValue], tagValue);
+        appendDetail(buttonElement, detail);
+    }
+
+    /** What tells a chip from others of the same name. */
+    function appendDetail(button, detail) {
+        if (!detail) return;
+        const detailSpan = document.createElement('span');
+        detailSpan.className = 'chip-detail';
+        detailSpan.textContent = detail;
+        button.appendChild(detailSpan);
     }
 
     // ========================================
@@ -232,6 +248,16 @@ const TagStateManager = (() => {
         return createTagButtonWithHandlers(tag, notifyFilterChange, notifyFilterChange);
     }
 
+    function appendDebugScore(button, result) {
+        if (result.score === undefined) return;
+        const scoreSpan = document.createElement('span');
+        scoreSpan.className = 'debug-score';
+        scoreSpan.textContent = ` [${result.score.toFixed(1)}]`;
+        scoreSpan.style.opacity = '0.6';
+        scoreSpan.style.fontSize = '0.85em';
+        button.appendChild(scoreSpan);
+    }
+
     /**
      * Creates a button for a search result (location, event, or tag)
      * @param {Object} result - Search result object
@@ -243,9 +269,10 @@ const TagStateManager = (() => {
      * @param {number} [result.score] - Search score for debug display
      * @param {Function} onSearchResultClick - Callback for non-tag results
      * @param {boolean} [debugMode=false] - Whether to show scores in debug mode
+     * @param {string} [detail] - Text that tells the result from others of the same name
      * @returns {HTMLElement} Button element
      */
-    function createSearchResultButton(result, onSearchResultClick, debugMode = false) {
+    function createSearchResultButton(result, onSearchResultClick, debugMode = false, detail = '') {
         // Tags and organizers both render as interactive filter chips. Organizers
         // are toggled via their pseudo-tag, so they filter exactly like a tag.
         if (result.type === 'tag' || result.type === 'organizer') {
@@ -253,18 +280,15 @@ const TagStateManager = (() => {
                 ? Utils.makeOrganizerTag(result.ref)
                 : result.ref;
             const button = createInteractiveTagButton(tagKey);
+            if (detail) {
+                button.dataset.detail = detail;
+                updateTagVisuals(button, tagKey);
+            }
             if (result.isVisible === false) {
                 button.classList.add('non-visible-tag');
+                button.title = NOT_IN_VIEW;
             }
-            // Add score in debug mode
-            if (debugMode && result.score !== undefined) {
-                const scoreSpan = document.createElement('span');
-                scoreSpan.className = 'debug-score';
-                scoreSpan.textContent = ` [${result.score.toFixed(1)}]`;
-                scoreSpan.style.opacity = '0.6';
-                scoreSpan.style.fontSize = '0.85em';
-                button.appendChild(scoreSpan);
-            }
+            if (debugMode) appendDebugScore(button, result);
             return button;
         }
 
@@ -274,6 +298,7 @@ const TagStateManager = (() => {
 
         // Add non-visible class based on result type
         if (result.isVisible === false) {
+            button.title = NOT_IN_VIEW;
             if (result.type === 'location') {
                 button.classList.add('non-visible-location');
             } else if (result.type === 'event') {
@@ -283,13 +308,13 @@ const TagStateManager = (() => {
 
         button.dataset.resultType = result.type;
         button.dataset.resultRef = result.ref;
-        button.setAttribute('role', 'listitem');
 
+        // Names come from crawled pages: text only, never markup.
         const displayName = result.displayName || result.ref;
-        const scoreText = (debugMode && result.score !== undefined) ? ` <span class="debug-score" style="opacity: 0.6; font-size: 0.85em;">[${result.score.toFixed(1)}]</span>` : '';
-        button.innerHTML = `${displayName.replace(/<\/?strong>/g, '')}${scoreText}`;
-        button.prepend(IconManager.createElement(result, { className: 'chip-emoji event-icon' }));
-        button.setAttribute('aria-label', `${result.type}: ${displayName.replace(/<\/?[^>]+(>|$)/g, '')}`);
+        button.append(IconManager.createElement(result, { className: 'chip-emoji event-icon' }), displayName);
+        appendDetail(button, detail);
+        if (debugMode) appendDebugScore(button, result);
+        button.setAttribute('aria-label', [`${result.type}: ${displayName}`, detail].filter(Boolean).join(', '));
 
         button.addEventListener('click', () => {
             if (onSearchResultClick && result.type) {

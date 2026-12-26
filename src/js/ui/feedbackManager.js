@@ -4,11 +4,11 @@
  * Manages the feedback submission modal and API communication.
  *
  * Features:
- * - Modal open/close with keyboard support
+ * - Modal open/close (a native <dialog>, see ModalManager)
  * - Character count display
  * - Form validation
  * - API submission with loading states
- * - Success/error feedback via toast notifications
+ * - Success feedback via a toast, errors in the dialog
  *
  * @module FeedbackManager
  */
@@ -70,8 +70,7 @@ const FeedbackManager = (() => {
             });
         }
 
-        // Click outside or Escape to close
-        ModalManager.wireDismiss(state.modal, close);
+        ModalManager.closeOnBackdropClick(state.modal);
 
         // Character count and validation
         state.textarea.addEventListener('input', () => {
@@ -122,13 +121,8 @@ const FeedbackManager = (() => {
      */
     function open() {
         if (state.modal) {
-            state.modal.classList.add('show');
-            // Focus textarea for accessibility
-            setTimeout(() => {
-                if (state.textarea) {
-                    state.textarea.focus();
-                }
-            }, 100);
+            ModalManager.show(state.modal);
+            state.textarea.focus();
         }
     }
 
@@ -137,7 +131,7 @@ const FeedbackManager = (() => {
      */
     function close() {
         if (state.modal) {
-            state.modal.classList.remove('show');
+            state.modal.close();
         }
     }
 
@@ -239,17 +233,10 @@ const FeedbackManager = (() => {
             } else {
                 const errorMsg = data.error || 'Failed to submit feedback';
                 setStatus(errorMsg, 'error');
-                if (typeof ToastNotifier !== 'undefined') {
-                    ToastNotifier.showToast(errorMsg, 'error');
-                }
             }
         } catch (error) {
             console.error('Feedback submission error:', error);
-            const errorMsg = 'Network error. Please try again.';
-            setStatus(errorMsg, 'error');
-            if (typeof ToastNotifier !== 'undefined') {
-                ToastNotifier.showToast(errorMsg, 'error');
-            }
+            setStatus('Network error. Please try again.', 'error');
         } finally {
             state.isSubmitting = false;
             validateForm();

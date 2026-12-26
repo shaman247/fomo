@@ -4,3 +4,5 @@
 User-agent: *
 Disallow: /api/
 Disallow: /admin/
+
+Sitemap: https://{{DOMAIN}}/sitemap.xml

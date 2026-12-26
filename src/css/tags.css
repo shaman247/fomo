@@ -3,15 +3,14 @@
  * Tag/Chip Component
  * ============================================================================
  *
- * Shared pill-shaped button used in chip bar, filter panel, and popups.
+ * Shared pill-shaped button used in search results and popups.
  * States:
  * - unselected: Default (muted)
- * - selected: User clicked to filter (colored border + tinted bg)
- * - required: Must match (colored + glow)
+ * - selected, required: User clicked to filter (its own color, dark text)
  * - forbidden: Excluded from results (strikethrough)
  * - non-visible: Filtered out but shown (dimmed)
  *
- * Also includes section header buttons and display-only keyword tags.
+ * Also includes section headings and display-only keyword tags.
  */
 
 .tag-tags-container {
@@ -29,123 +28,36 @@
     gap: 2px;
 }
 
-@keyframes chip-fade-in {
-    from {
-        opacity: 0;
-        transform: scale(0.85);
-    }
-    to {
-        opacity: 1;
-        transform: scale(1);
-    }
-}
-
-@keyframes chip-dropdown-slide-in {
-    from {
-        opacity: 0;
-        transform: translateY(-6px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-@keyframes chip-dropdown-item-slide-in {
-    from {
-        opacity: 0;
-        transform: translateY(-4px) scale(0.92);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-/* Vertical dropdown of descendant chips, anchored below a chip on hover/long-press/right-click */
-.chip-descendant-dropdown {
-    position: fixed;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    padding: 4px 0 0 0;
-    background: transparent;
-    border: none;
-    z-index: var(--z-panel-menu);
-    animation: chip-dropdown-slide-in 0.18s ease-out;
-    transform-origin: top left;
-}
-
-.chip-descendant-dropdown.closing {
-    animation: chip-dropdown-slide-in 0.15s ease-in reverse forwards;
-}
-
-.chip-descendant-dropdown .tag-button {
-    animation: chip-dropdown-item-slide-in 0.18s ease-out backwards;
-    border-color: var(--border-color);
-    background: color-mix(in srgb, var(--primary-bg) 96%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    box-shadow: 0 1px 6px 1px rgba(0, 0, 0, 0.5);
-}
-
-.chip-descendant-dropdown .tag-button.state-selected,
-.chip-descendant-dropdown .tag-button.state-required {
-    border-color: var(--chip-color, var(--accent-color));
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)) 15%, var(--tertiary-bg));
-}
-
 .tag-button {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 4px 8px;
     border-radius: var(--radius-pill);
-    border: 1.5px solid transparent;
+    border: 0;
     background: var(--tertiary-bg);
     color: var(--secondary-text);
     font-size: 0.95em;
     font-family: var(--font-display);
+    font-weight: 550;
     letter-spacing: -0.02em;
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     line-height: 1.2;
-    transition: background 0.15s, border-color 0.15s;
+    transition: background 0.15s;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
 }
 
-/* Chip bar tags: bordered, translucent style */
-#chip-bar .tag-button {
-    border-color: var(--border-color);
-    background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(8px);
-    box-shadow: 0 1px 6px 1px rgba(0, 0, 0, 0.5);
-    flex-shrink: 0; /* prevent chips from shrinking when chip-bar is nowrap */
-}
-
-#chip-bar .tag-button.state-unselected:hover {
-    background: var(--tertiary-bg);
-}
-
-#chip-bar .tag-button.state-selected,
-#chip-bar .tag-button.state-required {
-    border-color: var(--chip-color, var(--accent-color));
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)) 15%, var(--tertiary-bg));
-}
-
-#chip-bar .tag-button.state-selected:hover,
-#chip-bar .tag-button.state-required:hover {
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)) 20%, var(--tertiary-hover-bg));
-}
-
-.tag-button .result-type {
-    font-size: 0.96em;
-    color: var(--secondary-text);
-    margin-left: 7px;
+/* What tells a result from others of the same name */
+.tag-button .chip-detail {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.9em;
+    opacity: 0.75;
 }
 
 .tag-button .chip-emoji {
@@ -160,18 +72,13 @@
 
 .tag-button.state-selected,
 .tag-button.state-required {
-    border-color: var(--chip-color, var(--accent-color));
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)) 15%, var(--tertiary-bg));
-    color: var(--primary-text);
+    background: color-mix(in oklab, var(--chip-color, var(--accent-color)), white 32%);
+    color: var(--ink);
 }
 
 .tag-button.state-selected:hover,
 .tag-button.state-required:hover {
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)) 20%, var(--tertiary-hover-bg));
-}
-
-.tag-button.state-required {
-    filter: drop-shadow(0 0 3px var(--tag-required-glow));
+    background: color-mix(in oklab, var(--chip-color, var(--accent-color)), white 46%);
 }
 
 .tag-button.state-forbidden {
@@ -203,25 +110,17 @@
     color: var(--secondary-text);
 }
 
-/* === Section Header Buttons === */
-.tag-button.section-icon-button {
-    background-color: color-mix(in oklab, var(--accent-color) 30%, var(--tertiary-bg));
+/* === Section Headings === */
+.tag-button.section-heading {
+    margin: 0;
+    padding-left: 2px;
+    background: none;
     color: var(--primary-text);
-    border: 0;
+    cursor: default;
 }
 
-.tag-button.section-icon-button:hover {
-    background-color: color-mix(in oklab, var(--accent-color) 50%, var(--tertiary-bg));
-    color: var(--primary-text);
-    border-color: color-mix(in srgb, var(--accent-color) 60%, transparent);
-}
-
-/* Section label text */
-.tag-button.section-icon-button .section-label {
-    text-transform: uppercase;
-    font-weight: 600;
-    letter-spacing: 0.05em;
-    font-size: 0.8em;
+.tag-button.section-heading .section-label {
+    font-weight: 680;
 }
 
 /* === Display-Only Keyword Tags === */

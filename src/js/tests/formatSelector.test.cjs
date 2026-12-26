@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { fixedDate } = require('./helpers/uiHarness.cjs');
 function selector() {
     const ctx = vm.createContext({ console, Set, Map });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/formatSelector.js'), 'utf8') + '\nthis.selector = FormatSelector;', ctx);
@@ -10,7 +11,7 @@ function selector() {
     s.configure({ Performance: ['Concert', 'Sports'], Participatory: ['Game', 'Fitness'], Outing: ['Tour','Outing'] });
     return s;
 }
-test('empty selections keep checkboxes clear while matching all events', () => {
+test('no selection leaves every box clear and matches all events', () => {
     const s = selector();
     const events = [{event_type:'Game',tags:['Concert']}, {event_type:'Concert'}, {event_type:'Fitness',tags:['Sports']}, {event_type:null}];
     assert.equal(events.filter(s.matches).length,4);
@@ -19,7 +20,7 @@ test('empty selections keep checkboxes clear while matching all events', () => {
     assert.deepEqual(events.filter(s.matches),[events[1]]);
     s.setSelection([]);
     assert.equal(s.label(),'All Events');
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     assert.equal(s.groupState('Performance').checked,false);
     assert.equal(events.filter(s.matches).length,4);
     s.setSelection(['Other']);
@@ -36,30 +37,34 @@ test('taxonomy refresh preserves exclusions; all automatically includes new type
     s.configure({Performance:['Concert','Reading','Screening']});
     assert.equal(s.matches({event_type:'Screening'}),true);
     s.setSelection(['Gone']);
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     s.setSelection(['Screening']);
     s.configure({Performance:['Concert']});
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     assert.equal(s.matches({event_type:'Concert'}),true);
+});
+test('choosing a category from all events shows only that category', () => {
+    const s = selector();
+    s.setGroupSelection('Performance', true);
+    assert.equal(s.matches({event_type:'Concert'}),true);
+    assert.equal(s.matches({event_type:'Sports'}),true);
+    assert.equal(s.matches({event_type:'Game'}),false);
+    assert.equal(s.matches({event_type:null}),false);
+    assert.equal(s.groupState('Performance').checked,true);
+    assert.equal(s.label(),'Performance');
+    s.setGroupSelection('Outing', true);
+    assert.equal(s.label(),'4 Formats');
+    for (const category of ['Participatory', 'Other']) s.setGroupSelection(category, true);
+    assert.equal(s.selection(),null,'every format is all events');
 });
 test('category selection changes every child and preserves other categories', () => {
     const s = selector();
-    s.setGroupSelection('Performance', false);
-    assert.equal(s.matches({event_type:'Concert'}),false);
-    assert.equal(s.matches({event_type:'Sports'}),false);
-    assert.equal(s.matches({event_type:'Game'}),true);
-    assert.equal(s.matches({event_type:null}),true);
-    assert.equal(s.groupState('Performance').checked,false);
-    assert.equal(s.groupState('Performance').indeterminate,false);
-    s.setGroupSelection('Performance', true);
-    assert.equal(s.selection(),null);
-    assert.equal(s.groupState('Performance').checked,true);
     s.setSelection(['Concert']);
     s.setGroupSelection('Performance', true);
     assert.deepEqual([...s.selection()],['Concert','Sports']);
     assert.equal(s.groupState('Participatory').checked,false);
     s.setGroupSelection('Performance', false);
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     assert.equal(s.groupState('Participatory').checked,false);
     assert.equal(s.matches({event_type:'Game'}),true);
     s.setGroupSelection('Participatory',true);
@@ -80,6 +85,22 @@ test('partially selected categories show a mixed state and can select all childr
     s.setGroupSelection('Performance', false);
     assert.deepEqual([...s.selection()],['Game']);
 });
+test('a clearer label is shown while selections, links and matching keep the stored format', () => {
+    const s = selector();
+    const formats = { Participatory: ['Open Practice', 'Drop-In Service'], Gathering: ['Service'] };
+    s.configure(formats, { 'Open Practice': 'Drop-In Activity', Service: 'Worship Service', 'Drop-In Service': 'Walk-In Help' });
+    s.toggleSole('Service');
+    assert.equal(s.label(), 'Worship Service');
+    assert.deepEqual([...s.selection()], ['Service']);
+    assert.equal(s.matches({ event_type: 'Service' }), true);
+    assert.equal(s.matches({ event_type: 'Worship Service' }), false);
+    assert.equal(s.displayName('Drop-In Service'), 'Walk-In Help');
+    assert.equal(s.displayName('Concert'), 'Concert');
+    s.configure(formats); // an export without labels
+    assert.equal(s.label(), 'Service');
+    assert.equal(s.displayName('Open Practice'), 'Open Practice');
+    assert.deepEqual([...s.selection()], ['Service']);
+});
 test('legacy category links expand into format leaves without conflating Game and Games', () => {
     const s = selector();
     assert.deepEqual([...s.fromLegacyTags(['Outings'])],['Tour','Outing']);
@@ -87,22 +108,24 @@ test('legacy category links expand into format leaves without conflating Game an
     assert.deepEqual([...s.fromLegacyTags(['Games'])],[]);
     assert.equal(s.fromLegacyTags(['Format']),null);
 });
-test('empty format links preserve unchecked state while displaying all events', () => {
+test('empty format links show all events', () => {
     const ctx = vm.createContext({ URLSearchParams, console, window:{location:{search:'?formats=',origin:'https://example.test',pathname:'/'}} });
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../core/urlParams.js'),'utf8')+'\nthis.URLParams=URLParams;',ctx);
     assert.deepEqual([...ctx.URLParams.parse().formats],[]);
     const s = selector();
     s.setSelection(ctx.URLParams.parse().formats);
-    assert.deepEqual([...s.selection()],[]);
+    assert.equal(s.selection(),null);
     assert.equal(s.label(),'All Events');
     assert.equal(s.matches({event_type:'Concert'}),true);
     const all = ctx.URLParams.generateShareUrl({lat:40,lng:-74,zoom:12,formats:s.selection()});
-    assert.equal(new URL(all).searchParams.get('formats'),'');
+    assert.equal(new URL(all).searchParams.has('formats'),false);
 });
 test('format-only nodes stay out of topic chips, including after refresh', () => {
     const ctx=vm.createContext({console,Set,Map,Utils:{normalizeForSearch:s=>s.toLowerCase()}});
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../data/dataManager.js'),'utf8')+'\nthis.DM=DataManager;',ctx);
     const maps=ctx.DM.buildTagHierarchyMaps({tags:[{name:'Sports',parents:['Community']}],format_only_tags:['Format','Game']});
+    assert.deepEqual({...maps.formatLabels},{},'older exports have no labels');
+    assert.deepEqual({...ctx.DM.buildTagHierarchyMaps({format_labels:{Service:'Worship Service'}}).formatLabels},{Service:'Worship Service'});
     const state={tagConfig:{},allEvents:[{tags:['Format','Game','Sports']}],locationsByLatLng:{},hierarchyTagsSet:maps.hierarchyTagsSet,formatOnlyTags:maps.formatOnlyTags};
     ctx.DM.processTagHierarchy(state,{});
     assert.deepEqual([...state.allAvailableTags],['Sports']);
@@ -112,13 +135,14 @@ test('format-only nodes stay out of topic chips, including after refresh', () =>
     assert.equal(captured.has('Game'),true);
 });
 test('format selections intersect date and required topic membership', () => {
-    const ctx=vm.createContext({console,Set,Map,Date,Constants:{TIME:{EARLY_MORNING_CUTOFF_HOUR:5}}});
-    for (const [file,name] of [['core/utils.js','Utils'],['data/filterManager.js','FM']]) {
+    const ctx=vm.createContext({console,Set,Map,Date:fixedDate('2026-09-08T16:00:00Z'),FormatColors:{categoryFor:()=>'Other'},
+        Constants:{TIME:{EARLY_MORNING_CUTOFF_HOUR:5,ONE_DAY_MS:86400000,ASSUMED_LENGTH_MS:10800000}}});
+    for (const [file,name] of [['core/utils.js','Utils'],['core/schedule.js','Schedule'],['data/filterManager.js','FM']]) {
         const symbol=name==='FM'?'FilterManager':name;
         vm.runInContext(fs.readFileSync(path.join(__dirname,'..',file),'utf8')+`\nthis.${name}=${symbol};`,ctx);
     }
     // Picked days are device-local calendar days; event times are city instants.
-    const day=new Date(2026,8,8), at=date=>ctx.Utils.parseDateInZone(date,'19:00');
+    const day=new ctx.Date(2026,8,8), at=date=>ctx.Utils.parseDateInZone(date,'19:00');
     const e=(id,format,date)=>({id,event_type:format,occurrences:[{start:at(date),end:at(date)}]});
     const state={allEvents:[e(1,'Game','2026-09-08'),e(2,'Concert','2026-09-08'),e(3,'Game','2026-09-09'),e(4,'Game','2026-09-08')],eventTagIndex:{Kids:[1,2,3]}};
     ctx.FM.init({appState:state,config:{START_DATE:day,END_DATE:day}});

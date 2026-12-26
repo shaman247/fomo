@@ -2,7 +2,7 @@
  * FilterManager Module
  *
  * Handles all event filtering logic including:
- * - Date range filtering
+ * - Date range and time-of-day filtering
  * - Tag-based filtering (selected/required/forbidden tags)
  * - Viewport-based filtering (visible events on map)
  * - Tag frequency calculations
@@ -27,64 +27,36 @@ const FilterManager = (() => {
     // DATE RANGE FILTERING
     // ========================================
 
-    /**
-     * Gets the effective end (epoch ms) for filtering, applying early morning cutoff.
-     * For overnight events ending before 5 AM, treats them as ending on the previous day.
-     * Days and hours are the city's (Utils.*InZone), not the device's.
-     * @param {Object} occurrence - Occurrence with start and end dates
-     * @returns {number} The effective end for filtering, in epoch ms
-     */
-    function getEffectiveEndMs(occurrence) {
-        const endDay = Utils.dayIndexInZone(occurrence.end);
-        const isOvernightEvent = endDay !== Utils.dayIndexInZone(occurrence.start);
-        const endsBeforeCutoff = Utils.hourInZone(occurrence.end) < Constants.TIME.EARLY_MORNING_CUTOFF_HOUR;
-
-        if (isOvernightEvent && endsBeforeCutoff) return Utils.dayStartMsInZone(endDay) - 1;
-        return occurrence.end.getTime();
-    }
-
-    /**
-     * Normalizes date filter parameters to the instants bounding those calendar
-     * days in the city's timezone, applying defaults.
-     * @param {Date} startDate - Start date (may be null/invalid)
-     * @param {Date} endDate - End date (may be null/invalid)
-     * @returns {Object} Object with startFilterMs and endFilterMs (inclusive, epoch ms)
-     */
-    function normalizeDateFilters(startDate, endDate) {
-        const startFilter = (startDate instanceof Date && !isNaN(startDate)) ? startDate : state.config.START_DATE;
-        const endFilter = (endDate instanceof Date && !isNaN(endDate)) ? endDate : state.config.END_DATE;
-
+    /** The first and last day (day indexes) of a date filter; a missing date is the app's own. */
+    function daysOfFilter(startDate, endDate) {
+        const isDate = date => date instanceof Date && !isNaN(date);
         return {
-            startFilterMs: Utils.dayStartMsInZone(Utils.calendarDayIndex(startFilter)),
-            endFilterMs: Utils.dayStartMsInZone(Utils.calendarDayIndex(endFilter) + 1) - 1
+            firstDay: Utils.calendarDayIndex(isDate(startDate) ? startDate : state.config.START_DATE),
+            lastDay: Utils.calendarDayIndex(isDate(endDate) ? endDate : state.config.END_DATE)
         };
     }
 
     /**
-     * Checks if an occurrence overlaps with a date range.
-     * Epoch-ms bounds are cached on the occurrence (immutable after parse) so
-     * repeated date filtering skips the per-occurrence Date math.
-     * @param {Object} occurrence - Occurrence with start and end dates
-     * @param {number} startFilterMs - Start of date range (epoch ms)
-     * @param {number} endFilterMs - End of date range (epoch ms)
-     * @returns {boolean} True if occurrence overlaps with range
-     */
-    function occurrenceOverlapsRange(occurrence, startFilterMs, endFilterMs) {
-        if (occurrence.effectiveEndMs === undefined) {
-            occurrence.startMs = occurrence.start.getTime();
-            occurrence.effectiveEndMs = getEffectiveEndMs(occurrence);
-        }
-        return occurrence.startMs <= endFilterMs && occurrence.effectiveEndMs >= startFilterMs;
-    }
-
-    /**
-     * Filters events by date range and attaches matching occurrences
+     * Filters events by date range and time of day, and attaches the occurrences
+     * that match. A night belongs to the day it began on (Utils.daysOf), so each
+     * session is on one day only: a 12:30am show is on the evening before it.
      * @param {Date} startDate - Start of date range
      * @param {Date} endDate - End of date range
-     * @returns {Array} Filtered events with matching_occurrences property
+     * @param {{matches: Function, placeOf: Function}} [hours] - The hours chosen (TimeSelector)
+     * @param {boolean} [withOver] - Also match occurrences on these dates that are over
+     * @returns {Array} Filtered events with matching_occurrences, timing (see DiscoveryRanking.timing)
+     *   and hoursPlace: under chosen hours, where it goes (TimeSelector.placeOf), else 0
      */
-    function filterEventsByDateRange(startDate, endDate) {
-        const { startFilterMs, endFilterMs } = normalizeDateFilters(startDate, endDate);
+    function filterEventsByDateRange(startDate, endDate, hours = null, withOver = false) {
+        const { firstDay, lastDay } = daysOfFilter(startDate, endDate);
+        const now = new Date(), nowMs = now.getTime();
+        const today = Utils.dayIndexInZone(now), tonight = Utils.nightDayInZone(now);
+        const hasStarted = firstDay <= today;
+        // Today goes on from now, so it begins with what is left of last night. Hours are
+        // those of the dates alone: "Tonight" is never two nights.
+        const goesOnFromNow = !hours && hasStarted && lastDay >= today;
+        const days = { first: firstDay, last: lastDay,
+            now: lastDay === tonight ? Utils.minuteOfDayInZone(now) + (today - tonight) * 24 * 60 : undefined };
         const filteredEvents = [];
 
         for (const event of state.appState.allEvents) {
@@ -92,14 +64,24 @@ const FilterManager = (() => {
                 continue;
             }
 
-            const matchingOccurrences = event.occurrences.filter(occurrence =>
-                occurrenceOverlapsRange(occurrence, startFilterMs, endFilterMs)
-            );
+            const matchingOccurrences = event.occurrences.filter(occurrence => {
+                const { first, last } = Utils.daysOf(occurrence);
+                const isOnDates = first <= lastDay && last >= firstDay;
+                const isLeftOfNight = goesOnFromNow && (occurrence.start.getTime() <= nowMs || first === tonight);
+                if (!isOnDates && !isLeftOfNight) return false;
+                if (hasStarted && !(withOver && isOnDates) && Utils.isOccurrenceOver(occurrence, now)) return false;
+                return !hours || hours.matches(occurrence, days, Schedule.isOpen(event, occurrence));
+            });
 
             if (matchingOccurrences.length > 0) {
+                // Of a day's showings, the one that starts in the hours is the one to name
+                if (hours) matchingOccurrences.sort((a, b) => hours.placeOf(a) - hours.placeOf(b));
                 filteredEvents.push({
                     ...event,
-                    matching_occurrences: matchingOccurrences
+                    matching_occurrences: matchingOccurrences,
+                    // What is on for days can be seen on another one
+                    timing: typeof DiscoveryRanking === 'undefined' || Schedule.isOpenDaily(event) ? 0 : DiscoveryRanking.timing(matchingOccurrences, now),
+                    hoursPlace: hours ? hours.placeOf(matchingOccurrences[0]) : 0
                 });
             }
         }

@@ -8,7 +8,7 @@ const path = require('node:path');
 // must not render as published opening/closing dates.
 function loadUtils() {
     const context = vm.createContext({ Intl, Date });
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../core/utils.js'), 'utf8'), context);
+    for (const file of ['constants', 'utils']) vm.runInContext(fs.readFileSync(path.join(__dirname, `../core/${file}.js`), 'utf8'), context);
     return vm.runInContext('Utils', context);
 }
 

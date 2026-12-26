@@ -1,0 +1,44 @@
+/*
+ * ============================================================================
+ * Motion
+ * ============================================================================
+ *
+ * What answers a press. Movements that need the map or the order of events are
+ * in js/ui/motion.js. Comes last: it extends the transitions of components.
+ */
+
+@media (prefers-reduced-motion: no-preference) {
+    :is(.tag-button, .popup-action, #logo-container, #clear-filters-btn, .selector-button, .filters-button, .filter-list-foot button, .flatpickr-preset-btn, .list-part-more) {
+        transition: transform 0.16s var(--ease-settle), background-color 0.15s ease, color 0.15s ease;
+    }
+
+    :is(.tag-button, .popup-action, #logo-container, #clear-filters-btn, .selector-button, .filters-button, .filter-list-foot button, .flatpickr-preset-btn, .list-part-more):active {
+        transform: scale(0.94);
+        transition-duration: 0.04s;
+    }
+
+    .list-row {
+        transition: background-color 0.12s ease, transform 0.16s var(--ease-settle);
+    }
+
+    .list-row:active {
+        transform: scale(0.985);
+    }
+}
+
+/* Popups open above their marker and grow out of it */
+.maplibregl-popup-content {
+    transform-origin: 50% 100%;
+}
+
+/* Spreads from a marker, see Motion.ping */
+.marker-ring {
+    position: absolute;
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+    box-sizing: border-box;
+    border: 2px solid var(--primary-text);
+    border-radius: 50%;
+    pointer-events: none;
+}

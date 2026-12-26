@@ -8,11 +8,14 @@ css/
 ├── variables.css       # CSS custom properties and theming
 ├── fonts.css          # Font declarations and typography
 ├── layout.css         # Base layout and structure
-├── filter-panel.css   # Filter panel and search controls
+├── filter-panel.css   # Top bar: logo, search, filter buttons; the headline and the phone's filter list
+├── menus.css          # The menus of the filters, and the calendar
 ├── tags.css           # Tag button styles
 ├── map.css            # Map, markers, and MapLibre controls
-├── popups.css         # MapLibre popup styling
-├── bottom-sheet.css   # Mobile bottom sheet for popup content
+├── popups.css         # The card of an event or venue, in a popup or the sheet
+├── sheet.css          # Mobile bottom sheet and desktop side panel
+├── event-list.css     # The event list: rows, parts, tabs
+├── motion.css         # What answers a press; last, extends other transitions
 └── modals.css         # Modals and toast notifications
 ```
 
@@ -49,26 +52,34 @@ Core application structure and positioning.
 - Body and base element styles
 - Focus indicators for accessibility
 - App container and map container layout
-- Results container and tab navigation
+- Results container
 - Loading states and animations
+- Reduced motion: one rule that ends every animation and transition at once
 - (Mobile) app and map container positioning
 - (Mobile) Toggle button for tags
 
 ### [filter-panel.css](./filter-panel.css)
-Left sidebar filter panel and all its controls.
+What lies over the top of the map.
 
-- Filter panel layout and positioning
-- Logo and menu dropdown
-- Search inputs (date picker, omni-search)
-- Filter groups and tags wrapper
-- Flatpickr calendar styling
-- Search results sections
+- Each filter's own color (`--paper`), which its button and what is chosen in its menu share
+- Logo, search box, date and filter buttons, and the Clear button. A filter that is on is reversed: dark, with its color as text
+- The headline (`#headline`): its words, the number of events (`#list-toggle`), the weather
+- Phones: logo, search and one Filters button in the bar, the headline as its last line
 
-**Mobile Overrides:**
-- Full-width panel with max-height
-- Collapsible tags behavior
-- Inline heading icons
-- Touch-friendly controls
+### [menus.css](./menus.css)
+What drops down from the bar and the headline, all on one quiet surface (`--menu-bg`). Only what is chosen has a color.
+
+- Logo menu
+- Selector panels
+- Flatpickr calendar, with the date presets above it
+- The list of filters on phones (`#filter-list`)
+
+### [event-list.css](./event-list.css)
+What the sheet holds.
+
+- Parts of the list, their headings and the row of tabs
+- Rows (`.list-row`): time and icon on a block in the color of the format, title, venue
+- Notes, footer, search results sections and messages with buttons in them
 
 ### [tags.css](./tags.css)
 Tag button component in all its states.
@@ -76,8 +87,8 @@ Tag button component in all its states.
 - Base tag button styles
 - State classes (unselected, selected, required, forbidden)
 - Non-visible result styling
-- Section control buttons
-- Result type labels
+- Section headings
+- The detail that tells same-named results apart
 
 ### [map.css](./map.css)
 MapLibre map, markers, and map controls.
@@ -90,27 +101,27 @@ MapLibre map, markers, and map controls.
 - (mobile) Hide zoom controls (use pinch gestures)
 
 ### [popups.css](./popups.css)
-MapLibre popup styling for location markers.
+The card a marker opens, in a MapLibre popup on desktop and in the sheet on phones.
 
-- Popup wrapper and content layout
-- Header with emoji and location info
-- Details/summary elements for events
-- Event list with scrolling
-- External links and close button
-- Event metadata styling
+- The block of color: time, name with its star, emoji
+- Dates, action row, "Add to calendar" menu, description, tags
+- The venue: address, directions, nearest stops
+- What else is on there, and the card of a venue where nothing matches
 
 **Mobile Overrides:**
-- Responsive popup sizing
-- Viewport-aware max-width
-- Adjusted padding
+- Full width of the sheet
+- Larger touch targets
 
-### [bottom-sheet.css](./bottom-sheet.css)
-Mobile bottom sheet for popup content.
+### [sheet.css](./sheet.css)
+Mobile bottom sheet and desktop side panel, and the grip that says how many events the list holds.
+
+### [motion.css](./motion.css)
+Press feedback for buttons and rows, and the ring `Motion.ping` spreads from a marker. The rest of the motion is in `js/ui/motion.js`. Both leave out visitors who prefer reduced motion.
 
 ### [modals.css](./modals.css)
 Modal dialogs, settings, and notifications.
 
-- Modal overlay and container
+- Native `<dialog>` surface (`.modal-content`) and backdrop, shared with Favorites
 - Modal header and close button
 - Settings groups and options
 - Welcome modal content

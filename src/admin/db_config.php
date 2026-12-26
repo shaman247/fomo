@@ -2,8 +2,17 @@
 /**
  * Database Configuration
  *
- * Shared database connection for all admin pages.
+ * Shared access check and database connection for all admin pages.
  */
+
+// The admin has no login, so it answers only this machine, under a local host name: a page on
+// another site that points its own domain at 127.0.0.1 (DNS rebinding) sends its own name.
+$adminHost = preg_replace('/:\d+$/', '', strtolower($_SERVER['HTTP_HOST'] ?? ''));
+if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+        || !in_array($adminHost, ['localhost', '127.0.0.1', '[::1]'], true)) {
+    http_response_code(403);
+    die('The admin is available on this machine only.');
+}
 
 $config = [
     'host' => 'localhost',
@@ -99,11 +108,12 @@ function formatTime($time) {
     return $time ? date('g:ia', strtotime($time)) : '';
 }
 
+/** Link that opens a detail panel; admin.js handles the click through the data attributes. */
 function detailLink($type, $id, $name, $text = null, $class = '') {
-    $escapedName = h(addslashes($name));
     $displayText = $text ?? h($name);
-    $classAttr = $class ? " class=\"$class\"" : '';
-    return "<a href=\"javascript:void(0)\" onclick=\"openDetail('$type', " . (is_numeric($id) ? $id : "'$id'") . ", '$escapedName')\"$classAttr>$displayText</a>";
+    $classAttr = $class ? ' class="' . h($class) . '"' : '';
+    return '<a href="javascript:void(0)" data-detail-type="' . h($type) . '" data-detail-id="' . h((string)$id)
+        . '" data-detail-name="' . h($name) . "\"$classAttr>$displayText</a>";
 }
 
 function formatOccurrences($occurrencesStr) {

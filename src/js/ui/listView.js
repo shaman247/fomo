@@ -5,6 +5,12 @@
  * results container when there is no active search term (desktop and mobile).
  * It takes the place of the (otherwise empty) search-results panel.
  *
+ * The list is in order of time and in parts: what is on now, what starts soon, then
+ * the parts of the day (one date) or the days (several), then what is on for days,
+ * and last what has no listed time. Each part has a heading with its number of events
+ * and shows its best few, with a button for more. A row of tabs names the parts, says
+ * where the reader is and takes them there.
+ *
  * Only events within the current map window are shown (the caller supplies
  * `currentlyVisibleMatchingEvents`, re-filtered on every pan), minus — on
  * desktop — events whose markers sit under the open left-docked sheet itself
@@ -13,16 +19,25 @@
  * any location's second (round-robin across locations); remaining ties favor
  * events on earlier days of the active date range (start bucketed to the local
  * calendar day), then distance to the map center, then exact start time.
- * Duplicate titles collapse to their highest-ranked instance. Capped to keep
- * panning responsive.
+ * The ranking says which events a part shows, the clock in which order.
+ * Duplicate titles collapse to their highest-ranked instance.
  *
- * Each row reuses the popup event card (`PopupContentBuilder.createEventCard`,
- * non-interactive) so formatting matches the location popup, styled like an
- * expanded popup event (vivid title, primary-text preview, compact popup
- * line spacing — see filter-panel.css).
- * Rows are permanently collapsed: hovering a row highlights the location's marker
- * (ring + label) and clicking it opens that location's popup (desktop: floating
+ * The order holds still while the list is open. Scores and distances are fixed
+ * when the list is first ranked for a context (this opening of the sheet, these
+ * filters and dates), so a pan only adds and removes rows. Opening a row freezes
+ * the list as it stands, because the camera then moves without the reader asking:
+ * they come back to the same rows. It thaws when they move the map themselves.
+ *
+ * Rows read like a timetable: when and the icon on a block in the color of the
+ * event's family of formats, the title, then venue and neighborhood. The time column
+ * counts down to what starts within the hour and says what is on now; `refreshTimes`
+ * keeps it right while the list is open. Hovering a row highlights the location's
+ * marker and clicking it opens that location's popup (desktop: floating
  * popup; mobile: detail mode inside the sheet).
+ *
+ * What the list leaves out, it says: a title at several venues is one row with
+ * the others under a button, a note names runs without listed hours, and the
+ * footer counts what is in other parts of the map.
  *
  * @module ListView
  */
@@ -31,12 +46,19 @@ const ListView = (() => {
     // CONSTANTS
     // ========================================
 
-    // Max cards rendered. The list re-renders on every map pan (moveend), so an
-    // uncapped list of thousands of events would jank panning. We show the
-    // top-ranked N and note the truncation in a footer.
-    const RENDER_CAP = 200;
+    // The list re-renders on every map pan (moveend), so a list of thousands of events
+    // would jank panning. A part shows its best few; its button adds PART_MORE. One
+    // that is the whole list shows RENDER_CAP at once.
+    const PART_ROWS = 6, PART_MORE = 50, RENDER_CAP = 200;
+
+    // Cards built before the first paint, then the time spent per later batch.
+    const FIRST_BUILD = 12;
+    const BATCH_MS = 8;
 
     const MS_PER_DAY = Constants.TIME.ONE_DAY_MS;
+
+    // Starting sooner than this, a row counts down instead of naming the time
+    const COUNTDOWN_MINUTES = 60;
 
     // Spread value assigned to exporter-classified 'Ongoing' events so they
     // always sort with the long-running tail, even when their listed
@@ -53,15 +75,43 @@ const ListView = (() => {
         getLocationDistances: () => ({}),
         getVisibleCenter: () => null,
         getContainer: () => null,
-        // Signature of the last-built DOM; render() skips the rebuild when the
-        // output would be identical (see render). null = nothing built.
-        lastSignature: null,
         renderVersion: 0,
+
+        getAreaName: () => '',
+        getAllMatchingEvents: () => [],
+        getNote: () => null,
+        getDays: () => [],
+        showOnMap: () => {},
+
+        // Built rows, `String(event id) -> { event, day, look, el, time }`, reused across renders
+        rows: new Map(),
+        list: null,             // the list the rows show, { items, parts, others, total }
+        wrapper: null,          // the element the rows are in
+        tabs: null,             // the parts by name above it, if there are several
+        pressed: null,          // { key, top }: the tab pressed last, until the reader scrolls on
+        spied: null,            // the container whose scrolling moves the tabs along
+        spyFrame: 0,
+        marks: new Map(),       // the headings and buttons between the rows, by id
+        limits: new Map(),      // part -> rows it shows, once its button was pressed
+        openTitles: new Set(),  // titles whose other venues are listed too
+        allCount: null,         // { events, count }: rows of everything that matches, on and off the map
+
+        // What the current order was ranked for (see render)
+        contextKey: null,
+        rankCenter: null,       // map center the distances are measured from
+        rankDistances: null,
+        scores: new Map(),      // event id -> discovery score
+        frozen: false,          // hold the list as it is since a row was opened
+        map: null,              // the map `thaw` listens to
     };
 
     // ========================================
     // HELPERS
     // ========================================
+
+    function getMap() {
+        return (typeof MapManager !== 'undefined' && MapManager.getMap) ? MapManager.getMap() : null;
+    }
 
     /**
      * Resolves the distance (meters) from the map center to an event's location.
@@ -141,7 +191,7 @@ const ListView = (() => {
      * Projections are cached per location since events share locations.
      */
     function filterToUncoveredMap(events) {
-        const map = (typeof MapManager !== 'undefined' && MapManager.getMap) ? MapManager.getMap() : null;
+        const map = getMap();
         if (!map) return events;
         const cutoff = coveredLeftPx(map);
         if (cutoff <= 0) return events;
@@ -161,51 +211,240 @@ const ListView = (() => {
     }
 
     // ========================================
-    // PUBLIC API
+    // ROW TEXT
     // ========================================
 
-    function init(config) {
-        if (config.getMatchingEvents) state.getMatchingEvents = config.getMatchingEvents;
-        if (config.getLocationInfo) state.getLocationInfo = config.getLocationInfo;
-        if (config.getLocationDistances) state.getLocationDistances = config.getLocationDistances;
-        if (config.getVisibleCenter) state.getVisibleCenter = config.getVisibleCenter;
-        if (config.getContainer) state.getContainer = config.getContainer;
-        state.lastSignature = null;
+    /**
+     * When and where an event is, as plain text: its next time in the active
+     * date range, and its venue. Either can be empty.
+     */
+    function describe(event, now = new Date()) {
+        const occurrence = Schedule.runOf(event, now) || Schedule.next(event, now);
+        const venue = state.getLocationInfo(event.locationKey);
+        return {
+            time: occurrence ? Utils.buildEventDateTime({ occurrences: [occurrence] }).matchingText : '',
+            venue: Utils.formatPlain(Utils.getDisplayName(venue) || event.location || ''),
+        };
+    }
+
+    /** What a row says besides the title: `describe`, the venue's neighborhood, and hours or how often. */
+    function rowText(event, now) {
+        const text = describe(event, now);
+        const area = state.getAreaName(event.locationKey) || '';
+        return { ...text, area: text.venue.includes(area) ? '' : area, note: Schedule.note(event, now) };
+    }
+
+    /** A time as its number and its unit ("7:30", "pm"), which is set smaller. */
+    function clockParts(date) {
+        const minutes = Utils.minuteOfDayInZone(date), hour = Math.floor(minutes / 60), past = minutes % 60;
+        return [`${hour % 12 || 12}${past ? `:${String(past).padStart(2, '0')}` : ''}`, hour < 12 ? 'am' : 'pm'];
     }
 
     /**
-     * Whether the list has any events to show (drives the panel's collapse logic).
+     * The time column of a row.
+     * @param {number|null} [knownDay] the day (index) that the heading or the dates
+     *   chosen name already, so the row need not
+     * @returns {{state: string, main: string, unit: string, note: string}} state is
+     *   now, soon, later, over, run (on for days) or untimed (no time listed)
      */
-    function hasContent() {
-        const events = state.getMatchingEvents();
-        return Array.isArray(events) && events.length > 0;
+    function timeColumn(event, now = new Date(), knownDay = null) {
+        const column = (state, main, note = '', unit = '') => ({ state, main, unit, note });
+        const run = Schedule.runOf(event, now), occurrence = run || Schedule.next(event, now);
+        if (!occurrence) return column('untimed', '');
+        const { start, precision } = occurrence;
+        const isOver = Utils.isOccurrenceOver(occurrence, now);
+        const daysAway = Utils.dayIndexInZone(start) - Utils.dayIndexInZone(now);
+
+        // A show's season without its times: it may be dark today
+        if (!run && Utils.isRun(occurrence)) return column('untimed', 'See site', 'for times');
+        if (run) {
+            const lastDay = Utils.formatDateShort(new Date(Utils.effectiveEndMs(occurrence)));
+            if (isOver) return column('over', lastDay, 'ended');
+            if (daysAway > 0) return column('run', Utils.formatDateShort(start), 'opens');
+            // The end of an open run is not a published date
+            return precision?.end === 'open' ? column('run', 'Ongoing') : column('run', lastDay, 'through');
+        }
+
+        // A weekday names one day only within the week
+        const isKnown = Utils.dayIndexInZone(start) === knownDay;
+        const day = daysAway === 0 || isKnown ? '' : daysAway > 0 && daysAway < 7 ? Utils.formatWeekday(start) : Utils.formatDateShort(start);
+        if (!Utils.isTimeListed(occurrence.originalStartTime)) {
+            if (isOver) return column('over', day || 'Today', 'ended');
+            return isKnown ? column('untimed', 'See site', 'for time') : column('untimed', day || 'Today', 'see site');
+        }
+        const [clock, unit] = clockParts(start);
+        if (isOver) return column('over', clock, 'ended', unit);
+        const end = Utils.listedEnd(occurrence), last = end && clockParts(end);
+        const until = last ? `to ${last[0]}${last[1] === unit && start > now ? '' : last[1]}` : ''; // 12:20pm to 12:50
+        const minutes = Math.ceil((start - now) / 60000);
+        if (minutes <= 0) return column('now', 'Now', until);
+        if (minutes < COUNTDOWN_MINUTES) return column('soon', String(minutes), clock + unit, 'min');
+        return column('later', clock, day || until, unit);
+    }
+
+    // ========================================
+    // RANKING
+    // ========================================
+
+    const titleOf = event => (event.name || '').trim().toLowerCase();
+
+    /** How many rows these events make: one per title, see rank. */
+    function countRows(events) {
+        const titles = new Set();
+        let untitled = 0;
+        for (const event of events) {
+            const title = event.queryRank === undefined && titleOf(event);
+            if (title) titles.add(title); else untitled++;
+        }
+        return titles.size + untitled;
+    }
+
+    // ========================================
+    // PARTS
+    // ========================================
+
+    const PART_OF_DAY = {
+        morning: { key: 'morning', order: 1, label: 'Morning' },
+        afternoon: { key: 'afternoon', order: 2, label: 'Afternoon' },
+        evening: { key: 'evening', order: 3, label: 'Evening' },
+        night: { key: 'night', order: 4, label: 'Late' }
+    };
+
+    /**
+     * The part of the list an event belongs to. On one day that is a part of the day, over several
+     * days the day. What is on for days comes after them, because it can wait, then what began before
+     * the hours chosen, and last what has no listed time. A night belongs to the day it began on.
+     * `byRank`: its rows stay in the order of the ranking, as their times say nothing.
+     * @param {number[]} days first and last day chosen (indexes)
+     */
+    function partOf(event, now, [firstDay, lastDay]) {
+        const isOneDay = firstDay === lastDay;
+        const untimed = { key: 'untimed', order: 3e6, label: 'Time unspecified', tab: 'Unspecified', byRank: isOneDay };
+        if (Schedule.isMultiDay(event)) return { key: 'runs', order: 1e6, label: 'Multi-day', byRank: true };
+        const occurrence = Schedule.next(event, now);
+        if (!occurrence || Utils.isRun(occurrence)) return untimed; // a run here is a show with only its season listed
+        if (Utils.isOccurrenceOver(occurrence, now)) return { key: 'over', order: 95e4, label: 'Over' };
+        const timed = Utils.isTimeListed(occurrence.originalStartTime), place = TimeSelector.placeOf(occurrence);
+        if (place === 2) return untimed;
+        if (place === 1) return { key: 'earlier', order: 2e6, label: TimeSelector.earlierText(), tab: 'Earlier' };
+        if (timed && occurrence.start <= now) return { key: 'now', order: -10, label: 'Now', byRank: true };
+
+        const today = Utils.dayIndexInZone(now), day = Utils.daysOf(occurrence).first;
+        // After midnight, the rest of the night comes before the dates chosen
+        const tonight = Utils.nightDayInZone(now), isRestOfNight = day === tonight && tonight < today && firstDay > tonight;
+        if (!isOneDay && !isRestOfNight) return dayPart(day, day - today);
+        if (!timed) return untimed;
+        if (occurrence.start - now < COUNTDOWN_MINUTES * 60000) return { key: 'soon', order: 0, label: 'Soon' };
+        if (isRestOfNight) return { key: 'tonight', order: .5, label: 'Tonight' };
+        const hour = Utils.hourInZone(occurrence.start);
+        if (Utils.dayIndexInZone(occurrence.start) > day || hour >= 21) return PART_OF_DAY.night;
+        return hour < 12 ? PART_OF_DAY.morning : hour < 17 ? PART_OF_DAY.afternoon : PART_OF_DAY.evening;
+    }
+
+    /** One of several days: "Tomorrow, Dec 27", in the tabs "Tomorrow", "Wed 30" or "Jan 6". */
+    function dayPart(day, away) {
+        const noon = new Date(Utils.dayStartMsInZone(day) + MS_PER_DAY / 2), date = Utils.formatDateShort(noon);
+        const name = away === 0 ? 'Today' : away === 1 ? 'Tomorrow' : '';
+        return { key: `day${day}`, order: away, day, label: name ? `${name}, ${date}` : Utils.formatDay(noon, true),
+            tab: name || (away < 7 ? Utils.formatWeekday(noon) : date) };
     }
 
     /**
-     * Builds and renders the event list into the results container.
+     * The rows and what stands between them, as `items`: `{ id, event, day }`, or a
+     * heading or a button for more, `{ id, mark: 'head' | 'more', part }`.
      */
-    function render() {
-        const container = state.getContainer();
-        if (!container) return;
+    function chooseList(events) {
+        const now = new Date(), days = state.getDays(), [firstDay, lastDay = firstDay] = days;
+        // Results of a structured query stay in one ranked list
+        const isRanked = events.some(event => event.queryRank !== undefined);
+        const runs = isRanked ? [] : events.filter(event => Schedule.isMultiDay(event)), isRun = new Set(runs);
+        // Apart, so that a show and an exhibition of the same title both have a row
+        const [dated, lasting] = [events.filter(event => !isRun.has(event)), runs].map(rank);
+        const others = new Map([...dated.others, ...lasting.others]);
 
-        const events = filterToUncoveredMap(state.getMatchingEvents() || []);
-        const distances = state.getLocationDistances() || {};
-        const visibleCenter = state.getVisibleCenter();
+        const byKey = new Map();
+        for (const event of [...dated.ranked, ...lasting.ranked]) {
+            const part = isRanked ? { key: 'all', order: 0, byRank: true } : partOf(event, now, [firstDay, lastDay]);
+            if (!byKey.has(part.key)) byKey.set(part.key, { ...part, events: [] });
+            byKey.get(part.key).events.push(event);
+        }
+        const parts = [...byKey.values()].sort((a, b) => a.order - b.order), items = [];
+        const startOf = event => {
+            const next = Schedule.next(event, now);
+            if (!next || Utils.isRun(next)) return Infinity;
+            return next.start.getTime() + (Utils.isTimeListed(next.originalStartTime) ? 0 : MS_PER_DAY);
+        };
+        for (const part of parts) {
+            const limit = state.limits.get(part.key) || (parts.length === 1 ? RENDER_CAP : PART_ROWS);
+            // No button for just one or two
+            const shown = part.events.length <= limit + 2 ? part.events : part.events.slice(0, limit);
+            if (part.label) items.push({ id: `head:${part.key}`, mark: 'head', part });
+            const day = part.day ?? (firstDay === lastDay ? firstDay : null);
+            for (const event of part.byRank ? shown : [...shown].sort((a, b) => startOf(a) - startOf(b))) {
+                items.push({ id: String(event.id), event, day });
+                if (!state.openTitles.has(titleOf(event))) continue;
+                for (const other of others.get(String(event.id)) || []) items.push({ id: String(other.id), event: other, day });
+            }
+            Object.assign(part, { limit, hidden: part.events.length - shown.length });
+            if (part.hidden > 0) items.push({ id: `more:${part.key}`, mark: 'more', part });
+        }
+        return { items, parts, others, total: dated.ranked.length + lasting.ranked.length };
+    }
+
+    /** Whether the point the order is measured from is still on screen. */
+    function isRankCenterInView(map) {
+        const { lng, lat } = state.rankCenter;
+        const point = map.project([lng, lat]);
+        const { clientWidth, clientHeight } = map.getContainer();
+        return point.x >= 0 && point.y >= 0 && point.x <= clientWidth && point.y <= clientHeight;
+    }
+
+    function startOrder(contextKey) {
+        state.contextKey = contextKey;
+        state.rankCenter = null;
+        state.scores.clear();
+        state.openTitles.clear();
+        state.limits.clear();
+        state.frozen = false;
+    }
+
+    /**
+     * The events in the order of their ranking, one for each title.
+     * @returns {{ ranked: Event[], others: Map<string, Event[]> }}
+     *   others: event id -> the events of the same title behind its row
+     */
+    function rank(events) {
+        const map = getMap();
+        if (!state.rankCenter || (map && !isRankCenterInView(map))) {
+            state.rankCenter = state.getVisibleCenter();
+            state.rankDistances = state.getLocationDistances() || {};
+        }
+        const scoreOf = event => {
+            let score = state.scores.get(event.id);
+            if (score === undefined) {
+                score = DiscoveryRanking.score(event, state.getLocationInfo(event.locationKey));
+                state.scores.set(event.id, score);
+            }
+            return score;
+        };
+
+        // Events arrive in an order that shifts with the map; ties must not.
+        const byId = (a, b) => a.event.id < b.event.id ? -1 : a.event.id > b.event.id ? 1 : 0;
 
         const entries = events.map(event => {
             const next = nextStartForEvent(event);
             return {
                 event,
-                discoveryScore: DiscoveryRanking.score(event, state.getLocationInfo(event.locationKey)),
-                dist: distanceForEvent(event, distances, visibleCenter),
+                discoveryScore: scoreOf(event),
+                dist: distanceForEvent(event, state.rankDistances, state.rankCenter),
                 spread: spreadDaysForEvent(event),
                 next,
-                // Local-calendar-day bucket of `next`: the cross-location sort
+                // The day `next` counts for: the cross-location sort
                 // compares days, not exact times, so distance can break ties
                 // among same-day events.
                 nextDay: next === Number.MAX_SAFE_INTEGER
                     ? next
-                    : Utils.dayIndexInZone(new Date(next)),
+                    : Utils.nightDayInZone(new Date(next)),
                 rank: 0,
             };
         });
@@ -220,7 +459,7 @@ const ListView = (() => {
             if (group) group.push(entry); else byLocation.set(key, [entry]);
         }
         for (const group of byLocation.values()) {
-            group.sort((a, b) => (b.discoveryScore - a.discoveryScore) || (a.spread - b.spread) || (a.next - b.next));
+            group.sort((a, b) => (b.discoveryScore - a.discoveryScore) || (a.spread - b.spread) || (a.next - b.next) || byId(a, b));
             group.forEach((entry, i) => { entry.rank = i; });
         }
 
@@ -235,108 +474,473 @@ const ListView = (() => {
             (a.spread - b.spread) ||
             (a.nextDay - b.nextDay) ||
             (a.dist < b.dist ? -1 : a.dist > b.dist ? 1 : 0) ||
-            (a.next - b.next));
+            (a.next - b.next) ||
+            byId(a, b));
 
         // Collapse duplicate titles — different venues often list the same
-        // touring show/series; keep only the highest-ranked instance.
-        const seenTitles = new Set();
+        // touring show or film. The highest-ranked one gets the row, and a button
+        // lists the others under it. (Rows are keyed by event id, so an id can
+        // only appear once either way.)
+        const byTitle = new Map(), seenIds = new Set(), others = new Map();
         const deduped = sorted.filter(({ event }) => {
-            if (event.queryRank !== undefined) return true;
-            const title = (event.name || '').trim().toLowerCase();
+            if (seenIds.has(event.id)) return false;
+            seenIds.add(event.id);
+            const title = event.queryRank === undefined && titleOf(event);
             if (!title) return true;
-            if (seenTitles.has(title)) return false;
-            seenTitles.add(title);
-            return true;
+            const first = byTitle.get(title);
+            if (!first) { byTitle.set(title, event); return true; }
+            const id = String(first.id);
+            if (others.has(id)) others.get(id).push(event); else others.set(id, [event]);
+            return false;
         });
 
-        const total = deduped.length;
-        const shown = deduped.slice(0, RENDER_CAP);
+        return { ranked: deduped.map(({ event }) => event), others };
+    }
 
-        // Skip the dominant-cost DOM rebuild when the output would be identical
-        // to what the container already holds (popup open/close, no-op filter
-        // changes, small pans that don't reorder distance ties). The signature
-        // covers every input the non-interactive cards render from: id order,
-        // footer total, lazily-merged description presence (descriptions arrive
-        // after the first render), and the theme / artwork revision driving the
-        // accent colors. The first-child check forces a rebuild after the
-        // container was cleared externally (search takeover, mobile detail mode).
-        const signature = (document.documentElement.getAttribute('data-theme') || '') +
-            '|' + total +
-            '|' + shown.map(({ event }) => event.id + (event.description ? '+' : '') +
-                (typeof IconManager !== 'undefined' ? IconManager.cacheKey(event) : '')).join(',');
-        const existing = container.firstElementChild;
-        if (signature === state.lastSignature &&
-            existing && existing.classList.contains('list-view-scroll')) {
+    /** The rows as they stand, with any newer event data. */
+    function heldList(matching) {
+        const current = new Map(matching.map(event => [event.id, event]));
+        return { ...state.list, items: state.list.items.map(item => item.event ? { ...item, event: current.get(item.event.id) || item.event } : item) };
+    }
+
+    // ========================================
+    // ROWS
+    // ========================================
+
+    function openRow(id) {
+        const { event } = state.rows.get(id);
+        const ll = Utils.parseLocationKey(event.locationKey);
+        if (!ll) return;
+        state.frozen = true;
+        MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, event.id);
+    }
+
+    function thaw(e) {
+        // Only for a move the reader made: MapLibre passes their DOM event along.
+        if (e.originalEvent) state.frozen = false;
+    }
+
+    function span(className, text) {
+        const el = document.createElement('span');
+        el.className = className;
+        el.textContent = text;
+        return el;
+    }
+
+    /** Writes a row's time column, if it says something new. */
+    function paintTime(row, now) {
+        const { state: timing, main, unit, note } = timeColumn(row.event, now, row.day);
+        const signature = [timing, main, unit, note].join('|');
+        if (row.time === signature) return;
+        row.time = signature;
+        const card = row.el.firstElementChild;
+        card.dataset.timing = timing;
+        const large = span('list-row-time-main', main);
+        if (unit) large.append(span('list-row-time-unit', unit));
+        card.firstElementChild.replaceChildren(...(note ? [large, span('list-row-time-note', note)] : [large]));
+    }
+
+    /** The button under a row for the other events of its title, if there are any. */
+    function paintOthers(row) {
+        const { event, el } = row;
+        const others = state.list.others.get(String(event.id));
+        let button = el.children[1];
+        if (!others) { button?.remove(); return; }
+        if (!button) {
+            button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'list-row-others';
+            button.addEventListener('click', () => {
+                const title = titleOf(event);
+                if (!state.openTitles.delete(title)) state.openTitles.add(title);
+                state.frozen = false;
+                render(state.contextKey);
+            });
+            el.append(button);
+        }
+        const count = others.length, isOpen = state.openTitles.has(titleOf(event));
+        const areVenues = new Set([event, ...others].map(({ locationKey }) => locationKey)).size === count + 1;
+        const what = `${count} other ${areVenues ? 'venue' : 'listing'}${count === 1 ? '' : 's'}`;
+        const label = isOpen ? `Hide ${what}` : areVenues ? `Also at ${what}` : `Show ${what}`;
+        if (button.textContent !== label) button.textContent = label;
+        button.setAttribute('aria-label', `${label}: ${event.name}`);
+        button.setAttribute('aria-expanded', String(isOpen));
+    }
+
+    function buildRow(event, text) {
+        const card = document.createElement('div');
+        card.className = 'list-row';
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        card.setAttribute('aria-label', [`Open ${event.name}`, text.time, text.note, text.venue].filter(Boolean).join(', '));
+        card.style.setProperty('--paper', FormatColors.paperOf(event));
+
+        const time = document.createElement('div');
+        time.className = 'list-row-time';
+        const where = document.createElement('div');
+        where.className = 'list-row-where';
+        const first = document.createElement('div');
+        first.className = 'list-row-first';
+        if (text.note) first.append(span('list-row-note', text.note));
+        if (text.venue) first.append(span('list-row-venue', text.venue));
+        if (first.childNodes.length) where.append(first);
+        if (text.area) where.append(span('list-row-area', text.area));
+        card.append(time, IconManager.createElement(event, { className: 'list-row-icon' }),
+            span('list-row-name', event.name || ''), where);
+
+        const id = String(event.id);
+        card.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
+        });
+        if (event.locationKey) {
+            card.addEventListener('mouseenter', () => {
+                MapManager.highlightLocationByKey(event.locationKey, { labelEvent: state.rows.get(id).event });
+                Motion.ping(event.locationKey);
+            });
+            card.addEventListener('mouseleave', () => {
+                MapManager.clearHoverHighlight();
+            });
+            card.addEventListener('click', () => openRow(id));
+        }
+
+        card.dataset.eventId = id;
+        const el = document.createElement('div');
+        el.setAttribute('role', 'listitem');
+        el.appendChild(card);
+        return el;
+    }
+
+    /** Everything a built row shows besides the event's own fields. */
+    function rowLook(event, text) {
+        return [document.documentElement.getAttribute('data-theme') || '',
+            typeof IconManager !== 'undefined' ? IconManager.cacheKey(event) : '',
+            text.time, text.venue, text.area, text.note].join('|');
+    }
+
+    function canReuse(row, event, look) {
+        return row.look === look && row.event.locationKey === event.locationKey
+            && row.event.name === event.name;
+    }
+
+    /** Moves the countdowns on. The app calls this while the page is in view. */
+    function refreshTimes() {
+        const now = new Date();
+        for (const row of state.rows.values()) paintTime(row, now);
+    }
+
+    // ========================================
+    // HEADINGS AND TABS
+    // ========================================
+
+    /** A heading, or the button that ends a part. */
+    function buildMark(id, mark) {
+        const el = document.createElement('div'), inner = document.createElement(mark === 'head' ? 'h2' : 'button');
+        el.setAttribute('role', 'listitem');
+        inner.className = mark === 'head' ? 'list-part' : 'list-part-more';
+        inner.dataset.eventId = id;
+        if (mark === 'more') {
+            const key = id.slice('more:'.length);
+            inner.type = 'button';
+            inner.addEventListener('click', () => {
+                state.limits.set(key, state.list.parts.find(part => part.key === key).limit + PART_MORE);
+                state.frozen = false;
+                render(state.contextKey);
+                // The part is shown whole now: go on from its first row
+                if (!inner.isConnected) state.marks.get(`head:${key}`)?.nextElementSibling?.firstElementChild.focus({ preventScroll: true });
+            });
+        }
+        el.append(inner);
+        return el;
+    }
+
+    function paintMark({ mark, part }, el) {
+        const inner = el.firstElementChild, count = part.events.length.toLocaleString('en-US');
+        const signature = [part.label, count, part.hidden].join('|');
+        if (inner.dataset.shows === signature) return;
+        inner.dataset.shows = signature;
+        if (mark === 'head') inner.replaceChildren(part.label, ' ', span('list-part-count', count));
+        else inner.textContent = part.hidden > PART_MORE ? `Show ${PART_MORE} more of ${part.hidden.toLocaleString('en-US')}` : `Show ${part.hidden} more`;
+    }
+
+    /** The parts of the list by name, above it. They stay in view, say where you are and take you there. */
+    function updateTabs(container, { parts }) {
+        const named = parts.filter(part => part.label);
+        if (named.length < 2) {
+            state.tabs?.remove();
+            state.tabs = null;
             return;
         }
+        if (state.tabs?.parentElement !== container) {
+            state.tabs = document.createElement('div');
+            state.tabs.className = 'list-view-tabs';
+            state.tabs.setAttribute('role', 'group');
+            state.tabs.setAttribute('aria-label', 'Parts of the list');
+            container.insertBefore(state.tabs, state.wrapper);
+        }
+        const signature = named.map(part => part.key + part.label).join('|');
+        if (state.tabs.dataset.shows !== signature) {
+            state.tabs.dataset.shows = signature;
+            state.tabs.replaceChildren(...named.map(part => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'list-view-tab';
+                button.dataset.part = part.key;
+                button.textContent = part.tab || part.label;
+                button.addEventListener('click', () => goToPart(container, part.key));
+                return button;
+            }));
+        }
+        if (container !== state.spied) {
+            state.spied = container;
+            container.addEventListener('scroll', () => {
+                state.spyFrame ||= requestAnimationFrame(() => { state.spyFrame = 0; markPart(container); });
+            }, { passive: true });
+        }
+        markPart(container);
+    }
 
-        const wrapper = document.createElement('div');
-        wrapper.className = 'list-view-scroll';
-        const version = ++state.renderVersion;
-        const scrollTop = container.scrollTop;
-        wrapper.style.minHeight = `${container.scrollHeight}px`;
-        let index = 0;
+    function goToPart(container, key) {
+        const head = state.marks.get(`head:${key}`);
+        if (!head) return;
+        // At once: the way there is long, and nobody wants to watch it. A flash on the heading says where you are
+        container.scrollTop += head.getBoundingClientRect().top - container.getBoundingClientRect().top - state.tabs.offsetHeight;
+        state.pressed = { key, top: container.scrollTop };
+        markPart(container);
+        const title = head.firstElementChild;
+        title.classList.remove('is-arrived');
+        void title.offsetWidth; // starts the animation again
+        title.classList.add('is-arrived');
+    }
 
-        function appendCard(event) {
-            // Permanently collapsed, non-expanding cards — the list wires its own
-            // hover (highlight the marker and its label) and click (open the
-            // location popup). createEventCard tints the title from the event's
-            // own emoji color.
-            const card = PopupContentBuilder.createEventCard(event, { interactive: false });
-            card.tabIndex = 0;
-            card.setAttribute('role', 'button');
-            card.setAttribute('aria-label', `Open ${event.name}`);
-            card.addEventListener('keydown', e => {
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
-            });
+    /** Marks the part at the top of the list among the tabs. */
+    function markPart(container) {
+        if (!state.tabs?.isConnected) return;
+        // The end of the list cannot come up to the top, so there the tab pressed stays the one marked
+        if (state.pressed && Math.abs(state.pressed.top - container.scrollTop) > 2) state.pressed = null;
+        const { scrollTop, clientHeight, scrollHeight } = container, buttons = [...state.tabs.children];
+        const edge = container.getBoundingClientRect().top + state.tabs.offsetHeight + 12;
+        const isAtEnd = scrollTop > 4 && scrollTop + clientHeight >= scrollHeight - 2;
+        let current = buttons[0];
+        for (const button of buttons) {
+            const head = state.marks.get(`head:${button.dataset.part}`);
+            if (head?.isConnected && (isAtEnd || head.getBoundingClientRect().top <= edge)) current = button;
+        }
+        if (state.pressed) current = buttons.find(button => button.dataset.part === state.pressed.key) || current;
+        for (const button of buttons) {
+            const isCurrent = button === current;
+            if (button.hasAttribute('aria-current') === isCurrent) continue;
+            button.classList.toggle('active', isCurrent);
+            if (isCurrent) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current');
+            if (isCurrent) state.tabs.scrollTo({ left: button.offsetLeft - 40 });
+        }
+    }
 
-            const locationKey = event.locationKey;
-            if (locationKey) {
-                card.addEventListener('mouseenter', () => {
-                    MapManager.highlightLocationByKey(locationKey, { labelEvent: event });
-                });
-                card.addEventListener('mouseleave', () => {
-                    MapManager.clearHoverHighlight();
-                });
-                card.addEventListener('click', () => {
-                    const ll = Utils.parseLocationKey(locationKey);
-                    if (ll) {
-                        MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, event.id);
-                    }
-                });
-            }
+    // ========================================
+    // WHAT IS LEFT OUT
+    // ========================================
 
-            wrapper.appendChild(card);
+    /** A line of text, with a button if something can be done about it. */
+    function line(text, label, action) {
+        const el = document.createElement('p');
+        el.append(text);
+        if (label) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = label;
+            button.addEventListener('click', action);
+            el.append(' ', button);
+        }
+        return el;
+    }
+
+    /** What a filter leaves out that its button does not say, above the rows. */
+    function updateNote(container) {
+        const note = state.getNote();
+        const old = container.querySelector('.list-view-note');
+        if (old?.dataset.text === note?.text) return;
+        old?.remove();
+        if (!note) return;
+        const el = document.createElement('div');
+        el.className = 'list-view-note';
+        el.dataset.text = note.text;
+        el.append(line(note.text, note.label, note.action));
+        container.insertBefore(el, state.wrapper);
+    }
+
+    /** What is in other parts of the map, below the rows. */
+    function updateFooter(container, { total }) {
+        container.querySelector('.list-view-footer')?.remove();
+        const all = state.getAllMatchingEvents() || [];
+        if (state.allCount?.events !== all) state.allCount = { events: all, count: countRows(all) };
+        const elsewhere = state.allCount.count - total;
+        if (elsewhere <= 0) return;
+        const footer = document.createElement('div');
+        footer.className = 'list-view-footer';
+        footer.append(line(`${elsewhere.toLocaleString('en-US')} more in other parts of the map.`, 'Show',
+            () => { state.frozen = false; state.showOnMap(all); }));
+        container.append(footer);
+    }
+
+    // ========================================
+    // PUBLIC API
+    // ========================================
+
+    function init(config) {
+        if (config.getMatchingEvents) state.getMatchingEvents = config.getMatchingEvents;
+        if (config.getLocationInfo) state.getLocationInfo = config.getLocationInfo;
+        if (config.getLocationDistances) state.getLocationDistances = config.getLocationDistances;
+        if (config.getVisibleCenter) state.getVisibleCenter = config.getVisibleCenter;
+        if (config.getContainer) state.getContainer = config.getContainer;
+        if (config.getAreaName) state.getAreaName = config.getAreaName;
+        if (config.getAllMatchingEvents) state.getAllMatchingEvents = config.getAllMatchingEvents;
+        if (config.getNote) state.getNote = config.getNote;
+        if (config.getDays) state.getDays = config.getDays;
+        if (config.showOnMap) state.showOnMap = config.showOnMap;
+        state.rows.clear();
+        startOrder(null);
+        // A changed preference is a request to rank differently.
+        document.addEventListener('fomo:preferences-changed', () => state.scores.clear());
+    }
+
+    /**
+     * Builds and renders the event list into the results container.
+     * @param {string} [contextKey] - Identifies what the list is showing (this
+     *   opening of the sheet, the filters and the dates). A new value ranks
+     *   afresh and starts at the top; the same value keeps the order.
+     * @returns {number} Events in the list, shown or behind a button; 0 means nothing was rendered
+     */
+    function render(contextKey = '') {
+        const container = state.getContainer();
+        if (!container) return 0;
+
+        const map = getMap();
+        if (map && map !== state.map) {
+            state.map = map;
+            for (const type of ['movestart', 'dragstart', 'zoomstart']) map.on(type, thaw);
         }
 
-        function appendBatch() {
-            if (version !== state.renderVersion || wrapper.parentElement !== container) return;
-            const started = performance.now();
-            do {
-                if (index >= shown.length) break;
-                appendCard(shown[index++].event);
-            } while (performance.now() - started < 8);
-            if (index < shown.length) {
-                requestAnimationFrame(() => setTimeout(appendBatch, 0));
-            } else {
-                wrapper.removeAttribute('aria-busy');
-                wrapper.style.minHeight = '';
-                if (total > RENDER_CAP) {
-                    const footer = document.createElement('div');
-                    footer.className = 'list-view-footer';
-                    footer.textContent = `Showing ${RENDER_CAP} of ${total} events`;
-                    wrapper.appendChild(footer);
+        const fresh = contextKey !== state.contextKey;
+        if (fresh) startOrder(contextKey);
+
+        const matching = state.getMatchingEvents() || [];
+        const list = state.frozen ? heldList(matching) : chooseList(filterToUncoveredMap(matching));
+        state.list = list;
+        if (list.items.length === 0) {
+            teardown();
+            return 0;
+        }
+
+        let wrapper = state.wrapper;
+        if (wrapper?.parentElement !== container) {
+            wrapper = state.wrapper = document.createElement('div');
+            wrapper.className = 'list-view-scroll';
+            wrapper.setAttribute('role', 'list');
+            container.replaceChildren(wrapper);
+            container.scrollTop = 0;
+            state.rows.clear();
+            state.marks.clear();
+        } else if (fresh) container.scrollTop = 0;
+        const version = ++state.renderVersion;
+        wrapper.setAttribute('aria-label', 'Events');
+        updateTabs(container, list);
+        updateNote(container);
+
+        const ids = list.items.map(item => item.id);
+        const elementOf = id => state.rows.get(id)?.el || state.marks.get(id);
+        const wanted = new Set(ids);
+        const anchor = findAnchor(container, wrapper, wanted);
+        const focused = wrapper.contains(document.activeElement)
+            ? document.activeElement.closest('[data-event-id]')?.dataset.eventId : null;
+
+        for (const [id, row] of state.rows) {
+            if (wanted.has(id)) continue;
+            row.el.remove();
+            state.rows.delete(id);
+        }
+        for (const [id, el] of state.marks) {
+            if (wanted.has(id)) continue;
+            el.remove();
+            state.marks.delete(id);
+        }
+
+        // Walk the wanted order beside the rows already there: a row that is
+        // unchanged and in place is left alone, so nothing flickers or loses focus.
+        const now = new Date();
+        let index = 0, built = 0;
+        let cursor = wrapper.firstElementChild;
+        function place(el) {
+            if (el === cursor) cursor = cursor.nextElementSibling;
+            else wrapper.insertBefore(el, cursor);
+        }
+        function placeNext() {
+            const item = list.items[index], id = ids[index++];
+            if (item.mark) {
+                let el = state.marks.get(id);
+                if (!el) state.marks.set(id, el = buildMark(id, item.mark));
+                paintMark(item, el);
+                place(el);
+                return;
+            }
+            const { event } = item;
+            const text = rowText(event, now);
+            const look = rowLook(event, text);
+            const old = state.rows.get(id);
+            let el = old?.el;
+            if (!old || !canReuse(old, event, look)) {
+                el = buildRow(event, text);
+                built++;
+                if (old) {
+                    if (cursor === old.el) cursor = old.el.nextElementSibling;
+                    old.el.remove();
                 }
             }
+            const row = { event, day: item.day, look, el, time: el === old?.el ? old.time : null };
+            state.rows.set(id, row);
+            paintTime(row, now);
+            paintOthers(row);
+            place(el);
         }
 
-        // Paint a screenful first; never build all 200 cards in the input task.
-        for (; index < Math.min(12, shown.length); index++) appendCard(shown[index].event);
-        wrapper.setAttribute('aria-busy', String(index < shown.length));
-        container.replaceChildren(wrapper);
-        container.scrollTop = scrollTop;
-        state.lastSignature = signature;
-        requestAnimationFrame(() => setTimeout(appendBatch, 0));
+        function finish() {
+            wrapper.removeAttribute('aria-busy');
+            markPart(container);
+            updateFooter(container, list);
+        }
+
+        function placeBatch() {
+            if (version !== state.renderVersion || wrapper.parentElement !== container) return;
+            const started = performance.now();
+            while (index < list.items.length && performance.now() - started < BATCH_MS) placeNext();
+            if (index < list.items.length) requestAnimationFrame(() => setTimeout(placeBatch, 0));
+            else finish();
+        }
+
+        // Paint a screenful first; never build all the cards in the input task.
+        // Rows above the reader's place come first too, so it can be kept.
+        const anchorIndex = anchor ? ids.indexOf(anchor.id) : -1;
+        while (index < list.items.length && (built < FIRST_BUILD || index <= anchorIndex)) placeNext();
+        wrapper.setAttribute('aria-busy', 'true');
+        if (anchor) {
+            container.scrollTop += elementOf(anchor.id).getBoundingClientRect().top - anchor.top;
+        }
+        if (focused && !wrapper.contains(document.activeElement)) {
+            elementOf(focused)?.firstElementChild.focus({ preventScroll: true });
+        }
+        if (index < list.items.length) requestAnimationFrame(() => setTimeout(placeBatch, 0));
+        else finish();
+        return list.total;
+    }
+
+    /** The first row on screen that stays in the list, and where it sits. */
+    function findAnchor(container, wrapper, wanted) {
+        if (container.scrollTop <= 0) return null;
+        const top = container.getBoundingClientRect().top;
+        for (const el of wrapper.children) {
+            const id = el.firstElementChild.dataset.eventId;
+            const rect = el.getBoundingClientRect();
+            if (rect.bottom > top && wanted.has(id)) return { id, top: rect.top };
+        }
+        return null;
     }
 
     /**
@@ -344,7 +948,8 @@ const ListView = (() => {
      */
     function teardown() {
         state.renderVersion++;
-        state.lastSignature = null;
+        state.rows.clear();
+        state.marks.clear();
         const container = state.getContainer();
         if (container) {
             container.innerHTML = '';
@@ -360,6 +965,14 @@ const ListView = (() => {
         init,
         render,
         teardown,
-        hasContent,
+        describe,
+        refreshTimes,
+        /** Later on, other events start soon: ranks afresh, unless a row was opened. */
+        rankAgain: () => { if (!state.frozen) startOrder(null); },
+
+        /** How many events the list holds while it is there, else 0. */
+        total: () => state.wrapper?.isConnected ? state.list.total : 0,
+        /** Rows these events make (by default the ones on the map), for the button that opens the list. */
+        count: (events = state.getMatchingEvents() || []) => countRows(events),
     };
 })();

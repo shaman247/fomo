@@ -21,7 +21,7 @@ offline-trained affinity term and suggested interest chips; see
 [the model documentation](../../pipeline/similarity.md). Exact preferences remain
 stronger than inferred similarity. There is no inferred geographic or transit model.
 
-`PreferenceUI` (shown as ⭐ Favorites) supports all four types, reversal/removal, and term editing. Finder
+`PreferenceUI` (shown as ⭐ Favorites) supports all four types, and term editing. Finder
 results must clear immediately on new input and prioritize exact names; otherwise
 an old suggestion can be selected during the debounce. Stored place identity is
 normalized name plus address because exports currently lack stable venue IDs.
@@ -31,8 +31,11 @@ browser and city deployment.
 
 `MapManager` promotes the best eligible event at each place, then selects 20
 places on desktop or 10 on mobile. Other places use translucent, single-color
-dots (frontend.map.dot_color hue) with no hover or click targets; zooming reveals
-them as emoji. Only promoted places receive invisible hit targets.
+dots (frontend.map.dot_color hue); zooming reveals them as emoji. Only promoted
+places receive invisible hit targets; a click or tap that misses them opens the
+nearest dot in reach (`_dotAt`). Hovering looks places up the same way as a click.
+A popup leads with the event its marker shows (`MapManager.getMarkerEventId`),
+unless it was opened for another one.
 Active/hovered places reserve slots within the same cap.
 Dark themes use `DotDensityLayer`: a cached GPU coverage buffer and an OKLCH
 palette raise overlap lightness from .74 to .985 at five overlapping cores,
@@ -47,19 +50,19 @@ sheet/filter overlays when choosing candidates, not the backing canvas bounds.
 Recompute after map movement; restore both filters and dot styles after a theme
 swap. Preference revision belongs in popup/label cache signatures.
 
-Popup location/event titles have inline ☆/★ buttons (inactive section-header gray / yellow) at the title's
-inherited font size, toggling Interested on/off.
+Popup location/event titles have inline ☆/★ buttons (inactive section-header gray / `--summary-open`) at the title's
+inherited font size, toggling Favorite on/off.
 An existing negative preference becomes positive on star activation; unfavoriting
 returns it to neutral. Not interested can only be set in the Favorites pane.
 Stars sync with pane changes and expose keyboard-accessible pressed states.
 
-`PreferenceUI` keeps the dialog dimensions fixed within the viewport; search
-suggestions overlay the internally scrolling profile. Interested then Not
-interested each contain Places, Tags, Events and Searches, using shared
-`tag-button` chips with the shared emoji renderer. The pane reuses Settings
-modal surface/header/close styles. Click a chip for move/remove (and saved-search editing),
-or drag it between stance sections with mouse, pen or touch. Dragging preserves
-the entry type; keyboard users have the same actions through the chip editor.
+`PreferenceUI` keeps the dialog dimensions fixed within the viewport; `#interests-entries` is its one scroll
+area and finder results overlay it. Saved events (by next date that is not over) and places are rows that open
+on the map; saved tags and searches are `tag-button` chips. Events that are over or missing from the export
+follow in one group with Clear and Undo, then Not interested. Nothing is called over or gone because it is
+missing while `DataLoader.missingParts()` says events are still to come. A star cleared in the dialog is removed
+from the profile at once, but its row stays until the dialog closes. Click a chip for move/remove (and
+saved-search editing), or drag it between sections with a mouse; touch and keyboard use the chip editor.
 
 Run `npm run test:discovery` for the scoring, persistence and selection tests.
 Browser verification notes: `.scratch/discovery-implementation/report.md`.
@@ -121,13 +124,14 @@ js/
 | Module | Description |
 |--------|-------------|
 | **constants.js** | Application-wide constants (eliminates magic numbers) |
-| **utils.js** | Utilities: HTML escaping, date formatting, debounce, SafeStorage |
+| **utils.js** | Utilities: safe text formatting, date formatting, SafeStorage |
 | **historyManager.js** | Browser history/URL state management |
 | **urlParams.js** | URL parameter parsing and updates |
 
 ### Data (`data/`)
 | Module | Description |
 |--------|-------------|
+| **dataLoader.js** | Load, retry and refresh the data files |
 | **dataManager.js** | Fetch and process event/location data, build indexes |
 | **filterManager.js** | Filter events by date, tags, and viewport with proximity weighting |
 | **searchManager.js** | Search locations/events/tags with proximity and temporal scoring |
@@ -151,13 +155,16 @@ js/
 ### UI (`ui/`)
 | Module | Description |
 |--------|-------------|
-| **uiManager.js** | Date picker, event listeners, delegates to PopupContentBuilder |
+| **uiManager.js** | Date picker and its presets, event listeners, delegates to PopupContentBuilder |
+| **timeSelector.js** | Time filter: "Now & Later" (the start for today), parts of the day or a from/until range |
 | **popupContentBuilder.js** | Creates popup content for location markers |
-| **bottomSheet.js** | Mobile bottom sheet for popup content |
-| **listView.js** | List view of events |
+| **sheet.js** | Mobile bottom sheet and desktop side panel for the list and popup content |
+| **listView.js** | List of events on the map as a timetable: time first (counting down in the last hour), venue and neighborhood, order fixed while it is open, multi-day runs in a tab of their own |
+| **motion.js** | Short animations that answer the visitor: the popup growing out of its marker, a ring around the marker a row is about, rows arriving as the list opens |
+| **weather.js** | The weather in the city now, from `api/weather.php`: at the end of the top bar, on phones on the closed sheet |
 | **feedbackManager.js** | User feedback UI |
 | **gestureHandler.js** | Swipe gestures for section reordering |
-| **modalManager.js** | Welcome and settings modals |
+| **modalManager.js** | Welcome and settings dialogs; shared open and click-outside helpers |
 | **toastNotifier.js** | Toast notifications |
 | **themeManager.js** | Dark/light theme switching |
 | **iconManager.js** | Unified Noto/editorial artwork rendering, lazy decoding, themes and accent colors |

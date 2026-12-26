@@ -1,0 +1,64 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createUiDocument, load } = require('./helpers/uiHarness.cjs');
+
+function setup({ visited = 'true' } = {}) {
+    const document = createUiDocument();
+    const timers = [], stored = {};
+    const dialog = id => {
+        const el = Object.assign(document.createElement('dialog'), { id, open: false, shown: 0 });
+        el.showModal = () => { if (el.open) throw new Error('InvalidStateError'); el.open = true; el.shown++; };
+        el.close = () => { el.open = false; };
+        el.getBoundingClientRect = () => ({ left: 100, top: 100, right: 300, bottom: 200 });
+        document.body.append(el);
+        return el;
+    };
+    const settings = dialog('settings-modal'), welcome = dialog('welcome-modal');
+    for (const id of ['settings-close-btn', 'theme-options']) settings.append(Object.assign(document.createElement('div'), { id }));
+    const ctx = load([['ui/modalManager.js', 'ModalManager']], {
+        document, setTimeout: fn => timers.push(fn),
+        Utils: { getCurrentTheme: () => 'dark', SafeStorage: { getItem: () => visited, setItem: (key, value) => { stored[key] = value; } } }
+    });
+    ctx.ModalManager.initSettingsModal({});
+    ctx.ModalManager.initWelcomeModal();
+    return { M: ctx.ModalManager, document, settings, welcome, timers, stored };
+}
+
+test('every dialog in the page is a native one', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+    for (const id of ['settings-modal', 'feedback-modal', 'welcome-modal']) {
+        assert.match(html, new RegExp(`<dialog id="${id}"[^>]* aria-label`));
+    }
+    assert.doesNotMatch(html, /aria-modal/); // showModal() does that
+});
+
+test('settings closes on a click outside it, not on one inside it', () => {
+    const { M, settings } = setup();
+    M.openSettingsModal();
+    M.openSettingsModal(); // already open: must not throw
+    assert.equal(settings.shown, 1);
+    settings.dispatch('click', { clientX: 150, clientY: 150 }); // its own padding
+    settings.children[1].dispatch('click', { clientX: 10, clientY: 10 }); // a key press on a control has no position
+    assert.equal(settings.open, true);
+    settings.dispatch('click', { clientX: 150, clientY: 250 });
+    assert.equal(settings.open, false);
+    M.openSettingsModal();
+    settings.children[0].click();
+    assert.equal(settings.open, false);
+});
+
+test('welcome opens on the first visit only and closes on any click', () => {
+    const { M, welcome, timers, stored } = setup({ visited: null });
+    M.showWelcomeModalIfFirstVisit();
+    timers.forEach(fn => fn());
+    assert.equal(welcome.open, true);
+    assert.deepEqual(stored, { hasVisitedBefore: 'true' });
+    welcome.dispatch('click', { clientX: 150, clientY: 150 });
+    assert.equal(welcome.open, false);
+
+    const again = setup();
+    again.M.showWelcomeModalIfFirstVisit();
+    assert.equal(again.timers.length, 0);
+});

@@ -143,7 +143,7 @@ $eventWebsites = $eventWebsites->fetchAll(PDO::FETCH_ASSOC);
         <dt>Alt Names</dt><dd><?= h(implode(', ', $alternateNames)) ?></dd>
         <?php endif; ?>
         <?php if ($location['emoji']): ?>
-        <dt>Emoji</dt><dd><?= $location['emoji'] ?></dd>
+        <dt>Emoji</dt><dd><?= h($location['emoji']) ?></dd>
         <?php endif; ?>
         <?php if ($location['address']): ?>
         <dt>Address</dt><dd><?= h($location['address']) ?></dd>

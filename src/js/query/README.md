@@ -58,7 +58,7 @@ numbers. A map bound is never asserted to be the user's location.
 | `get_context` | Current query, ordinary filter state, map bounds, selected place, dataset timezone, capabilities and revisions. Does not load data or provide device context. |
 | `get_schema` | Authoritative JSON Schema; semantic validation is also mandatory. |
 | `get_generation_contract` | Compact grammar for small local-model contexts. Does not replace validation. |
-| `lookup_catalog` | `kinds`, literal `text`, `match` exact/prefix/tokens; optional `limit`, `cursor`, `fields`. Returns candidates, not a resolved winner. |
+| `lookup_catalog` | `kinds`, literal `text`, `match` exact/prefix/tokens; optional `limit`, `cursor`, `fields`. Returns candidates, not a resolved winner. A format that is shown under a clearer name has it as `displayName` and alias; `name` stays the stored one. |
 | `get_catalog_records` | `ids` (at most 50), optional `fields`. Calling with `ids:[]` loads the catalog before capturing revisions. |
 | `get_events` | Event `ids` (at most 50); source records and descriptions. |
 | `validate_query` | `query`; returns structural/semantic `errors`. |
@@ -94,6 +94,10 @@ retain those IDs when renaming labels. Other geographic IDs use database tag IDs
 Legacy exports use explicit name-derived fallback identities. They are not
 silently remapped after a database-ID export: a stale reference fails visibly.
 Regenerate the dataset before publishing durable links for the first release.
+
+`data/retired_tags.json` (old tag ID to current name) keeps links to former filters
+working: a merged tag stands for the one it joined, and a search-only tag matches the
+events that carry it as a keyword. Such IDs are not in the catalog listing.
 
 `build.js` and `pipeline/query_snapshot.py` create `data/query-manifest.json` with
 SHA-256 hashes for the expected event, description, venue, hierarchy and organizer

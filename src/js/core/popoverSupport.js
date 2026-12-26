@@ -59,5 +59,9 @@ const PopoverSupport = (() => {
         });
     }
 
-    return { supported, isOpen };
+    return {
+        supported, isOpen,
+        show: el => { if (!supported) show(el); else if (!isOpen(el)) el.showPopover(); },
+        hide: el => { if (!supported) hide(el); else if (isOpen(el)) el.hidePopover(); }
+    };
 })();

@@ -1,11 +1,11 @@
 /**
  * PopupContentBuilder Module
  *
- * Builds tabbed popup content for location markers with sections:
- * - Event sections (Events, Ongoing, or custom) based on event.section field
- * - Info tab with venue description, website, and address
- *
- * Tabs support horizontal swipe navigation (similar to bottom sheet tabs).
+ * Builds what a marker opens, on desktop in a popup and on phones in the sheet: the card
+ * of the event the marker shows. On a block in the color of its format stand the time and
+ * the name; below it what the event is, then the venue and how to get there, then what else
+ * is on there. Pressing one of those turns the card to it. A venue where nothing matches
+ * the dates and filters has a card of its own.
  *
  * @module PopupContentBuilder
  */
@@ -14,21 +14,27 @@ const PopupContentBuilder = (() => {
     // CONSTANTS
     // ========================================
 
-    const TAB_SWIPE_THRESHOLD = 8;       // px to commit to horizontal swipe
-    const SWIPE_COMMIT_FRACTION = 0.25;  // fraction of viewport width to snap
+    // Events at the venue listed before "Show all"
+    const LISTED_EVENTS = 4;
 
-    // Non-matching occurrences shown inline (dimmed) up to this count; beyond it,
-    // a "+N other dates" toggle expands them on demand.
-    const INLINE_OTHER_DATES_THRESHOLD = 2;
+    // Names longer than this are set smaller, and smaller still
+    const LONG_NAME = 28, LONGER_NAME = 60;
 
     // Section display order: Events first, Ongoing second, custom alphabetical
     const SECTION_ORDER = { 'Events': 0, 'Ongoing': 1 };
 
-    const LINK_ICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
+    const icon = shapes => `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
+    const LINK_ICON = icon('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>');
+    const SHARE_ICON = icon('<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line>');
+    const CALENDAR_ICON = icon('<rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line>');
+    const DIRECTIONS_ICON = icon('<polyline points="15 14 20 9 15 4"></polyline><path d="M4 20v-7a4 4 0 0 1 4-4h12"></path>');
 
-    const LINK_ICON_SVG_16 = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
+    // Sites that hold pages of unrelated events and venues: another link says more
+    // about where it goes.
+    const SHARED_SITES = ['instagram.com', 'facebook.com', 'tiktok.com', 'x.com', 'twitter.com', 'google.com'];
 
-    const SHARE_ICON_SVG_16 = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>';
+    // Space between a menu and its button, and between a menu and the screen's edge
+    const MENU_GAP = 6, MENU_MARGIN = 8;
 
     // ========================================
     // STATE
@@ -39,36 +45,27 @@ const PopupContentBuilder = (() => {
         hierarchyTagsSet: new Set(),
         tagEmojiMap: {},
         tagIconMap: {},
-        getDebugMode: () => false
+        getDebugMode: () => false,
+        // The open card's time and how to write it anew: see refreshTimes
+        time: null
     };
 
-    // ========================================
-    // POPUP HEADER (simplified — no expandable detail)
-    // ========================================
-
-    function createPopupHeader(locationInfo) {
-        const headerWrapper = document.createElement('div');
-        headerWrapper.className = 'popup-header';
-
-        headerWrapper.appendChild(IconManager.createElement(locationInfo, {
-            className: 'popup-header-emoji event-icon'
-        }));
-
-        const textWrapper = document.createElement('div');
-        textWrapper.className = 'popup-header-text';
-
-        const locationP = document.createElement('p');
-        locationP.className = 'popup-header-location';
-        locationP.innerHTML = Utils.formatAndSanitize(locationInfo.name);
-        locationP.append('\u00a0', PreferenceUI.createFavoriteButton('place', DiscoveryRanking.placeKey(locationInfo),
-            [locationInfo.name, locationInfo.address].filter(Boolean).join(' — ')));
-        textWrapper.appendChild(locationP);
-
-        // Tab bar will be inserted here by the main builder
-
-        headerWrapper.appendChild(textWrapper);
-        return headerWrapper;
+    function create(tag, className, ...content) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        el.append(...content);
+        return el;
     }
+
+    function createButton(className, text, onClick) {
+        const button = create('button', className, text);
+        button.type = 'button';
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    const venueStar = venue => PreferenceUI.createFavoriteButton('place', DiscoveryRanking.placeKey(venue),
+        [venue.name, venue.address].filter(Boolean).join(' — '));
 
     // ========================================
     // TAG HELPERS
@@ -107,7 +104,7 @@ const PopupContentBuilder = (() => {
             chip.appendChild(IconManager.createElement(iconRecord, { className: 'chip-emoji event-icon',
                 onAccent: color => chip.style.setProperty('--chip-color', color) }));
         }
-        chip.append(format);
+        chip.append(FormatSelector.displayName(format));
         chip.addEventListener('click', () => FormatSelector.toggleSole(format));
         return chip;
     }
@@ -129,10 +126,110 @@ const PopupContentBuilder = (() => {
         return createKeywordTagSpan(tag);
     }
 
+    /**
+     * An event's format, then its tags; or a venue's tags. Null without any. Only curated
+     * tags (from the tag hierarchy), not keywords, unless in debug mode.
+     */
+    function createTags(tags, format = null) {
+        const shown = (tags || []).filter(tag => tag !== format // the format's own chip says it
+            && (!state.hierarchyTagsSet.size || state.getDebugMode() || state.hierarchyTagsSet.has(tag)));
+        const chips = [format && createFormatChip(format), ...shown.map(createTagElement)].filter(Boolean);
+        return chips.length ? create('div', 'tag-tags-container popup-tags-container', ...chips) : null;
+    }
+
+    // ========================================
+    // LINKS
+    // ========================================
+
+    /** The first http(s) URL of each site: Map of site -> URL. */
+    function urlsBySite(urls) {
+        const bySite = new Map();
+        for (const url of urls || []) {
+            if (!Utils.isValidUrl(url)) continue;
+            try {
+                const site = new URL(url).hostname.replace(/^www\./, '');
+                if (!bySite.has(site)) bySite.set(site, url);
+            } catch {
+                // Not a URL after all
+            }
+        }
+        return bySite;
+    }
+
+    // Locations can link to a directory page and the venue's own site, etc.
+    // The export lists website_urls only when there is more than one.
+    const venueSites = venue => urlsBySite(venue?.website_urls || [venue?.website_url]);
+
+    /** Whether two sites belong together: venue.org and tickets.venue.org do. */
+    const isSameSite = (a, b) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+
+    /**
+     * An event's links, one per site: the venue's own site first, sites that hold
+     * everyone's pages last, the rest in the order the export gives them.
+     * @returns {Array<[string, string]>} [site, URL]
+     */
+    function eventLinks(event, venue) {
+        const isShared = site => SHARED_SITES.some(shared => isSameSite(site, shared));
+        const own = [...venueSites(venue).keys()].filter(site => !isShared(site));
+        const rank = ([site]) => own.some(ownSite => isSameSite(site, ownSite)) ? 0 : isShared(site) ? 2 : 1;
+        return [...urlsBySite(event.urls)].sort((a, b) => rank(a) - rank(b));
+    }
+
+    /** A link to another site, which opens beside the map. */
+    function createExternalLink({ href, className, text, name, icon }) {
+        const link = document.createElement('a');
+        link.className = className;
+        link.href = href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.title = `${name} (opens in new tab)`;
+        link.setAttribute('aria-label', link.title);
+        link.innerHTML = `${icon}<span>${Utils.escapeHtml(text)}</span>`;
+        return link;
+    }
+
+    // ========================================
+    // DIRECTIONS
+    // ========================================
+
+    /**
+     * Whether a place is known only by its area ("Old Town"): it has a pushpin, and its
+     * name is not a street address or corner.
+     */
+    const isArea = venue => (venue.emoji || '').includes('\u{1F4CD}') && !/[\d&]/.test(venue.name);
+
+    /** Whether directions lead to the venue. */
+    const hasDirections = venue => Boolean(venue.address) && !isArea(venue);
+
+    /** Venue and address on one line, without saying "Central Park" twice. */
+    function placeLine(venue) {
+        const name = Utils.formatPlain(venue.name || ''), address = venue.address || '';
+        if (!name || address.toLowerCase().startsWith(name.toLowerCase())) return address;
+        return address ? `${name}, ${address}` : name;
+    }
+
+    /** Apple Maps on iPhones and iPads, which always have it, and Google Maps elsewhere. */
+    function directionsUrl(venue) {
+        const place = encodeURIComponent(placeLine(venue));
+        // An iPad calls itself a Mac, but a Mac has no touch screen
+        const isAppleTouch = /iPhone|iPad|iPod/.test(navigator.userAgent)
+            || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+        return isAppleTouch ? `https://maps.apple.com/?daddr=${place}`
+            : `https://www.google.com/maps/dir/?api=1&destination=${place}`;
+    }
+
+    function createDirectionsLink(venue) {
+        return createExternalLink({
+            href: directionsUrl(venue), className: 'popup-directions-link', icon: DIRECTIONS_ICON,
+            text: venue.address, name: `Directions to ${placeLine(venue)}`
+        });
+    }
+
     // ========================================
     // INFO PANEL
     // ========================================
 
+    /** What is known about a venue, or null. */
     function createInfoPanel(locationInfo, displayTags = []) {
         const panel = document.createElement('div');
         panel.className = 'popup-info-panel';
@@ -144,335 +241,195 @@ const PopupContentBuilder = (() => {
             panel.appendChild(descP);
         }
 
-        // Render any number of website URLs (locations can link to a directory
-        // page and the venue's own site, etc.). Falls back to legacy single
-        // website_url field for older exports.
-        const locationUrls = locationInfo.website_urls
-            || (locationInfo.website_url ? [locationInfo.website_url] : []);
-        if (locationUrls.length > 0) {
+        const links = Array.from(venueSites(locationInfo), ([site, href]) => createExternalLink({
+            href, className: 'popup-venue-link popup-action', icon: LINK_ICON, text: site, name: `Venue page on ${site}`
+        }));
+        if (links.length > 0) {
             const linksDiv = document.createElement('div');
-            linksDiv.className = 'popup-info-links';
-            const seenDomains = new Set();
-            for (const url of locationUrls) {
-                try {
-                    const domain = new URL(url).hostname.replace(/^www\./, '');
-                    if (seenDomains.has(domain)) continue;
-                    seenDomains.add(domain);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.target = '_blank';
-                    a.rel = 'noopener noreferrer';
-                    a.innerHTML = `${LINK_ICON_SVG} ${Utils.escapeHtml(domain)}`;
-                    linksDiv.appendChild(a);
-                } catch {
-                    // Skip invalid URL
-                }
-            }
-            if (linksDiv.children.length > 0) {
-                panel.appendChild(linksDiv);
-            }
+            linksDiv.className = 'popup-info-links popup-actions';
+            linksDiv.append(...links);
+            panel.appendChild(linksDiv);
         }
 
-        if (locationInfo.address) {
+        // Otherwise it is there already, as a link
+        if (locationInfo.address && !hasDirections(locationInfo)) {
             const addressP = document.createElement('p');
             addressP.className = 'popup-info-address';
             addressP.textContent = locationInfo.address;
             panel.appendChild(addressP);
         }
 
-        if (displayTags.length > 0) {
-            // Only show curated tags (from tag hierarchy), hide keywords (unless debug mode)
-            const curatedTags = state.hierarchyTagsSet.size > 0 && !state.getDebugMode()
-                ? displayTags.filter(tag => state.hierarchyTagsSet.has(tag))
-                : displayTags;
-            if (curatedTags.length > 0) {
-                const tagsContainer = document.createElement('div');
-                tagsContainer.className = 'tag-tags-container popup-tags-container';
-                curatedTags.forEach(tag => {
-                    const el = createTagElement(tag);
-                    if (el) tagsContainer.appendChild(el);
-                });
-                panel.appendChild(tagsContainer);
-            }
+        const tags = createTags(displayTags);
+        if (tags) panel.appendChild(tags);
+        return panel.childElementCount ? panel : null;
+    }
+
+    // ========================================
+    // ACTIONS
+    // ========================================
+
+    /** What to do with the event: its page, "Add to calendar", "Share", then its other links. */
+    function createEventActions(event, venue) {
+        const row = document.createElement('div');
+        row.className = 'popup-actions';
+        const urls = eventLinks(event, venue);
+        const [main, ...others] = urls.map(([site, href]) => createExternalLink({
+            href, className: 'popup-external-link popup-action', icon: LINK_ICON, text: site, name: `Event page on ${site}`
+        }));
+        if (main) {
+            main.classList.add('popup-action-main');
+            row.appendChild(main);
         }
-
-        return panel;
+        row.append(...createCalendarMenu(event, venue, urls[0]?.[1]), createShareButton(event), ...others);
+        return row;
     }
 
-    // ========================================
-    // TAB SWIPE SYSTEM
-    // ========================================
-
-    function setupTabSwipe(viewport, track, tabButtons, tabCount) {
-        let activeTab = 0;
-        let swipeStartX = 0;
-        let swipeStartY = 0;
-        let trackStartOffset = 0;
-        let isSwiping = false;
-        let isScrolling = false;
-
-        function getTrackOffset() {
-            const match = track.style.transform.match(/translateX\((.+?)px\)/);
-            return match ? parseFloat(match[1]) : 0;
-        }
-
-        function switchToTab(index, animate = false) {
-            activeTab = Math.max(0, Math.min(tabCount - 1, index));
-            const offset = -activeTab * viewport.offsetWidth;
-            track.classList.toggle('no-transition', !animate);
-            track.style.transform = `translateX(${offset}px)`;
-            if (!animate) {
-                track.offsetHeight; // force reflow
-                track.classList.remove('no-transition');
-            }
-            tabButtons.forEach((btn, i) => btn.classList.toggle('active', i === activeTab));
-        }
-
-        // Tab button clicks
-        tabButtons.forEach((btn, i) => {
-            btn.addEventListener('click', () => switchToTab(i, true));
-        });
-
-        // Touch swipe handlers
-        viewport.addEventListener('touchstart', (e) => {
-            swipeStartX = e.touches[0].clientX;
-            swipeStartY = e.touches[0].clientY;
-            trackStartOffset = getTrackOffset();
-            isSwiping = false;
-            isScrolling = false;
-        }, { passive: true });
-
-        viewport.addEventListener('touchmove', (e) => {
-            if (isScrolling) return;
-            const dx = e.touches[0].clientX - swipeStartX;
-            const dy = e.touches[0].clientY - swipeStartY;
-            if (!isSwiping) {
-                if (Math.abs(dx) < TAB_SWIPE_THRESHOLD && Math.abs(dy) < TAB_SWIPE_THRESHOLD) return;
-                // Vertical movement dominates — let the browser handle scrolling
-                if (Math.abs(dy) > Math.abs(dx)) {
-                    isScrolling = true;
-                    return;
-                }
-                isSwiping = true;
-                track.classList.add('no-transition');
-            }
-            e.preventDefault();
-
-            // Apply rubber-banding at edges
-            let offset = trackStartOffset + dx;
-            const minOffset = -(tabCount - 1) * viewport.offsetWidth;
-            if (offset > 0) {
-                offset *= 0.3;
-            } else if (offset < minOffset) {
-                offset = minOffset + (offset - minOffset) * 0.3;
-            }
-            track.style.transform = `translateX(${offset}px)`;
-        }, { passive: false });
-
-        viewport.addEventListener('touchend', (e) => {
-            if (!isSwiping) return;
-            isSwiping = false;
-
-            const rawDx = (e.changedTouches?.[0]?.clientX || swipeStartX) - swipeStartX;
-            const w = viewport.offsetWidth;
-            let target = activeTab;
-
-            if (rawDx < -w * SWIPE_COMMIT_FRACTION) target = activeTab + 1;
-            else if (rawDx > w * SWIPE_COMMIT_FRACTION) target = activeTab - 1;
-
-            switchToTab(target, true);
-        });
-
-        return { switchToTab };
-    }
-
-    // ========================================
-    // ACCENT TINTING
-    // ========================================
-
-    /**
-     * Set the event-title accents on `el` from a base color. Only the base hue
-     * is kept; OKLCH lightness + chroma are pinned (via MapManager) so every
-     * title reads as equally bright/saturated regardless of emoji hue.
-     *   --popup-accent-muted : darker, lower-chroma — collapsed event titles
-     *   --popup-accent-vivid : brighter, higher-chroma — expanded titles
-     * (Hover variants are re-derived from these in CSS, scoped per card.)
-     */
-    function setLabelAccentVars(el, baseColor) {
-        if (!el || !baseColor || typeof MapManager === 'undefined' || !MapManager.toEventLabelColor) return;
-        const isLight = Utils.getCurrentTheme() === 'light';
-        el.style.setProperty(
-            '--popup-accent-muted',
-            MapManager.toEventLabelColor(baseColor, { lightness: isLight ? 42 : 62, chroma: 0.05 })
-        );
-        el.style.setProperty(
-            '--popup-accent-vivid',
-            MapManager.toEventLabelColor(baseColor, { lightness: isLight ? 48 : 76, chroma: 0.13 })
-        );
-    }
-
-    /**
-     * Tint a popup/list container with a location's marker color — the ring
-     * color derived from its emoji. Links keep the global teal via --accent-color.
-     *   --popup-accent : raw hue (used by the tab pill)
-     * The muted/vivid event-title accents are set as a fallback for events with
-     * no emoji of their own; each card overrides them via applyEventAccentVars.
-     */
-    function applyAccentVars(el, locationInfo) {
-        if (!el || !locationInfo || typeof MapManager === 'undefined' || !MapManager.getMarkerColor) return;
-        const markerColor = MapManager.getMarkerColor(locationInfo);
-        if (!markerColor) return;
-        el.style.setProperty('--popup-accent', markerColor);
-        setLabelAccentVars(el, markerColor);
-    }
-
-    /**
-     * Tint a single event card's title with the EVENT emoji's color. Falls back
-     * to the container's location accent (inherited) when the event has no emoji.
-     */
-    function applyEventAccentVars(card, event) {
-        if (!card || !event || !event.emoji ||
-            typeof TagColorManager === 'undefined' || !TagColorManager.getColorForEmoji) return;
-        setLabelAccentVars(card, TagColorManager.getColorForEmoji(event.emoji));
-    }
-
-    // ========================================
-    // EVENT DETAIL
-    // ========================================
-
-    function createEventDetail(event) {
-        const eventDetailContainer = document.createElement('div');
-        eventDetailContainer.className = 'popup-event-detail';
-
-        const descriptionP = document.createElement('p');
-        descriptionP.innerHTML = Utils.formatAndSanitize(event.description);
-
-        // Handle both new urls array and legacy url field
-        // Limit to max 1 URL per distinct domain name
-        const urls = event.urls || (event.url ? [event.url] : []);
-        if (urls && urls.length > 0) {
-            const seenDomains = new Set();
-            urls.forEach((url) => {
-                if (url && Utils.isValidUrl(url)) {
-                    try {
-                        const domain = new URL(url).hostname;
-                        if (seenDomains.has(domain)) return;
-                        seenDomains.add(domain);
-                    } catch {
-                        // If URL parsing fails, skip domain check and show the link
-                    }
-                    const urlLink = document.createElement('a');
-                    urlLink.href = url;
-                    urlLink.target = '_blank';
-                    urlLink.rel = 'noopener noreferrer';
-                    urlLink.className = 'popup-external-link';
-                    urlLink.title = 'More Info (opens in new tab)';
-                    urlLink.innerHTML = `  ${LINK_ICON_SVG_16} `;
-                    descriptionP.appendChild(urlLink);
-                }
-            });
-        }
-        descriptionP.appendChild(createShareButton(event));
-        eventDetailContainer.appendChild(descriptionP);
-
-        const tagsToShow = event.display_tags || event.tags;
-
-        // Show curated tags (from tag hierarchy), hide keywords (unless debug mode)
-        // The format chip leads the list, so drop a same-named tag (e.g. Concert).
-        const curatedTags = (tagsToShow && tagsToShow.length > 0)
-            ? (state.hierarchyTagsSet.size > 0 && !state.getDebugMode()
-                ? tagsToShow.filter(tag => state.hierarchyTagsSet.has(tag))
-                : tagsToShow).filter(tag => tag !== event.event_type)
-            : [];
-
-        if (event.event_type || curatedTags.length > 0) {
-            const tagsContainer = document.createElement('div');
-            tagsContainer.className = 'tag-tags-container popup-tags-container';
-
-            if (event.event_type) tagsContainer.appendChild(createFormatChip(event.event_type));
-            curatedTags.forEach(tag => {
-                const el = createTagElement(tag);
-                if (el) tagsContainer.appendChild(el);
-            });
-
-            if (tagsContainer.children.length > 0) {
-                eventDetailContainer.appendChild(tagsContainer);
-            }
-        }
-
-        return eventDetailContainer;
-    }
-
-    /** Share button that hands out a link opening this event's popup. */
-    function createShareButton(event) {
+    function createActionButton(className, icon, text) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'popup-share-link';
+        button.className = `${className} popup-action`;
+        button.innerHTML = `${icon}<span>${text}</span>`;
+        return button;
+    }
+
+    /** The address of this event's own page. */
+    function eventUrl(event) {
+        return URLParams.generateEventUrl(event);
+    }
+
+    /** Share button that hands out the address of this event's own page. */
+    function createShareButton(event) {
+        const button = createActionButton('popup-share-link', SHARE_ICON, 'Share');
         button.title = 'Share this event';
         button.setAttribute('aria-label', 'Share this event');
-        button.innerHTML = SHARE_ICON_SVG_16;
         button.addEventListener('click', () => {
-            const ll = Utils.parseLocationKey(event.locationKey) || event;
-            ShareLink.share({
-                url: URLParams.generateEventUrl({ id: event.id, lat: ll.lat, lng: ll.lng }),
-                title: event.name || document.title
-            });
+            ShareLink.share({ url: eventUrl(event), title: event.name || document.title });
         });
         return button;
     }
 
     // ========================================
-    // EVENT DATETIME
+    // CALENDAR MENU
     // ========================================
 
-    function createEventDatetimeElement(event) {
-        const span = document.createElement('span');
-        span.className = 'popup-event-card-datetime';
+    let menuCount = 0; // makes menu ids unique
+    let calendarFileUrl = null; // the last menu's file, kept until the next one
 
-        const { matchingText, otherText, otherCount } = Utils.buildEventDateTime(event);
+    /**
+     * "Add to calendar" button and its menu, or nothing when every date is over.
+     * The menu is filled when it opens: by then another date can be the next one,
+     * and the description may have loaded.
+     */
+    function createCalendarMenu(event, venue, site) {
+        if (!CalendarLinks.nextOccurrence(event)) return [];
+        const button = createActionButton('popup-calendar-button', CALENDAR_ICON, 'Add to calendar');
+        const menu = document.createElement('div');
+        menu.className = 'popup-calendar-menu';
+        menu.id = `popup-calendar-${++menuCount}`;
+        menu.setAttribute('popover', 'auto');
+        menu.setAttribute('role', 'dialog');
+        menu.setAttribute('aria-label', 'Add to calendar');
+        button.setAttribute('popovertarget', menu.id);
+        button.setAttribute('aria-controls', menu.id);
+        button.setAttribute('aria-expanded', 'false');
 
-        const matchingSpan = document.createElement('span');
-        matchingSpan.className = 'datetime-matching';
-        matchingSpan.textContent = matchingText;
-        span.appendChild(matchingSpan);
-
-        if (otherCount === 0) return span;
-
-        if (otherCount <= INLINE_OTHER_DATES_THRESHOLD) {
-            const otherSpan = document.createElement('span');
-            otherSpan.className = 'datetime-other';
-            otherSpan.textContent = matchingText ? `; ${otherText}` : otherText;
-            span.appendChild(otherSpan);
-            return span;
-        }
-
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'datetime-toggle';
-        toggle.textContent = `+${otherCount} other date${otherCount === 1 ? '' : 's'}`;
-
-        const otherSpan = document.createElement('span');
-        otherSpan.className = 'datetime-other';
-        otherSpan.hidden = true;
-        otherSpan.textContent = matchingText ? `; ${otherText}` : otherText;
-
-        toggle.addEventListener('click', (e) => {
+        // The button toggles the menu, with and without the Popover API. A menu
+        // whose popup was closed or rebuilt is gone without a `beforetoggle`.
+        const isOpen = () => menu.isConnected && PopoverSupport.isOpen(menu);
+        const close = () => {
+            if (isOpen()) button.click();
+            else listen(false);
+        };
+        const onKeydown = (e) => {
+            if (!isOpen()) { listen(false); return; }
+            if (e.key !== 'Escape') return;
+            // Only the menu closes, not the popup or sheet it is in
+            e.preventDefault();
             e.stopPropagation();
-            otherSpan.hidden = false;
-            toggle.hidden = true;
+            const hadFocus = menu.contains(document.activeElement);
+            close();
+            if (hadFocus) button.focus({ preventScroll: true });
+        };
+        const listen = (on) => {
+            const update = on ? 'addEventListener' : 'removeEventListener';
+            window[update]('keydown', onKeydown, true);
+            if (PopoverSupport.supported) {
+                // The menu does not move with the text behind it
+                window[update]('scroll', close, true);
+                window[update]('resize', close);
+            }
+        };
+        menu.addEventListener('beforetoggle', (e) => {
+            const isOpening = e.newState === 'open';
+            button.setAttribute('aria-expanded', String(isOpening));
+            if (isOpening) {
+                fillCalendarMenu(menu, event, venue, site);
+                if (PopoverSupport.supported) placeMenu(menu, button);
+            }
+            listen(isOpening);
         });
+        menu.addEventListener('click', (e) => {
+            if (e.target.closest('.popup-calendar-option')) close();
+        });
+        return [button, menu];
+    }
 
-        span.appendChild(toggle);
-        span.appendChild(otherSpan);
-        return span;
+    /**
+     * Where a calendar entry says to go. An online event is on the map at its
+     * organizer's venue: that gets no address, unless people can also come.
+     */
+    function calendarPlace(event, venue) {
+        const isOnline = event.tags?.includes('Virtual') && !/\bin[- ]person|\bhybrid/i.test(`${event.name} ${event.description || ''}`);
+        if (isOnline) return 'Online';
+        return venue ? placeLine(venue) : event.location;
+    }
+
+    function fillCalendarMenu(menu, event, venue, site) {
+        const entry = CalendarLinks.entry(event, {
+            place: calendarPlace(event, venue), site, url: eventUrl(event)
+        });
+        const date = document.createElement('div');
+        date.className = 'popup-calendar-date';
+        // The last date can end while the popup is open
+        date.textContent = entry ? `Adds ${entry.when}` : 'This event is over';
+        menu.replaceChildren(date);
+        if (!entry) return;
+
+        menu.appendChild(createExternalLink({
+            href: CalendarLinks.googleUrl(entry), className: 'popup-calendar-option', icon: '',
+            text: 'Google Calendar', name: 'Google Calendar'
+        }));
+        if (!CalendarLinks.canSaveFiles()) return;
+        const file = document.createElement('a');
+        file.className = 'popup-calendar-option';
+        // A blob, not a data: URL, which iOS ignores
+        if (calendarFileUrl) URL.revokeObjectURL(calendarFileUrl);
+        calendarFileUrl = URL.createObjectURL(new Blob([CalendarLinks.ics(entry)], { type: 'text/calendar;charset=utf-8' }));
+        file.href = calendarFileUrl;
+        file.download = CalendarLinks.fileName(entry);
+        file.title = 'Downloads a calendar file (.ics)';
+        file.textContent = 'Apple / Outlook';
+        menu.appendChild(file);
+    }
+
+    /** Puts a menu below its button, or above it where there is more room, inside the screen. */
+    function placeMenu(menu, button) {
+        const { left, top, bottom } = button.getBoundingClientRect();
+        menu.style.display = 'block'; // a closed popover has no size
+        const { offsetWidth: width, offsetHeight: height } = menu;
+        menu.style.display = '';
+        const below = bottom + MENU_GAP;
+        const fitsBelow = below + height <= window.innerHeight - MENU_MARGIN;
+        menu.style.top = `${fitsBelow ? below : Math.max(MENU_MARGIN, top - MENU_GAP - height)}px`;
+        menu.style.left = `${Math.max(MENU_MARGIN, Math.min(left, window.innerWidth - width - MENU_MARGIN))}px`;
     }
 
     // ========================================
-    // EVENTS LIST
+    // ORDER
     // ========================================
 
     /**
-     * Comparator for popup section names: "Events" first, then "Ongoing",
+     * Comparator for section names: "Events" first, then "Ongoing",
      * then any custom section alphabetically.
      */
     function compareSections(a, b) {
@@ -482,17 +439,18 @@ const PopupContentBuilder = (() => {
     }
 
     /**
-     * Sorts events at a single location using the same priority order the
-     * popup UI shows: tag-matching events first, then by number of matching
+     * Sorts events at a single location in the order the card and the marker
+     * show them: tag-matching events first, then by number of matching
      * selected tags, then by date proximity to the reference date. A forced
-     * event (typically from a search hit) is pinned to the top.
+     * event (typically from a search hit) is pinned to the top, else the lead
+     * event (the one the marker shows) for as long as it passes the tag filters.
      *
      * @returns {{ sortedEvents: Array, forcedEvent: Object|null }} Each item
      *   in sortedEvents is { event, isMatchingTags, selectedTagMatchCount,
      *   startTime, distanceFromReference }.
      */
     function sortEventsForLocation(eventsAtLocation, ctx) {
-        const { activeFilters, filterFunctions, selectedStartDate = null, forceDisplayEventId = null } = ctx;
+        const { activeFilters, filterFunctions, selectedStartDate = null, forceDisplayEventId = null, leadEventId = null } = ctx;
 
         // Tag-state Sets can be expensive to derive when called per-location in a
         // tight loop (e.g. MarkerController's label computation). Callers may
@@ -501,8 +459,6 @@ const PopupContentBuilder = (() => {
             ctx.tagSets || Utils.partitionTagStates(activeFilters.tagStates);
         const hasActiveTagFilters = selectedTagsSet.size > 0;
 
-        // No pre-ordering (or array copy) needed for the forced event: sort is
-        // stable, and the post-sort pin below moves it to the front anyway.
         const forcedEvent = forceDisplayEventId
             ? (eventsAtLocation.find(e => e.id === forceDisplayEventId) || null)
             : null;
@@ -555,285 +511,337 @@ const PopupContentBuilder = (() => {
             return a.distanceFromReference - b.distanceFromReference;
         });
 
-        if (forcedEvent) {
-            const idx = sortedEvents.findIndex(d => d.event.id === forcedEvent.id);
-            if (idx > 0) {
-                const [forcedData] = sortedEvents.splice(idx, 1);
-                sortedEvents.unshift(forcedData);
-            }
-        }
+        const first = sortedEvents.findIndex(d => forcedEvent ? d.event === forcedEvent
+            : d.event.id === leadEventId && d.isMatchingTags);
+        if (first > 0) sortedEvents.unshift(...sortedEvents.splice(first, 1));
 
         return { sortedEvents, forcedEvent };
     }
 
     /**
-     * Builds a single `.popup-event-card` with header (emoji + name) and a
-     * description preview. When `interactive` (default), it also gets the
-     * datetime line and a lazily-rendered detail section toggled on click —
-     * this is the location popup's behavior.
-     *
-     * The desktop list view passes `interactive: false` to get a permanently
-     * collapsed, non-expanding card (it wires its own hover/click handlers).
-     *
-     * @param {Object} event
-     * @param {Object} [opts]
-     * @param {boolean} [opts.shouldOpen]   Render detail eagerly and start expanded (interactive only)
-     * @param {boolean} [opts.interactive]  Add datetime + expand/collapse on click (default true)
+     * The events at a venue in the order its card lists them: those of the marker's
+     * section first (see getDefaultSectionAndEvents).
      */
-    function createEventCard(event, { shouldOpen = false, interactive = true } = {}) {
-        const card = document.createElement('div');
-        card.className = 'popup-event-card';
+    function orderEvents(events, ctx) {
+        const { sectionEvents } = getDefaultSectionAndEvents(events, ctx), inSection = new Set(sectionEvents);
+        const rest = sortEventsForLocation(events, ctx).sortedEvents.map(({ event }) => event).filter(event => !inSection.has(event));
+        return [...sectionEvents, ...rest];
+    }
 
-        const header = document.createElement('div');
-        header.className = 'popup-event-card-header';
-        header.appendChild(IconManager.createElement(event, {
-            onAccent: color => setLabelAccentVars(card, color)
-        }));
+    /** The events with the one of this id first, if it is among them. */
+    function withFirst(events, id) {
+        const first = events.find(event => String(event.id) === String(id));
+        return first ? [first, ...events.filter(event => event !== first)] : events;
+    }
 
-        const info = document.createElement('div');
-        info.className = 'popup-event-card-info';
+    // ========================================
+    // THE EVENT CARD
+    // ========================================
 
-        const nameSpan = document.createElement('span');
-        nameSpan.className = 'popup-event-card-name';
-        nameSpan.textContent = event.name || '';
-        info.appendChild(nameSpan);
+    /** The block of color: when it is and what, with its picture printed into it. */
+    function createCardHead(event) {
+        const time = create('p', 'event-card-time');
+        const paint = () => {
+            const { lead, rest, isLive } = EventTimes.words(event);
+            time.replaceChildren(create('b', isLive ? 'is-live' : '', lead), create('span', '', rest));
+        };
+        paint();
+        state.time = { el: time, paint };
 
-        header.appendChild(info);
-        if (interactive) nameSpan.append('\u00a0', PreferenceUI.createFavoriteButton('event', String(event.id),
+        const text = Utils.formatPlain(event.name || ''), name = create('h2', 'event-card-name', text);
+        name.append('\u00a0', PreferenceUI.createFavoriteButton('event', String(event.id),
             [event.name, event.location].filter(Boolean).join(' — ')));
-        card.appendChild(header);
-
-        if (interactive) {
-            const metadata = document.createElement('div');
-            metadata.className = 'popup-event-card-metadata';
-            metadata.appendChild(createEventDatetimeElement(event));
-            card.appendChild(metadata);
-        }
-
-        // Description preview (always visible when collapsed)
-        if (event.description) {
-            const preview = document.createElement('div');
-            preview.className = 'popup-event-card-preview';
-            preview.textContent = event.description;
-            card.appendChild(preview);
-        }
-
-        // Non-interactive cards (list view) stay permanently collapsed.
-        if (!interactive) {
-            return card;
-        }
-
-        // Detail container (hidden until expanded)
-        const detailContainer = document.createElement('div');
-        detailContainer.className = 'popup-event-card-detail';
-        detailContainer.hidden = true;
-        card.appendChild(detailContainer);
-
-        if (shouldOpen) {
-            detailContainer.appendChild(createEventDetail(event));
-            detailContainer.hidden = false;
-            card.dataset.expanded = 'true';
-        }
-
-        // Toggle expand/collapse on card click
-        card.addEventListener('click', (e) => {
-            if (e.target.closest('a, button, .tag-button, .tag-keyword')) return;
-            const isExpanded = card.dataset.expanded === 'true';
-            if (isExpanded) {
-                card.dataset.expanded = 'false';
-                detailContainer.hidden = true;
-            } else {
-                // Lazy-load detail on first expand
-                if (detailContainer.children.length === 0) {
-                    detailContainer.appendChild(createEventDetail(event));
-                }
-                card.dataset.expanded = 'true';
-                detailContainer.hidden = false;
-            }
-        });
-
-        return card;
+        if (text.length > LONG_NAME) name.classList.add(text.length > LONGER_NAME ? 'is-longer' : 'is-long');
+        name.tabIndex = -1;
+        return create('div', 'event-card-head', IconManager.createElement(event, { className: 'event-card-art' }), time, name);
     }
 
-    function createEventsList(eventsAtLocation, activeFilters, filterFunctions, forceDisplayEventId = null, selectedStartDate = null) {
-        const eventsListWrapper = document.createElement('div');
-        eventsListWrapper.className = 'popup-events-list';
-
-        if (eventsAtLocation.length === 0 && !forceDisplayEventId) {
-            const noEventsP = document.createElement('p');
-            noEventsP.textContent = "No events at this location in the selected date range.";
-            eventsListWrapper.appendChild(noEventsP);
-            return eventsListWrapper;
-        }
-
-        let hasActiveTagFilters = false;
-        let hasForbiddenTags = false;
-        for (const tag in activeFilters.tagStates) {
-            const st = activeFilters.tagStates[tag];
-            if (st === 'selected' || st === 'required') hasActiveTagFilters = true;
-            else if (st === 'forbidden') hasForbiddenTags = true;
-        }
-        const hasAnyTagFilter = hasActiveTagFilters || hasForbiddenTags;
-
-        const { sortedEvents: eventsWithSortData, forcedEvent } = sortEventsForLocation(
-            eventsAtLocation,
-            { activeFilters, filterFunctions, selectedStartDate, forceDisplayEventId }
-        );
-
-        const expandAll = !hasAnyTagFilter && eventsWithSortData.length > 0 && eventsWithSortData.length < 4;
-        let isFirstEvent = true;
-
-        eventsWithSortData.forEach(({ event, isMatchingTags }) => {
-            let shouldOpen = false;
-            if (forcedEvent) {
-                shouldOpen = (event.id === forcedEvent.id);
-            } else if (hasAnyTagFilter) {
-                shouldOpen = isMatchingTags;
-            } else {
-                shouldOpen = expandAll || isFirstEvent;
-            }
-
-            eventsListWrapper.appendChild(createEventCard(event, { shouldOpen }));
-            isFirstEvent = false;
+    /** When it comes again: how often or its next dates, and all of them on request. */
+    function createDates(event, card) {
+        const { sameDay, dates, more } = EventTimes.again(event), lines = [];
+        if (sameDay) lines.push(create('p', 'event-card-dates', sameDay));
+        if (!dates) return lines;
+        const line = create('p', 'event-card-dates', dates);
+        lines.push(line);
+        if (!more) return lines;
+        const button = createButton('event-card-link', `${more} more ${more === 1 ? 'date' : 'dates'}`, () => {
+            markOpened(card, 'dates');
+            const all = createAllDates(event);
+            line.replaceWith(all);
+            // The button goes away: hand its focus to the dates it revealed
+            all.focus({ preventScroll: true });
         });
-
-        return eventsListWrapper;
+        line.append(', ', button);
+        if (isOpened(card, 'dates')) lines.splice(-1, 1, createAllDates(event));
+        return lines;
     }
+
+    function createAllDates(event) {
+        const { matchingText, otherText } = Utils.buildEventDateTime(event);
+        const all = create('p', 'event-card-dates', create('span', 'event-card-dates-shown', matchingText),
+            matchingText && otherText ? '; ' : '', otherText);
+        all.tabIndex = -1;
+        return all;
+    }
+
+    /** The description, with a button for the rest of a long one. */
+    function createDescription(event, card) {
+        if (!event.description) return [];
+        const text = create('p', 'event-card-text');
+        text.innerHTML = Utils.formatAndSanitize(event.description);
+        if (isOpened(card, 'text')) { text.classList.add('is-open'); return [text]; }
+        const more = createButton('event-card-link', 'Read more', () => {
+            markOpened(card, 'text');
+            watcher.disconnect();
+            text.classList.add('is-open');
+            more.remove();
+            text.tabIndex = -1;
+            text.focus({ preventScroll: true });
+        });
+        more.hidden = true;
+        const watcher = new ResizeObserver(() => { more.hidden = text.scrollHeight <= text.clientHeight + 4; });
+        watcher.observe(text);
+        return [text, more];
+    }
+
+    /** The venue: its name, how to get there, and what is known about it on request. */
+    function createVenueSection(venue, displayTags, card) {
+        const name = Utils.formatPlain(Utils.getDisplayName(venue));
+        const heading = create('h3', 'event-card-venue-name', name, '\u00a0', venueStar(venue));
+        const row = create('div', 'event-card-venue-head', IconManager.createElement(venue, { className: 'event-card-venue-icon' }), heading);
+        const section = create('section', 'event-card-venue', row);
+        if (hasDirections(venue)) section.append(createDirectionsLink(venue));
+        const transit = TransitLines.createNearby(venue);
+        if (transit) section.append(transit);
+
+        const info = createInfoPanel(venue, displayTags);
+        if (!info) return section;
+        const about = createButton('event-card-about', 'About', () => show(info.hidden));
+        about.setAttribute('aria-label', `About ${name}`);
+        function show(on) {
+            info.hidden = !on;
+            about.setAttribute('aria-expanded', String(on));
+            markOpened(card, 'venue', on);
+            if (on) Motion.unfold(info);
+        }
+        info.hidden = !isOpened(card, 'venue');
+        about.setAttribute('aria-expanded', String(!info.hidden));
+        row.append(about);
+        row.addEventListener('click', e => { if (!e.target.closest('button')) about.click(); });
+        section.append(info);
+        return section;
+    }
+
+    /** One of the other events at the venue. Pressing it turns the card to it. */
+    function createEventRow(event, onOpen) {
+        const { rest, lead, text } = EventTimes.words(event);
+        // An hour alone is today's, and the hours of what is on for days are in the text already
+        const when = rest === 'today' ? lead : text, often = Schedule.runOf(event) ? '' : Schedule.howOften(event);
+        const words = create('span', 'event-row-text', create('b', '', Utils.formatPlain(event.name || '')),
+            create('span', '', [when, often].filter(Boolean).join(' · ')));
+        const row = createButton('event-row', '', () => onOpen(event));
+        row.dataset.eventId = event.id;
+        row.append(IconManager.createElement(event, { className: 'event-row-icon' }), words);
+        return row;
+    }
+
+    /** What else is on at the venue, on the dates and by the filters chosen. */
+    function createEventsSection(events, card, onOpen) {
+        const rows = events.map(event => createEventRow(event, onOpen));
+        const section = create('section', 'event-card-more', create('h3', '', `${events.length} more here`));
+        const isCut = rows.length > LISTED_EVENTS + 1 && !isOpened(card, 'events');
+        section.append(...(isCut ? rows.slice(0, LISTED_EVENTS) : rows));
+        if (isCut) {
+            const all = createButton('event-card-link', `Show all ${events.length}`, () => {
+                markOpened(card, 'events');
+                all.replaceWith(...rows.slice(LISTED_EVENTS));
+                rows[LISTED_EVENTS].focus({ preventScroll: true });
+            });
+            section.append(all);
+        }
+        return section;
+    }
+
+    /**
+     * The venue's events that the dates and filters leave out: a button that says how many
+     * there are, and the events once it is pressed, soonest first.
+     * @param {{events: Event[], isShown: boolean, isFiltered: boolean, onShow: function()}} others
+     */
+    function createOtherEvents({ events, isShown, isFiltered, onShow }, onOpen) {
+        const section = create('section', 'event-card-more');
+        function show() {
+            const heading = create('h3', '', isFiltered ? 'Outside these dates and filters' : 'At other times');
+            // By the next date; one that is over, by its last
+            const now = new Date();
+            const dated = events.map(event => {
+                const next = event.occurrences.find(occurrence => !Utils.isOccurrenceOver(occurrence, now)) || event.occurrences.at(-1);
+                return { event, start: next.start.getTime() };
+            });
+            section.replaceChildren(heading, ...dated.sort((a, b) => a.start - b.start).map(({ event }) => createEventRow(event, onOpen)));
+            return heading;
+        }
+
+        if (isShown) { show(); return section; }
+        section.append(createButton('event-card-link popup-other-events-button',
+            `Show ${events.length} more ${events.length === 1 ? 'event' : 'events'} ${isFiltered ? 'outside these dates and filters' : 'at other times'}`, () => {
+                onShow();
+                // The button goes away: hand its focus to what it revealed
+                const heading = show();
+                heading.tabIndex = -1;
+                heading.focus({ preventScroll: true });
+                // They are below the part of the card that is in view
+                const scroll = section.closest('.event-card-scroll');
+                if (scroll) scroll.scrollTop += heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8;
+            }));
+        return section;
+    }
+
+    /** Fills the card with the first of these events, and what else is on at the venue. */
+    function fillEventCard(card, venue, displayTags, events, filterFunctions) {
+        const [event, ...more] = events;
+        const paper = FormatColors.paperOf(event);
+        card.dataset.eventId = event.id;
+        card.style.setProperty('--paper', paper);
+        // On phones the sheet's grip lies on the block of color too
+        document.documentElement.style.setProperty('--card-paper', paper);
+
+        const body = create('div', 'event-card-body'), scroll = create('div', 'event-card-scroll', body);
+        if (!isArea(venue)) {
+            const name = Utils.formatPlain(Utils.getDisplayName(venue) || event.location || ''), area = filterFunctions.getAreaName?.(event.locationKey);
+            body.append(create('p', 'event-card-place', create('b', '', name), area && !name.includes(area) ? ` · ${area}` : ''));
+        }
+        body.append(...createDates(event, card), createEventActions(event, venue), ...createDescription(event, card));
+        const tags = createTags(event.display_tags || event.tags, event.event_type);
+        if (tags) body.append(tags);
+        if (!isArea(venue)) scroll.append(createVenueSection(venue, displayTags, card));
+
+        const open = chosen => turnTo(chosen, card, venue, displayTags, events, filterFunctions);
+        if (more.length) scroll.append(createEventsSection(more, card, open));
+        if (filterFunctions.others?.events.length) scroll.append(createOtherEvents(filterFunctions.others, open));
+
+        card.replaceChildren(createCardHead(event), scroll);
+    }
+
+    /** Turns the card to another event at the venue, for a visitor who pressed it. */
+    function turnTo(chosen, card, venue, displayTags, events, filterFunctions) {
+        const { others, onOpen } = filterFunctions;
+        if (others) others.events = others.events.filter(other => other !== chosen);
+        card.classList.remove('venue-card');
+        card.classList.add('event-card');
+        delete card.dataset.opened;
+        card.dataset.chosen = '';
+        fillEventCard(card, venue, displayTags, withFirst(events.includes(chosen) ? events : [chosen, ...events], chosen.id), filterFunctions);
+        Motion.turnCard(card.firstElementChild);
+        focusTitle(card);
+        onOpen?.(chosen);
+        if (typeof Analytics !== 'undefined') Analytics.count('event_expand');
+    }
+
+    /** A venue where nothing matches: what it is, and what is on there otherwise. */
+    function fillVenueCard(card, venue, displayTags, filterFunctions) {
+        const name = create('h2', 'venue-card-name', Utils.formatPlain(Utils.getDisplayName(venue)), '\u00a0', venueStar(venue));
+        name.tabIndex = -1;
+        const head = create('div', 'venue-card-head', IconManager.createElement(venue, { className: 'venue-card-icon' }), create('div', '', name));
+        if (hasDirections(venue)) head.lastElementChild.append(createDirectionsLink(venue));
+
+        const scroll = create('div', 'event-card-scroll'), { others } = filterFunctions;
+        if (others?.events.length) {
+            scroll.append(create('p', 'venue-card-empty', 'No events here match these dates and filters.'),
+                createOtherEvents(others, chosen => turnTo(chosen, card, venue, displayTags, [], filterFunctions)));
+        }
+        const info = createInfoPanel(venue, displayTags);
+        if (info) scroll.append(info);
+        card.replaceChildren(head, scroll);
+    }
+
+    // ========================================
+    // VIEW STATE ACROSS REBUILDS
+    // ========================================
+
+    // What the visitor unfolded on a card ("text venue"), so a rebuild can leave it open
+    const isOpened = (card, part) => (card.dataset.opened || '').split(' ').includes(part);
+    function markOpened(card, part, on = true) {
+        const parts = (card.dataset.opened || '').split(' ').filter(other => other && other !== part);
+        card.dataset.opened = [...parts, ...(on ? [part] : [])].join(' ');
+    }
+
+    // Identifies a control by what it does, so its counterpart can be found in rebuilt content
+    function controlKey(control) {
+        // A rebuilt menu is closed: its button stands for what was in it
+        const el = control.closest('.popup-calendar-menu')?.previousElementSibling || control;
+        const own = el.dataset.tag || el.dataset.format || el.dataset.preferenceId || el.getAttribute('href');
+        return [el.closest('[data-event-id]')?.dataset.eventId, el.classList[0], own].join('|');
+    }
+
+    /**
+     * What the visitor did to an open card: the event they turned it to, what they unfolded,
+     * how far they scrolled and which control has focus. Pass it to createLocationPopupContent
+     * and restoreFocus when the content is rebuilt.
+     * @param {HTMLElement|null} root - Element containing the popup content
+     * @returns {{eventId: string, isChosen: boolean, opened: string, scrollTop: number, focus: string|null}|null}
+     */
+    function readView(root) {
+        const card = root?.querySelector('.event-card, .venue-card');
+        if (!card) return null;
+        const focused = document.activeElement;
+        return {
+            eventId: card.dataset.eventId || '',
+            isChosen: 'chosen' in card.dataset,
+            opened: card.dataset.opened || '',
+            scrollTop: card.querySelector('.event-card-scroll').scrollTop,
+            focus: focused && root.contains(focused) ? controlKey(focused) : null
+        };
+    }
+
+    const titleOf = root => root?.querySelector('.event-card-name, .venue-card-name');
+
+    /** Puts focus back on the same control after a rebuild, if it was in the popup. */
+    function restoreFocus(root, view) {
+        if (!root || !view?.focus) return;
+        const controls = [...root.querySelectorAll('a[href], button, [tabindex]')];
+        (controls.find(el => controlKey(el) === view.focus) || titleOf(root))?.focus({ preventScroll: true });
+    }
+
+    /** Moves focus to what a card is about. */
+    const focusTitle = root => titleOf(root)?.focus({ preventScroll: true });
 
     // ========================================
     // MAIN BUILDER
     // ========================================
 
-    function createLocationPopupContent(locationInfo, eventsAtLocation, activeFilters, geotagsSet, filterFunctions, forceDisplayEventId = null, selectedStartDate = null, previousActiveTab = null) {
-        const popupContainer = document.createElement('div');
-        popupContainer.className = 'maplibre-popup-content';
+    function createLocationPopupContent(locationInfo, eventsAtLocation, activeFilters, geotagsSet, filterFunctions, forceDisplayEventId = null, selectedStartDate = null, previousView = null, leadEventId = null) {
+        const card = create('div', 'maplibre-popup-content');
+        if (!locationInfo) return card;
+        card.setAttribute('role', 'group');
+        card.setAttribute('aria-label', Utils.formatPlain(locationInfo.name));
 
-        applyAccentVars(popupContainer, locationInfo);
-
-        // Compute location display tags (leaf tags only, filtered by geotags)
-        const displayTags = locationInfo
-            ? (locationInfo.display_tags || locationInfo.tags || []).filter(tag => !geotagsSet.has(tag.toLowerCase()))
-            : [];
-
-        // Header (emoji + name, tab bar inserted below)
-        const header = locationInfo ? createPopupHeader(locationInfo) : null;
-        if (header) popupContainer.appendChild(header);
-
-        // Group events by section
-        const sectionMap = new Map();
-        for (const event of eventsAtLocation) {
-            const section = event.section || 'Events';
-            if (!sectionMap.has(section)) sectionMap.set(section, []);
-            sectionMap.get(section).push(event);
-        }
-
-        // Sort sections: Events first, Ongoing second, then custom alphabetical
-        const sectionNames = [...sectionMap.keys()].sort(compareSections);
-
-        // Info tab shown if there are tags, description, address, or website
-        const hasInfo = locationInfo && (displayTags.length > 0 || locationInfo.description || locationInfo.address || locationInfo.website_url || (locationInfo.website_urls && locationInfo.website_urls.length > 0));
-
-        // Build tab names
-        const tabNames = [...sectionNames];
-        if (hasInfo) tabNames.push('Info');
-
-        // If no tabs at all (no events, no info), return just the empty container
-        if (tabNames.length === 0) {
-            return popupContainer;
-        }
-
-        // Determine which tab to open by default
-        let defaultTab = 0;
-        if (forceDisplayEventId) {
-            const forcedEvent = eventsAtLocation.find(e => e.id === forceDisplayEventId);
-            if (forcedEvent) {
-                const idx = sectionNames.indexOf(forcedEvent.section || 'Events');
-                if (idx >= 0) defaultTab = idx;
-            }
-        } else if (previousActiveTab) {
-            const idx = tabNames.indexOf(previousActiveTab);
-            if (idx >= 0) defaultTab = idx;
+        // The venue's leaf tags, without the areas it is in
+        const displayTags = (locationInfo.display_tags || locationInfo.tags || []).filter(tag => !geotagsSet.has(tag.toLowerCase()));
+        state.time = null;
+        if (!eventsAtLocation.length) {
+            card.classList.add('venue-card');
+            fillVenueCard(card, locationInfo, displayTags, filterFunctions);
         } else {
-            // Open the section containing the highest-ranked matching event,
-            // so a promoted exhibition does not land on an unrelated Events tab.
-            const { defaultSection: preferredSection } = getDefaultSectionAndEvents(eventsAtLocation, {
-                activeFilters,
-                filterFunctions,
-                selectedStartDate
-            });
-            const idx = sectionNames.indexOf(preferredSection);
-            if (idx >= 0) defaultTab = idx;
+            card.classList.add('event-card');
+            let events = orderEvents(eventsAtLocation, { activeFilters, filterFunctions, selectedStartDate, forceDisplayEventId, leadEventId });
+            // The event a visitor turned the card to stays, whatever the filters say
+            const isKept = !forceDisplayEventId && previousView?.isChosen;
+            events = withFirst(events, forceDisplayEventId ?? (isKept ? previousView.eventId : null));
+            const isSame = previousView && String(events[0].id) === previousView.eventId;
+            if (isSame && isKept) card.dataset.chosen = '';
+            if (isSame) card.dataset.opened = previousView.opened;
+            fillEventCard(card, locationInfo, displayTags, events, filterFunctions);
         }
-
-        // Tab bar — placed inside header text wrapper (replacing where tags used to be)
-        const tabBar = document.createElement('div');
-        tabBar.className = 'popup-tab-bar';
-        const tabButtons = tabNames.map((name, i) => {
-            const btn = document.createElement('button');
-            btn.className = 'popup-tab' + (i === defaultTab ? ' active' : '');
-            btn.textContent = name;
-            tabBar.appendChild(btn);
-            return btn;
-        });
-
-        if (header) {
-            const textWrapper = header.querySelector('.popup-header-text');
-            if (textWrapper) textWrapper.appendChild(tabBar);
-        } else {
-            popupContainer.appendChild(tabBar);
+        // The content scrolls only once it is in the page
+        if (previousView && !forceDisplayEventId && (card.dataset.eventId || '') === previousView.eventId) {
+            requestAnimationFrame(() => { card.querySelector('.event-card-scroll').scrollTop = previousView.scrollTop; });
         }
+        return card;
+    }
 
-        // Tab viewport and track
-        const viewport = document.createElement('div');
-        viewport.className = 'popup-tab-viewport';
-        const track = document.createElement('div');
-        track.className = 'popup-tab-track';
-
-        // Create event section panels
-        for (const sectionName of sectionNames) {
-            const panel = document.createElement('div');
-            panel.className = 'popup-tab-panel';
-            const sectionEvents = sectionMap.get(sectionName);
-            // Only pass forceDisplayEventId to the section that contains the forced event
-            const forcedInThisSection = forceDisplayEventId && sectionEvents.some(e => e.id === forceDisplayEventId);
-            panel.appendChild(createEventsList(
-                sectionEvents, activeFilters, filterFunctions,
-                forcedInThisSection ? forceDisplayEventId : null,
-                selectedStartDate
-            ));
-            track.appendChild(panel);
-        }
-
-        // Info panel (with location tags)
-        if (hasInfo) {
-            const infoPanel = document.createElement('div');
-            infoPanel.className = 'popup-tab-panel';
-            infoPanel.appendChild(createInfoPanel(locationInfo, displayTags));
-            track.appendChild(infoPanel);
-        }
-
-        viewport.appendChild(track);
-        popupContainer.appendChild(viewport);
-
-        // Setup tab switching and swipe gestures
-        const tabs = setupTabSwipe(viewport, track, tabButtons, tabNames.length);
-
-        // Lock explicit pixel heights on track/panels after layout, and switch to
-        // default tab once viewport has dimensions (offsetWidth is 0 before DOM insertion).
-        requestAnimationFrame(() => {
-            if (defaultTab > 0) {
-                tabs.switchToTab(defaultTab);
-            }
-            const h = viewport.offsetHeight;
-            if (h > 0) {
-                track.style.height = h + 'px';
-                track.querySelectorAll('.popup-tab-panel').forEach(p => {
-                    p.style.height = h + 'px';
-                });
-            }
-        });
-
-        return popupContainer;
+    /** Moves the countdown of an open card on. The app calls this while the page is in view. */
+    function refreshTimes() {
+        if (state.time?.el.isConnected) state.time.paint();
     }
 
     // ========================================
@@ -849,13 +857,13 @@ const PopupContentBuilder = (() => {
     }
 
     /**
-     * Computes the popup's default section ("Events" first, then "Ongoing", then
+     * Computes the default section ("Events" first, then "Ongoing", then
      * custom alphabetical — preferring the first section with a tag-matching
      * event when ctx has filter state) plus that section's events, in one
      * sortEventsForLocation pass. Used by MarkerController to compute marker
-     * label events and by createLocationPopupContent to pick the default tab.
+     * label events, and for the order of the card's events.
      * Returns { defaultSection, sectionEvents } where sectionEvents is the array
-     * of events (not sortData) in popup display order.
+     * of events (not sortData) in the order of the card.
      */
     function getDefaultSectionAndEvents(events, ctx) {
         const { sortedEvents } = sortEventsForLocation(events, ctx);
@@ -882,7 +890,10 @@ const PopupContentBuilder = (() => {
     return {
         init,
         createLocationPopupContent,
-        createEventCard,
+        readView,
+        restoreFocus,
+        focusTitle,
+        refreshTimes,
         getDefaultSectionAndEvents,
         syncFormatChips
     };

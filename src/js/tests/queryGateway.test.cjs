@@ -6,16 +6,16 @@ const vm = require('node:vm');
 const { webcrypto, createHash } = require('node:crypto');
 const source = path.join(__dirname, '../query');
 const copy = v => JSON.parse(JSON.stringify(v));
-async function fixture({ corrupt = false } = {}) {
+async function fixture({ corrupt = false, cached = {}, hierarchy = { tags: [] } } = {}) {
     const bodies = {
         'manifest.json': { days: ['2026-09-09'], remainderChunks: [] },
-        'tag_hierarchy.json': { tags: [] }, 'organizers.json': {},
+        'tag_hierarchy.json': hierarchy, 'organizers.json': {},
         'events.day0.json': [{ id: 1, name: 'Example', lat: 40, lng: -74, location: 'Hall', tags: [], occurrences: [['2026-09-09', '8pm', null, '']] }],
         'events.day0.desc.json': {}, 'locations.day0.json': [{ id: 1, name: 'Hall', lat: 40, lng: -74, tags: [] }]
     };
     const files = Object.fromEntries(Object.entries(bodies).map(([n, v]) => [n, createHash('sha256').update(JSON.stringify(v)).digest('hex')]));
     const inventory = { version: 1, cityId: 'fixture', revision: 'snapshot1', generatedAt: '2026-09-09T00:00:00Z', files };
-    const elements = [];
+    const elements = [], fetched = [];
     const element = id => { const el = { id, children: [], setAttribute() {}, after() {}, append(...items) { this.children.push(...items); }, replaceChildren() { this.children = []; } }; elements.push(el); return el; };
     element('filter-container'); element('logo-menu');
     let moves, renders = 0, failRender = false, pushes = 0;
@@ -27,9 +27,14 @@ async function fixture({ corrupt = false } = {}) {
         document: { getElementById: id => elements.find(e => e.id === id), createElement: () => element(), dispatchEvent() {}, documentElement: { classList: { toggle() {} } } },
         FilterPanelUI: { getTagStates: () => ({}) }, FormatSelector: { selection: () => null }, NeighborhoodSelector: { selection: () => null },
         URLParams: { formatDate: String }, DiscoveryRanking: { score: () => 0, revision: () => 1 },
-        FomoWebMCP: { register: async () => {} }, HistoryManager: { push: () => { pushes++; } }, ToastNotifier: { showToast() {} },
+        TimeSelector: { selection: () => null }, FomoWebMCP: { register: async () => {} }, HistoryManager: { push: () => { pushes++; } }, ToastNotifier: { showToast() {} },
+        DataCache: { schemaVersion: 4, get: async url => {
+            const value = cached[url.replace('data/', '')];
+            return value ? { url, bytes: new TextEncoder().encode(JSON.stringify(value === true ? bodies[url.replace('data/', '')] : value)) } : null;
+        } },
         fetch: async url => {
-            const name = url.replace('data/', ''); const value = name === 'query-manifest.json' ? inventory : bodies[name];
+            fetched.push(url);
+            const name = url.replace('data/', '').replace('?schema=4', ''); const value = name === 'query-manifest.json' ? inventory : bodies[name];
             const text = JSON.stringify(corrupt && name === 'events.day0.json' ? [] : value);
             return { ok: true, json: async () => JSON.parse(text), arrayBuffer: async () => new TextEncoder().encode(text).buffer };
         }
@@ -38,7 +43,7 @@ async function fixture({ corrupt = false } = {}) {
     const gateway = vm.runInContext('FomoQueries', context); gateway.init(app); await gateway.load();
     const query = { schemaVersion: 1, cityId: 'fixture', time: { kind: 'all_published' }, groups: [], exclude: [], unknownPolicy: 'separate', sort: { kind: 'earliest' }, view: 'keep' };
     const input = (q = query, id = webcrypto.randomUUID()) => { const c = gateway.getContext(); return { query: q, requestId: id, expectedStateRevision: c.stateRevision, expectedContextRevision: c.contextRevision, catalogRevision: c.catalogRevision, coveragePolicy: 'require_complete' }; };
-    return { gateway, query, input, state, app, move: () => moves(), renderFailure: () => { failRender = true; }, stats: () => ({ renders, pushes }) };
+    return { gateway, query, input, panel: () => elements.findLast(e => e.id === 'structured-search'), state, app, fetched, move: () => moves(), renderFailure: () => { failRender = true; }, stats: () => ({ renders, pushes }) };
 }
 test('apply is idempotent; conflicting IDs, stale views and cancelled requests do not commit', async () => {
     const { gateway: g, input, move, stats } = await fixture();
@@ -64,6 +69,26 @@ test('invalid, zero-result and incomplete-data queries never silently widen', as
     assert.equal((await partial.gateway.receive({ method: 'apply_query', input: partial.input() })).error.code, 'data_incomplete');
     assert.equal(partial.gateway.active(), false);
 });
+test('either wording finds a format, and its chip shows the clearer one', async () => {
+    const hierarchy = { tags: [], formats: { Gathering: ['Service'], Participatory: ['Drop-In Service', 'Open Practice'] },
+        format_labels: { Service: 'Worship Service', 'Drop-In Service': 'Walk-In Help', 'Open Practice': 'Drop-In Activity' } };
+    const find = async (g, text) => (await g.dispatch('lookup_catalog', { kinds: ['format'], text, match: 'exact' })).items.map(r => r.name);
+    const chips = async f => {
+        const { items: [format] } = await f.gateway.dispatch('lookup_catalog', { kinds: ['format'], text: 'Open Practice', match: 'exact' });
+        const query = { ...f.query, groups: [{ anyOf: [{ kind: 'format', id: format.id }] }] };
+        assert.equal((await f.gateway.receive({ method: 'apply_query', input: f.input(query) })).ok, true);
+        return f.panel().children.map(el => el.textContent).filter(text => text?.endsWith('×'));
+    };
+    const labelled = await fixture({ hierarchy });
+    for (const [text, name] of [['Walk-In Help', 'Drop-In Service'], ['drop-in service', 'Drop-In Service'], ['Worship Service', 'Service'], ['Service', 'Service'], ['Drop-In Activity', 'Open Practice']]) {
+        assert.deepEqual(copy(await find(labelled.gateway, text)), [name], text);
+    }
+    assert.deepEqual(await chips(labelled), ['Drop-In Activity ×']);
+    const { format_labels, ...older } = hierarchy;
+    const unlabelled = await fixture({ hierarchy: older });
+    assert.deepEqual(copy(await find(unlabelled.gateway, 'Walk-In Help')), []);
+    assert.deepEqual(await chips(unlabelled), ['Open Practice ×']);
+});
 test('a rendering failure restores the previous search and revision without history', async () => {
     const { gateway: g, input, state, renderFailure, stats } = await fixture();
     const before = g.getContext().stateRevision; renderFailure();
@@ -76,4 +101,10 @@ test('manual changes while an apply is pending invalidate its commit', async () 
     const pending = g.receive({ method: 'apply_query', input: input() });
     g.invalidate();
     assert.equal((await pending).error.code, 'stale_state'); assert.equal(g.active(), false);
+});
+test('files the map already stored are read from the device; changed ones use the map\'s download URL', async () => {
+    const { gateway, fetched } = await fixture({ cached: { 'tag_hierarchy.json': true, 'events.day0.json': true, 'locations.day0.json': [{ id: 'old' }] } });
+    assert.equal(gateway.getContext().coverage.complete, true);
+    assert.deepEqual(fetched.sort(), ['data/events.day0.desc.json?schema=4', 'data/locations.day0.json?schema=4',
+        'data/manifest.json?schema=4', 'data/organizers.json?schema=4', 'data/query-manifest.json', 'data/retired_tags.json']);
 });

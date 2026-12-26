@@ -22,8 +22,72 @@ frontend:
   theme_color: "#111"            # dark theme's --map-bg: manifest theme/background colour + <meta theme-color>
   theme_color_light: "#c8c8c8"   # light theme's --map-bg: <meta theme-color> while the light theme is on
   timezone: "America/New_York"   # utils.js: "today" + event-time parsing
+  currency: "USD"                # ISO 4217: the price of free events in the data for search engines (src/pages/page.php)
   sw_enabled: true               # offline service worker (false emits a self-unregistering sw.js)
+  weather: {unit: fahrenheit}    # the weather at map.center, in the top bar (or celsius); leave it out for none
+  # Rail and ferry lines on the map, and the nearest stops in an event's card
+  # (js/map/transitLines.js; made by config/transit/build_nyc.py). Leave it out for none.
+  transit: transit/nyc.json
+  # The words over the map: "Free Comedy Tonight on the Lower East Side" (js/ui/headlineText.js)
+  headline:
+    whole: NYC                     # the area of neighborhood_selector that is all of the city
+    city: New York City            # what to call it; also when the map shows more than one area of it
+    place_words:                   # the word before a place, where it is not "in"; * is any words
+      on the: [Lower East Side, Upper East Side, Upper West Side, North Fork, North Shore *, South Shore *]
+      in the: [Bronx, "* Bronx", East Village, West Village, South Village, "* District", Hudson Valley, Catskills, Hamptons, Rockaways, Navy Yard]
+      "on": ["* Island"]
+      in: [Coney Island, "Bay Terrace, Staten Island"]
+    holidays:                      # day: name, or [name by day, name by night]; the third Monday is 3rd-mon, the last is last-mon
+      01-01: New Year’s Day
+      02-14: [Valentine’s Day, Valentine’s Night]
+      03-17: St. Patrick’s Day
+      05-last-mon: Memorial Day
+      06-19: Juneteenth
+      06-last-sun: Pride Sunday
+      07-04: The Fourth of July
+      09-1st-mon: Labor Day
+      10-31: [Halloween, Halloween Night]
+      11-4th-thu: Thanksgiving
+      12-24: [Christmas Eve, Christmas Eve]
+      12-25: [Christmas Day, Christmas Night]
+      12-31: [New Year’s Eve, New Year’s Eve]
   native_app_ua: "FomoApp"       # UA marker the iOS/Android WebViews append ("FomoApp/1.0"); beacons report them as app platforms
+  # Lists of events as plain pages and JSON (/events/brooklyn/free/this-weekend) and the filters of /mcp.
+  # Every geotag has its own address too; these come first. An address is the name in small letters,
+  # without "the"; keep both when renaming, because search engines and assistants hold on to them.
+  list_pages:
+    region: the New York City area   # in titles of lists without an area
+    areas:                       # name in a sentence: geotags
+      New York City: [Manhattan, Brooklyn, Queens, Bronx, Staten Island]
+      Manhattan: [Manhattan]
+      Brooklyn: [Brooklyn]
+      Queens: [Queens]
+      the Bronx: [Bronx]
+      Staten Island: [Staten Island]
+      Long Island: [Long Island]
+      Westchester: [Westchester]
+      the Hudson Valley: [Hudson Valley]
+      New Jersey: [New Jersey]
+      Connecticut: [Connecticut]
+    topics:                      # address: name, words in a title (default "<name> events"), event tags or formats
+      music: {name: Music, phrase: live music and concerts, types: [Concert]}
+      comedy: {name: Comedy, tags: [Comedy]}
+      theater: {name: Theater, tags: [Theater]}
+      dance: {name: Dance, tags: [Dance]}
+      film: {name: Film, phrase: film screenings, types: [Screening]}
+      art: {name: Art, tags: [Art]}
+      books: {name: Books, phrase: book and literary events, tags: [Literature]}
+      talks: {name: Talks, phrase: talks and lectures, types: [Talk, Conference]}
+      nightlife: {name: Nightlife, tags: [Nightlife]}
+      family: {name: Family, tags: [Family]}
+      outdoors: {name: Outdoors, phrase: outdoor events, tags: [Outdoor]}
+      markets: {name: Markets, phrase: markets and fairs, types: [Market, Fair, Pop-Up]}
+      classes: {name: Classes, phrase: classes and workshops, types: [Class, Workshop]}
+      games: {name: Games, tags: [Games]}
+      sports: {name: Sports, phrase: sports and fitness, tags: [Sports], types: [Sports, Fitness]}
+      wellness: {name: Wellness, tags: [Wellness]}
+      science: {name: Science, tags: [Science]}
+      community: {name: Community, tags: [Community]}
   # Selector-only grouping and ordering; the database supplies the neighborhoods.
   # Groups relocate members in this menu only. Directional borough sections are
   # browsing conventions, not official boundaries; unlisted children stay visible.
@@ -58,9 +122,10 @@ frontend:
   # New curated tags need a parent; changing this list is an explicit root decision.
   filter_roots:
     # Age = eligibility (who may attend); Family = intent (designed for kids/
-    # families). Occasion = dated occasions such as Halloween (BL23).
-    tag: [Age, Art, Comedy, Community, Dance, Education, Family, Film, Free, Games, Literature, Music, Nightlife, Occasion, Outdoor, Science, Sports, Theater, Virtual, Wellness]
-    venue: [Beverage Venue, Community Center, Cultural Venue, Event Hall, Government, Health Center, Hotel, House of Worship, Meetup Point, Office, Outdoor Venue, School, Shop, Studio, Nightclub, attraction, Fitness & Recreation]
+    # families). Occasion = dated occasions such as Halloween (BL23) and, since
+    # 2026-12-25, holidays. Food, Accessibility and Nature left Community then.
+    tag: [Accessibility, Age, Art, Comedy, Community, Dance, Education, Family, Film, Food, Free, Games, Literature, Music, Nature, Nightlife, Occasion, Outdoor, Science, Sports, Theater, Virtual, Wellness]
+    venue: [Arena, Beverage Venue, Community Center, Cultural Venue, Event Hall, Government, Health Center, Hotel, House of Worship, Meetup Point, Office, Outdoor Venue, School, Shop, Studio, Nightclub, attraction, Fitness & Recreation]
   venue_selector:
     # Browsing labels are separate from stable tag identities and topic aliases.
     labels:
@@ -70,6 +135,8 @@ frontend:
       Beverage Venue: Food & Drink
       Cultural Venue: Arts & Culture
       Outdoor Venue: Outdoor
+      Arena: Arena & Stadium
+      Shop: Shops & Markets
     tags:
     - Beverage Venue
     - Cultural Venue
@@ -110,6 +177,7 @@ frontend:
     - Dive Bar
     - Event Hall
     - Farm
+    - Farmers Market
     - Fitness & Recreation
     - Fitness Studio
     - Skatepark
@@ -139,6 +207,7 @@ frontend:
     - Neighborhood Bar
     - Nightclub
     - NYPL
+    - Arena
     - Observation Deck
     - Office
     - Older Adult Center
@@ -169,6 +238,7 @@ frontend:
     - Winery
     - Yoga Studio
     - Performance Space
+    - Theater
     - Ballroom
     - Cathedral
     - Playground
@@ -945,6 +1015,11 @@ geotags:
   - "Whiting"
   - "Willowbrook"
   - "Yorktown Heights"
+  # 2026-12-07 neighborhood audit: Census-verified CDP / township / town / borough.
+  - "Jericho"
+  - "West Milford"
+  - "Weston"
+  - "Woodland Park"
   # 2026-12-02 (run1202): homonym towns split into region-qualified variants.
   - "Chester, NY"
   - "Florida, NY"
@@ -1096,6 +1171,13 @@ coverage:
     max_lat: 42.30    # northern edge of the kept Greene/Columbia strip
     min_lng: -74.90   # western Orange County, NY / western Union County, NJ
     max_lng: -71.75   # Montauk Point
+
+  # Box the geocoder prefers results from: the five boroughs and close suburbs.
+  geocode_bounds:
+    min_lat: 40.4774
+    max_lat: 41.2919
+    min_lng: -74.2591
+    max_lng: -73.4809
 
 processor:
   # processor.py normalize_location_name — trailing state abbreviations/names stripped.
@@ -1484,6 +1566,8 @@ geographic_hierarchy:
     - Ringwood
     - Wanaque
     - Little Falls
+    - West Milford
+    - Woodland Park
     Union County:
     - Clark
     - Elizabeth
@@ -1586,6 +1670,7 @@ geographic_hierarchy:
     - Cedarhurst
     - Bayville, NY
     - Woodbury, NY
+    - Jericho
     - Manhasset
     - Bethpage
     - Muttontown
@@ -1724,6 +1809,7 @@ geographic_hierarchy:
     - Westport
     - Bridgeport
     - Wilton, CT
+    - Weston
     Greenwich:
     - Old Greenwich
     Sullivan County:
@@ -1891,8 +1977,75 @@ tag_hierarchy:
       Gallery Reception: [Art]
       Flea Market: [Community]
       Indoor Skydiving: [Sports]
-      Competition: [Community]
       Landmarks: [History]
+      # 2026-12-25 taxonomy audit (decisions.md "A parent must be true of every
+      # child"): 47% of Community was there only through subtopics that say
+      # nothing about community. Those became topics or moved to a true parent.
+      Food: []
+      Accessibility: []
+      Nature: []
+      ASL: [Accessibility]
+      Open Captions: [Accessibility]
+      Sensory Friendly: [Accessibility]
+      Brunch: [Food]
+      Dining: [Food]
+      Street Food: [Food]
+      Potluck: [Food, Community]
+      Farmers Market: [Food, Community]
+      Greenmarket: [Food, Community]
+      Gardening: [Nature]
+      Conservation: [Nature]
+      Birding: [Outdoor, Nature]
+      Nature Walk: [Outdoor, Nature]
+      Wildlife: [Outdoor, Nature]
+      Seniors: [Age]
+      Fashion: [Art]
+      Bingo: [Games]
+      Celebration: [Community]
+      Adventure: [Film]
+      Scavenger Hunt: [Games]
+      # 2026-12-26 (decisions.md "Loose topic links"): a festival is an occasion,
+      # not community programming; Social is its Format category.
+      Festival: [Occasion, Social]
+      Podcasting: [Education]
+      Game Day: [Sports]
+      Q&A: [Film]
+      # A stage form, not a promise that children are the audience.
+      Puppetry: [Theater]
+      Magic: [Theater]
+      Circus: [Theater]
+      # A children's party is not nightlife (tag_disambiguations: party + Family).
+      Party / Family: [Family]
+      Block Party: [Community]
+      Cooking: [Food]
+      Cooking Class: [Education, Cooking]
+      Tennis: [Sports]
+      Recital: [Music]
+      Student Recital: [Recital]
+      # Every named holiday is browsable under Holiday (50+ events all-time).
+      Holiday: [Occasion]
+      Christmas: [Holiday]
+      Hanukkah: [Holiday]
+      Kwanzaa: [Cultural Heritage, Holiday]
+      Thanksgiving: [Holiday]
+      Pride: [Holiday, LGBTQ]
+      Juneteenth: [Cultural Heritage, Holiday]
+      Diwali: [Cultural Heritage, Holiday]
+      Easter: [Holiday]
+      Independence Day: [Holiday]
+      Memorial Day: [Holiday]
+      Labor Day: [Holiday]
+      Veterans Day: [Holiday]
+      Mothers Day: [Holiday]
+      Fathers Day: [Holiday]
+      Dia De Los Muertos: [Cultural Heritage, Holiday]
+      Lunar New Year: [Cultural Heritage, Holiday]
+      New Years Eve: [Holiday]
+      Professional Development: [Education]
+      Sing Along: [Music]
+      # The synonym merge had copied a parent of the retired name onto these.
+      Shakespeare: [Theater]
+      Childrens Books: [Literature, Family]
       # BL23: eligibility/skill never derives Family.
       All Ages: [Age]
       Young Adults: [Age]
@@ -1913,6 +2066,9 @@ tag_hierarchy:
       # 2026-11-20 user ruling (BL16): a Broadway play is not Musical Theater
       # (Broadway sits under Theater like Off Broadway).
       Broadway: [Theater]
+      # A staged musical is musical theater; the two chips split the same shows
+      # (205 events, 19 in both, 2026-12-25).
+      Musical / Theater: [Musical Theater]
       # 2026-11-20 medium-variant ruling (tag-system.md "Medium variants"): a
       # cross-medium genre splits into "<Tag> / <Film|Theater|Literature>"
       # variants (families in medium_splits below); single-medium tags re-home.
@@ -1970,7 +2126,13 @@ tag_hierarchy:
   demote:
     # Children first: a tag is demoted only once nothing curated sits under it.
     event: [Parks and Rec, Body Horror, Supernatural, Vampire, Crime Thriller, Psychological Thriller,
-            Horror, Mystery, Sci-fi, Fantasy, Thriller, Romance, Anime, Premiere]
+            Horror, Mystery, Sci-fi, Fantasy, Thriller, Romance, Anime, Premiere,
+            # 2026-12-25: a season is a search word like Summer and Fall, and BYOB
+            # says nothing about the kind of event (mostly painting classes).
+            Winter, BYOB,
+            # 2026-12-26: they say how an event runs, not what it is about; the
+            # type (Discussion Group) or the topic says the rest.
+            Discussion, Competition, Podcast]
   # Medium splits (2026-11-20, pipeline/medium_variants.py): the event's type,
   # then a co-tag, then the bare tag decides which variant an event carries.
   medium_splits:
@@ -2000,6 +2162,22 @@ tag_hierarchy:
   # absorbed one themed edition otherwise wore the tag on every later date.
   occasion_seasons:
     Halloween: {start: '09-01', end: '11-02', title_terms: [Halloween]}
+    # 2026-12-25: named holidays became chips. Windows are generous, and moving
+    # feasts cover every year's dates. Pride has none: parades run May to October.
+    Christmas: {start: '11-01', end: '01-10', title_terms: [Christmas, Xmas, Noel, Noël, Nochebuena]}
+    Hanukkah: {start: '11-15', end: '01-10', title_terms: [Hanukkah, Chanukah, Hanukah, Chanukkah, Menorah]}
+    Kwanzaa: {start: '12-01', end: '01-05', title_terms: [Kwanzaa]}
+    Thanksgiving: {start: '11-01', end: '12-01', title_terms: [Thanksgiving, Friendsgiving]}
+    Juneteenth: {start: '06-01', end: '06-30', title_terms: [Juneteenth]}
+    Diwali: {start: '10-01', end: '11-30', title_terms: [Diwali, Deepavali]}
+    Easter: {start: '03-01', end: '05-10', title_terms: [Easter]}
+    Independence Day: {start: '06-15', end: '07-15', title_terms: [Independence Day, Fourth of July, 4th of July, July 4th, July Fourth, July 4]}
+    Memorial Day: {start: '05-10', end: '06-05', title_terms: [Memorial Day]}
+    Labor Day: {start: '08-20', end: '09-15', title_terms: [Labor Day]}
+    Veterans Day: {start: '11-01', end: '11-20', title_terms: [Veterans Day]}
+    Mothers Day: {start: '04-20', end: '05-20', title_terms: [Mothers Day]}
+    Fathers Day: {start: '06-01', end: '06-30', title_terms: [Fathers Day]}
+    Dia De Los Muertos: {start: '10-01', end: '11-15', title_terms: [Dia De Los Muertos, Día de los Muertos, Dia De Muertos, Día de Muertos, Day of the Dead]}
 
 venue_taxonomy:
   aliases:
@@ -2012,10 +2190,14 @@ venue_taxonomy:
     Health & Wellness: Health
     Place of Worship: House of Worship
     Rec Center: Recreation Center
+    Greenmarket: Farmers Market
   parents:
     Fitness & Recreation: []
     Gym: [Fitness & Recreation]
     Skatepark: [Fitness & Recreation]
+    # 2026-12-25: a place to watch, not to exercise, so not under Fitness & Recreation.
+    # Covers stadiums; every member was checked one by one.
+    Arena: []
     Recreation Center: [Community Center, Fitness & Recreation]
     Observation Deck: [Outdoor Venue]
     Indoor Skydiving: [Fitness & Recreation]
@@ -2036,6 +2218,9 @@ venue_taxonomy:
     - Cultural Venue
     Performance Space:
     - Cultural Venue
+    # 2026-12-25: a house for staged work; every member was checked one by one.
+    Theater:
+    - Performance Space
     Park:
     - Outdoor Venue
     Garden:
@@ -2093,6 +2278,10 @@ venue_taxonomy:
     Boutique:
     - Shop
     Furniture Store:
+    - Shop
+    # 2026-12-26: the market or farm stand itself. The park, plaza or hall that
+    # hosts one keeps its own type.
+    Farmers Market:
     - Shop
     Fitness Studio:
     - Gym
@@ -3043,7 +3232,7 @@ venue_taxonomy:
     - location_id: 3270
       expected_name: Sapientia Initiative
       add:
-      - Fitness Studio
+      - Studio
       remove: []
     - location_id: 3297
       expected_name: Fujitsu AirStage on Broadway
@@ -4849,6 +5038,21 @@ venue_taxonomy:
       remove: []
       source: https://www.sacredheart.edu/news-room/news-listing/shu-community-theatre-celebrates-grand-opening-weekend/index.php
       reason: Reviewed 2026-12-02; Sacred Heart University's restored 1920s downtown Fairfield movie house (about 400 seats) programs live concerts (Songkick lists Corinne Bailey Rae, Shawn Colvin, Josh Ritter) and stand-up comedy (Gary Gulman, Maria Bamford) alongside classic-film screenings, as SHU's opening announcement describes. Performance Space for the live programming, kept beside Cinema for the screenings.
+    - location_id: 13799
+      expected_name: South Orange Elks Lodge 1154
+      add:
+      - Community Space
+      - Event Hall
+      remove: []
+      source: https://www.southorangeelks.com/lodge-bookings
+      reason: Reviewed 2026-12-12; the clubhouse of BPOE Lodge 1154 at 220 Prospect St (lodge site; Elks centennial brochure), used for members' nights Wednesday-Friday and booked by members and non-members for private events on Tuesdays, Saturdays and Sundays with a bartender, event assistant, tables and chairs ("Lodge Bookings" page and booking guide). A fraternal lodge hall, so Community Space like 1993 Hoboken Elks Lodge 74 and 11182 VFW Post 9257, plus Event Hall for its standing public rental program, like 12609 Lightning Society.
+    - location_id: 13825
+      expected_name: The BankNote
+      add:
+      - Office
+      remove: []
+      source: https://taconicpartners.com/properties/the-banknote/
+      reason: Reviewed 2026-12-12; the landmarked former American Bank Note Company printing plant in Hunts Point, converted by Taconic into a ~405,000 sq ft Class A office building for nonprofit, school and agency tenants (Taconic, Bisnow, Wikipedia). Its only event, 350140 (Hispanic Federation / AARP Social Security forum), lists "Banknote Building, 1231 Lafayette Ave" with no floor or room (hispanicfederation.org event page), so Office for the multi-tenant office building; not a rental hall.
     descriptions:
     - location_id: 2041
       expected_name: Cloud City

@@ -126,6 +126,27 @@ const ViewportManager = (() => {
         return state.visibleCenter;
     }
 
+    /**
+     * Moves the map so these places are in the part nothing covers.
+     * @param {maplibregl.Map} map
+     * @param {string[]} locationKeys
+     * @param {{ left?: number, bottom?: number }} covered - Pixels the open list covers
+     */
+    function fitToLocations(map, locationKeys, { left = 0, bottom = 0 } = {}) {
+        const points = locationKeys.map(Utils.parseLocationKey).filter(Boolean);
+        if (!points.length) return;
+        const lats = points.map(p => p.lat), lngs = points.map(p => p.lng);
+        const { offsetX, offsetY } = getTileBufferOffset();
+        const { filterPanelHeight } = getFilterPanelDimensions();
+        const MARGIN = 40;
+        map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
+            padding: { top: offsetY + filterPanelHeight + MARGIN, right: offsetX + MARGIN,
+                bottom: offsetY + bottom + MARGIN, left: offsetX + left + MARGIN },
+            maxZoom: 14,
+            duration: 800
+        });
+    }
+
     // ========================================
     // VIEWPORT BOUNDS CALCULATION
     // ========================================
@@ -546,6 +567,8 @@ const ViewportManager = (() => {
 
         // Combined update
         updateViewportCalculations,
+
+        fitToLocations,
 
         // Popup positioning
         calculatePopupPanOffset,

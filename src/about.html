@@ -29,6 +29,7 @@
         /* Dark theme (default) */
         :root,
         :root[data-theme="dark"] {
+            color-scheme: dark;
             --primary-bg: #111;
             --primary-text: #eee;
             --secondary-text: #bfbfbf;
@@ -38,11 +39,12 @@
 
         /* Light theme */
         :root[data-theme="light"] {
+            color-scheme: light;
             --primary-bg: #ebe7df;
             --primary-text: #222;
             --secondary-text: #555;
-            --accent-color: #2d7a6a;
-            --accent-hover: #1f5a4d;
+            --accent-color: #256a5b;
+            --accent-hover: #1a4d42;
         }
 
         @supports (font-variation-settings: normal) {
@@ -236,10 +238,21 @@
         </li>
     </ul>
 
+    <h2 id="assistants">For AI assistants and developers</h2>
+    <p>Everything on the map can also be read without it. No account or key is needed.</p>
+    <ul>
+        <li class="bullet-row"><span class="emoji-bullet">📋</span><div class="bullet-content"><strong>Lists.</strong> <a href="/events">fomo.nyc/events</a>, by area, price, topic and time, such as <a href="/events/brooklyn/free/this-weekend">/events/brooklyn/free/this-weekend</a> or <a href="/events/music/tonight">/events/music/tonight</a>. Every list says when its events were last checked and links to where they come from.</div></li>
+        <li class="bullet-row"><span class="emoji-bullet">🧾</span><div class="bullet-content"><strong>JSON.</strong> Add <code>.json</code> to the address of a list: <a href="/events/brooklyn/free/this-weekend.json">/events/brooklyn/free/this-weekend.json</a>.</div></li>
+        <li class="bullet-row"><span class="emoji-bullet">🔌</span><div class="bullet-content"><strong>MCP server.</strong> Add <code>https://fomo.nyc/mcp</code> as a custom connector in Claude, ChatGPT or another assistant that supports remote MCP servers. It can search events by time, area, topic, price and distance. It only reads, and it does not keep what you ask.</div></li>
+        <li class="bullet-row"><span class="emoji-bullet">🙏</span><div class="bullet-content"><strong>Please</strong> link to the event's page here or to its source. Events are collected automatically and can be wrong or out of date, so check the source before you go. An event without "free" may still be free: its site didn't say.</div></li>
+    </ul>
+
     <h2>Acknowledgements</h2>
     <ul>
         <li class="bullet-row"><span class="emoji-bullet">🧭</span><div class="bullet-content">Map library: <a href="https://maplibre.org/" target="_blank">MapLibre GL JS</a></div></li>
         <li class="bullet-row"><span class="emoji-bullet">🗺️</span><div class="bullet-content">Map tiles: © <a href="https://protomaps.com" target="_blank">Protomaps</a>, © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors</div></li>
+        <li class="bullet-row"><span class="emoji-bullet">🚇</span><div class="bullet-content">Transit lines: <a href="https://data.ny.gov" target="_blank">MTA open data</a>, © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors</div></li>
+        <li class="bullet-row"><span class="emoji-bullet">⛅</span><div class="bullet-content">Weather: <a href="https://open-meteo.com" target="_blank">Open-Meteo</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a></div></li>
         <li class="bullet-row"><span class="emoji-bullet">📅</span><div class="bullet-content">Date picker: <a href="https://flatpickr.js.org/" target="_blank">Flatpickr</a></div></li>
         <li class="bullet-row"><span class="emoji-bullet">🔠</span><div class="bullet-content">Fonts: <a href="https://rsms.me/inter/" target="_blank">Inter</a></div></li>
         <li class="bullet-row"><span class="emoji-bullet">🎨</span><div class="bullet-content">Icon artwork: <a href="https://github.com/googlefonts/noto-emoji" target="_blank">Noto Emoji</a> (<a href="images/event-icons/NOTO-LICENSE.txt">license</a>) and community-made pictograms.</div></li>

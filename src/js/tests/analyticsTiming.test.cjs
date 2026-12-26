@@ -64,3 +64,21 @@ test('hiding the page before the markers appear reports "left before markers" on
     h.hide();
     assert.deepEqual(h.timings().map(t => t.markersMs), [null]);
 });
+
+test('every action the page counts is one the server and the report know', () => {
+    const root = path.join(__dirname, '../../..');
+    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+    const server = new Set(read('src/api/analytics.php').match(/const ACTIONS = \[([^\]]*)\]/)[1].match(/[a-z0-9_]+/g));
+    const client = read('src/js/core/analytics.js');
+    const used = [...client.matchAll(/^\s*\['[^']+', '([a-z_]+)'\]/gm), ...client.matchAll(/\bcount\('([a-z_]+)'\)/g)].map(m => m[1]);
+    const folder = path.join(root, 'src/js');
+    for (const file of fs.readdirSync(folder, { recursive: true }).filter(f => f.endsWith('.js'))) {
+        used.push(...[...fs.readFileSync(path.join(folder, file), 'utf8').matchAll(/Analytics\.count\('([a-z_]+)'/g)].map(m => m[1]));
+    }
+    assert.ok(used.includes('filter_time') && used.includes('event_calendar') && used.includes('dot_tap'));
+    assert.deepEqual(used.filter(name => !server.has(name)), []);
+    const reportFile = path.join(root, 'scripts/analytics_report.py'); // not in every checkout
+    if (!fs.existsSync(reportFile)) return;
+    const report = fs.readFileSync(reportFile, 'utf8');
+    assert.deepEqual([...server].filter(name => !report.includes(`'${name}'`)), []);
+});

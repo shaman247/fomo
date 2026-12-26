@@ -111,7 +111,7 @@ async function loadTabData(tab, silent = false) {
         }
     } catch (error) {
         if (!silent) {
-            document.getElementById('toolbar').innerHTML = `<span class="error">Error: ${error.message}</span>`;
+            document.getElementById('toolbar').innerHTML = `<span class="error">Error: ${escapeHtml(error.message)}</span>`;
             document.querySelector('.table-wrap').innerHTML = '';
         }
     }
@@ -200,9 +200,8 @@ function renderTable(rows, columns, idField, nameField, hasMore = false, totalCo
     for (const row of rows) {
         const rowId = idField === 'tag' ? row.tag : row[idField];
         const rowName = (row[nameField] || '').toLowerCase();
-        const escapedId = escapeHtml(String(rowId)).replace(/'/g, "\\'");
 
-        html += `<tr data-id="${escapeHtml(String(rowId))}" data-name="${escapeHtml(rowName)}" onclick="selectRow('${escapedId}')">`;
+        html += `<tr data-id="${escapeHtml(String(rowId))}" data-name="${escapeHtml(rowName)}">`;
 
         for (const col of columns) {
             const style = col.maxWidth ? `max-width:${col.maxWidth}` : '';
@@ -225,6 +224,12 @@ function renderTable(rows, columns, idField, nameField, hasMore = false, totalCo
     }
 
     tableWrap.innerHTML = html;
+}
+
+// Link that opens a detail panel (the click handler is under USER INTERACTIONS). Names travel in
+// data attributes: inside an inline onclick, an apostrophe in a name ends the string.
+function detailLink(type, id, name, attributes) {
+    return `<a href="javascript:void(0)" data-detail-type="${type}" data-detail-id="${escapeHtml(id)}" data-detail-name="${escapeHtml(name)}" ${attributes}>${escapeHtml(name)}</a>`;
 }
 
 function renderValue(row, col) {
@@ -285,10 +290,7 @@ function renderValue(row, col) {
         case 'tags_linked': {
             if (!value) return '<span class="muted">-</span>';
             const tags = value.split(', ').slice(0, 3);
-            return tags.map(t => {
-                const escaped = escapeHtml(t).replace(/'/g, "\\'");
-                return `<a href="javascript:void(0)" onclick="event.stopPropagation();openDetail('tags', '${escaped}', '${escaped}')" class="tag" style="text-decoration:none;color:inherit">${escapeHtml(t)}</a>`;
-            }).join('');
+            return tags.map(t => detailLink('tags', t, t, 'class="tag" style="text-decoration:none;color:inherit"')).join('');
         }
 
         case 'tag_badge':
@@ -297,15 +299,13 @@ function renderValue(row, col) {
         case 'location_link': {
             const id = row[col.idKey];
             if (!id) return escapeHtml(String(value || ''));
-            const escaped = escapeHtml(String(value || '')).replace(/'/g, "\\'");
-            return `<a href="javascript:void(0)" onclick="event.stopPropagation();openDetail('locations', ${id}, '${escaped}')" class="entity-link">${escapeHtml(String(value || ''))}</a>`;
+            return detailLink('locations', id, value || '', 'class="entity-link"');
         }
 
         case 'website_link': {
             const id = row[col.idKey];
             if (!id) return escapeHtml(String(value || ''));
-            const escaped = escapeHtml(String(value || '')).replace(/'/g, "\\'");
-            return `<a href="javascript:void(0)" onclick="event.stopPropagation();openDetail('websites', ${id}, '${escaped}')" class="entity-link">${escapeHtml(String(value || ''))}</a>`;
+            return detailLink('websites', id, value || '', 'class="entity-link"');
         }
 
         case 'count_if_gt1':
@@ -492,9 +492,20 @@ function showMore() {
     renderTab(State.currentTab);
 }
 
-function selectRow(id) {
+document.addEventListener('click', e => {
+    const link = e.target.closest('[data-detail-type]');
+    if (link) {
+        openDetail(link.dataset.detailType, link.dataset.detailId, link.dataset.detailName);
+        return;
+    }
+    const row = e.target.closest('#data-table tr[data-id]');
+    if (row) selectRow(row);
+});
+
+function selectRow(tableRow) {
     document.querySelectorAll('tr.selected').forEach(tr => tr.classList.remove('selected'));
-    document.querySelector(`tr[data-id="${id}"]`)?.classList.add('selected');
+    tableRow.classList.add('selected');
+    const id = tableRow.dataset.id;
     State.selectedId = id;
 
     const meta = AdminData.meta[State.currentTab];
@@ -665,7 +676,7 @@ document.addEventListener('change', async e => {
         try {
             const response = await fetch('api.php', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'X-Fomo-Admin': '1' },
                 body: JSON.stringify({
                     action: 'toggle_suppressed',
                     event_id: eventId,

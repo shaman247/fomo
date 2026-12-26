@@ -1,44 +1,90 @@
 /*
  * ============================================================================
- * Filter Panel and Controls
+ * Top Bar and Headline
  * ============================================================================
  *
- * The left sidebar containing:
- * - Logo and dropdown menu
- * - Search inputs (omni-search, date picker)
- * - Tag filters with multiple states
- * - Results display and organization
- * - Flatpickr calendar styling
+ * What lies over the top of the map:
+ * - The bar: logo, search, then a block for each filter, each on its own paper
+ * - The headline under it: what the map shows, in words that open the filters,
+ *   with the number of events and the weather (js/ui/headline.js)
  *
- * Mobile behavior: Full-width collapsible panel at top of screen
+ * On phones the bar has the logo, search and one button for all the filters. What
+ * drops down from any of them is in menus.css, the list of events in event-list.css.
  */
 
+:root {
+    --bar-height: 36px;     /* everything in the bar, and the width of the logo */
+}
+
+@media (max-width: 768px) {
+    :root {
+        --bar-height: 42px;
+    }
+}
+
+/* === Each Filter's Paper === */
+/* The same in its button, its menu and its row in the phone's list of filters */
+:is(#date-picker, .flatpickr-calendar, [data-kind="date"]) { --paper: var(--paper-participatory); }
+:is(#time-selector-button, #time-selector-panel, [data-kind="time"]) { --paper: var(--paper-performance); }
+:is(#format-selector-button, #format-selector-panel, [data-kind="format"]) { --paper: var(--paper-social); }
+:is(#neighborhood-selector-button, #neighborhood-selector-panel, [data-kind="neighborhood"]) { --paper: var(--paper-browsable); }
+:is(#tag-selector-button, #tag-selector-panel, [data-kind="tag"]) { --paper: var(--paper-outing); }
+:is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"]) { --paper: var(--paper-gathering); }
+:is(#logo-container, #omni-search-input) { --paper: var(--paper-other); }
+
+/* === The Bar === */
+/* It has no ground of its own: the map and the open list show through it */
 #filter-panel {
     position: fixed;
     top: 0;
     left: 0;
-    width: min(600px, max(420px, 40%));
-
-    padding: 31px 31px 31px 42px;
-    background-color: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(3px);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-modal);
-    box-sizing: border-box;
-    margin-top: 12px;
-    margin-left: 12px;
-
-    padding: 12px 6px;
+    right: 0;
+    z-index: var(--z-panel);
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 24px);
-    height: calc(100dvh - 24px);
-    height: calc(var(--app-height, 100dvh) - 24px);
-    overflow: hidden;
     box-sizing: border-box;
-    z-index: var(--z-panel);
+    /* Apps and phones with a notch: below the status bar */
+    padding: max(8px, var(--safe-area-top, env(safe-area-inset-top, 0px))) 8px 0;
 }
 
+#filter-panel > * {
+    min-width: 0;
+    transition: opacity 0.15s ease-out;
+}
+
+#filter-container > div:first-child {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--bar-height);
+}
+
+#logo-container, #omni-search-input, #date-picker, .selector-button, #clear-filters-btn, .filters-button {
+    box-sizing: border-box;
+    height: var(--bar-height);
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 620;
+    letter-spacing: -0.03em;
+    line-height: 1.2;
+}
+
+#logo-container:hover, #date-picker:hover, .selector-button:hover,
+.selector-button[aria-expanded="true"] {
+    background: color-mix(in oklab, var(--paper), white 32%);
+}
+
+#logo-container:focus-visible, #omni-search-input:focus-visible, #date-picker:focus-visible,
+.selector-button:focus-visible, #clear-filters-btn:focus-visible, .filters-button:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
+/* === Logo === */
 #logo-menu-wrapper {
     position: relative;
     flex-shrink: 0;
@@ -49,330 +95,21 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-top: 0px;
-    /* Pill treatment matching the search bar / date picker: same bg/border/
-       radius, and padding + logo height chosen so the pill height matches the
-       inputs' (6px pad + 1.2 × 1.08em line ≈ 35px). Horizontal padding is
-       asymmetric on purpose: the torch's vertical shaft sits at ~46% of the
-       image width (the flame flares right), so extra left padding nudges the
-       image halfway toward having the shaft axis on the pill's centerline. */
-    padding: 3px 9.1px 3px 9.7px;
-    background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-pill);
+    width: var(--bar-height);
+    padding: 0;
     cursor: pointer;
-}
-
-#logo-container:hover {
-    background-color: var(--tertiary-bg);
-    border-color: var(--tertiary-hover-bg);
 }
 
 #logo {
-    height: 27px;
     display: block;
+    height: calc(var(--bar-height) - 8px);
     pointer-events: none;
 }
 
-#logo-menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    margin-top: 6px;
-    min-width: 180px;
-    z-index: var(--z-panel-menu);
-    overflow: hidden;
-}
-
-#logo-menu,
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) {
-    /* Same surface treatment as the logo / search / date picker pills */
-    background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-pill);
-    box-shadow: var(--popup-shadow);
-}
-
-#logo-menu.logo-menu-hidden {
-    display: none;
-}
-
-/* Items match the search/date inputs' typography (size, secondary color,
-   tight tracking) and brighten to primary text on hover like the chips. */
-#logo-menu a,
-#logo-menu button,
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) label {
-    display: block;
-    width: 100%;
-    padding: 8px 14px;
-    text-decoration: none;
-    color: var(--secondary-text);
-    background: none;
-    border: none;
-    text-align: left;
-    font-family: var(--font-display);
-    font-weight: 400;
-    font-size: 1.08em;
-    letter-spacing: -0.03em;
-    line-height: 1.2;
-    cursor: pointer;
-    transition: background-color 0.2s ease;
-}
-
-#logo-menu a:hover,
-#logo-menu button:hover,
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) label:hover {
-    background-color: var(--tertiary-bg);
-    color: var(--primary-text);
-}
-
-#logo-menu a:focus-visible,
-#logo-menu button:focus-visible {
-    background-color: var(--tertiary-bg);
-    color: var(--primary-text);
-    outline: 2px solid var(--accent-color);
-    outline-offset: -2px;
-}
-
-#filter-panel > * {
-    transition: opacity 0.15s ease-out;
-    min-width: 0;
-}
-
-#filter-panel.sections-hidden {
-    height: auto;
-}
-
-#filter-panel.collapsed {
-    width: 0;
-    padding: 0;
-    overflow: hidden;
-}
-
-#filter-panel.collapsed > * {
-    opacity: 0;
-}
-
-.panel-header h2 {
-    font-family: var(--font-display);
-    color: var(--accent-color);
-    margin-top: 0;
-    text-align: center;
-    font-weight: 500;
-    font-size: 2.16em;
-}
-
-.filter-group {
-    margin-bottom: 2px;
-    flex-shrink: 0;
-}
-
-#tag-search-filter,
+/* === Search === */
 #omni-search-filter {
-    flex-grow: 1; /* Allow omnibar to take available space */
-}
-
-.filter-group label {
-    font-family: var(--font-family);
-    font-weight: 500;
-    display: block;
-    margin-bottom: 10px;
-    color: var(--secondary-text);
-    font-size: 1.14em;
-}
-
-#filter-container {
-    display: flex;
-    flex-direction: column;
-    padding-left: 0;
-    padding-right: 0;
-    margin-bottom: 2px;
-    gap: 3px;
-    flex-shrink: 0;
-}
-
-#filter-container > div:first-child {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-}
-
-/* Inside the controls row the .filter-group margin would skew vertical
-   centering (the row centers margin boxes); spacing there comes from the
-   flex gap instead. */
-#filter-container > div:first-child .filter-group {
-    margin-bottom: 0;
-}
-
-/* Chip bar: selected tags + top unselected curated tags */
-
-#date-filter-container {
-    display: flex;
-    justify-content: flex-start;
-    margin-bottom: 0;
-}
-
-.date-picker-container {
-    position: relative;
-}
-
-#tags-wrapper {
-    position: relative;
-    flex-grow: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    overflow: hidden;
-}
-
-.search-results-section {
-    display: flex;
-    height: auto;
-    flex-wrap: wrap;
-    gap: 5px;
-    background-color: transparent;
-    flex-shrink: 0;
-    border: 0px solid var(--border-color);
-    border-radius: var(--radius-card);
-    padding: 2px;
-    margin-bottom: 14px;
-}
-
-.results-list {
-    padding: 7px;
-}
-
-/* === Desktop event list view (shown in the left sheet when the search box is
-   empty). Reuses .popup-event-card* styles from popups.css. === */
-.list-view-scroll {
-    display: flex;
-    flex-direction: column;
-    /* Match the popup's text rhythm (.maplibre-popup-content) */
-    line-height: 1.1;
-}
-
-/* No separator lines between events. */
-.list-view-scroll .popup-event-card {
-    padding: 8px 6px;
-    border-radius: var(--radius-btn-lg);
-}
-
-.list-view-scroll .popup-event-card:hover {
-    background-color: var(--tertiary-bg);
-}
-
-/* Expanded-popup-style colors, matching the popup's expanded event card
-   exactly: full vivid accent for the title, primary text for the description
-   preview, and the popup's compact 1.1 text rhythm. */
-.list-view-scroll .popup-event-card-name {
-    color: var(--popup-accent-vivid, var(--summary-open));
-    /* One line per title; long names ellipsize */
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    /* Smaller than the popup's 1em title */
-    font-size: 0.85em;
-}
-
-/* Emoji shrinks with the title (popup's 1.3em × 0.8) and sits on the title's
-   baseline instead of the popup's top alignment. */
-.list-view-scroll .popup-event-card-header {
-    align-items: baseline;
-}
-
-.list-view-scroll .popup-event-emoji {
-    font-size: 1.04em;
-}
-
-.list-view-scroll .popup-event-card:hover .popup-event-card-name {
-    color: var(--popup-accent-vivid-hover, var(--summary-open-hover));
-}
-
-.list-view-scroll .popup-event-card-preview {
-    color: var(--primary-text);
-    font-size: 0.8em;
-    line-height: 1.1;
-    margin-top: 2px;
-}
-
-/* Keep popups.css's hover rule (which dims the preview back to
-   secondary-text) from overriding the brighter list styling. */
-.list-view-scroll .popup-event-card:hover .popup-event-card-preview {
-    color: var(--primary-text);
-}
-
-.list-view-footer {
-    text-align: center;
-    font-size: 0.8em;
-    color: var(--secondary-text);
-    padding: 10px 4px 4px;
-}
-
-.calendar-icon,
-.location-icon,
-.search-icon {
-    position: absolute;
-    left: 6px;
-    top: 50%;
-    transform: translateY(-50%);
-    pointer-events: none;
-    color: var(--accent-color);
-}
-
-.date-picker-container:hover .calendar-icon,
-.geotag-picker-container:hover .location-icon,
-.search-input-container:hover .search-icon {
-    color: var(--accent-hover);
-}
-
-#date-picker-sizer {
-    position: absolute;
-    visibility: hidden;
-    height: auto;
-    width: auto;
-    white-space: nowrap;
-    font-family: var(--font-family);
-    font-size: 1.08em;
-    letter-spacing: -0.03em;
-    padding-left: 27px;
-    padding-right: 12px;
-}
-
-#date-picker,
-#geotag-search-input,
-#omni-search-input {
-    padding: 6px 12px 6px 27px;
-    background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(8px);
-    border: 1px solid var(--border-color);
-    color: var(--secondary-text);
-    border-radius: var(--radius-pill);
-    box-sizing: border-box;
-    font-family: var(--font-family);
-    font-size: 1.08em;
-    margin-bottom: 0;
-    text-align: left;
-    line-height: 1.2;
-    letter-spacing: -0.03em;
-}
-
-#date-picker {
-    cursor: pointer;
-}
-
-#omni-search-input {
-    cursor: text;
     flex: 1;
-    min-width: 48px; /* Ensure icon is always visible (43px padding + 5px) */
-}
-
-#omni-search-filter {
-    min-width: 0; /* Allow the search filter group to shrink */
-    flex: 1; /* Allow it to grow and shrink */
+    min-width: 0;
 }
 
 .search-input-container {
@@ -381,438 +118,404 @@
     position: relative;
 }
 
-#date-filter-container {
-    flex-shrink: 0; /* Prevent date picker from shrinking */
+#omni-search-input {
+    flex: 1;
+    min-width: 48px;    /* the icon is always visible */
+    padding: 4px 10px 4px 27px;
+    font-size: 15.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: text;
 }
 
-/* === Flatpickr Calendar Styling === */
-/* Third-party date picker component - customized to match app theme */
-.flatpickr-calendar {
-    background: var(--secondary-bg);
-    border-radius: var(--radius-xs);
-    box-shadow: var(--popup-shadow);
-    border: 0;
-    color: var(--primary-text);
-    font-size: 1.1em;
+#omni-search-input::placeholder {
+    color: rgba(20, 19, 16, .74);
+    opacity: 1;
 }
 
-/* Anchor the absolutely-positioned prev/next arrows to the month header row,
-   not the calendar top — otherwise they overlap the injected presets row. */
-.flatpickr-months {
-    position: relative;
-}
-
-.flatpickr-months .flatpickr-month {
-    color: var(--accent-color);
-    fill: var(--accent-color);
-}
-
-.flatpickr-months .flatpickr-prev-month svg,
-.flatpickr-months .flatpickr-next-month svg {
-    fill: var(--accent-color);
-}
-
-.flatpickr-months .flatpickr-prev-month:hover svg,
-.flatpickr-months .flatpickr-next-month:hover svg {
-    fill: var(--accent-hover);
-}
-
-span.flatpickr-day {
-    color: var(--primary-text);
-}
-
-span.flatpickr-day.flatpickr-disabled,
-span.flatpickr-day.prevMonthDay {
-    color: var(--secondary-text);
-    opacity: 0.5;
-}
-span.flatpickr-day.nextMonthDay {
-    color: var(--secondary-text);
-    opacity: 0.8;
-}
-
-span.flatpickr-day:hover,
-span.flatpickr-day.prevMonthDay:hover,
-span.flatpickr-day.nextMonthDay:hover {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-    color: var(--calendar-day-hover-text);
-}
-
-span.flatpickr-day.selected,
-span.flatpickr-day.startRange,
-span.flatpickr-day.endRange {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-    color: var(--calendar-day-selected-text);
-}
-
-/* Higher-specificity flatpickr defaults (selected/range while hovered,
-   focused, also inRange, or on a prev/next-month edge) otherwise leak
-   flatpickr's default blue (#569ff7). Match its specificity with var(). */
-span.flatpickr-day.selected:hover,
-span.flatpickr-day.selected:focus,
-span.flatpickr-day.startRange:hover,
-span.flatpickr-day.startRange:focus,
-span.flatpickr-day.endRange:hover,
-span.flatpickr-day.endRange:focus,
-span.flatpickr-day.selected.prevMonthDay,
-span.flatpickr-day.selected.nextMonthDay,
-span.flatpickr-day.startRange.prevMonthDay,
-span.flatpickr-day.startRange.nextMonthDay,
-span.flatpickr-day.endRange.prevMonthDay,
-span.flatpickr-day.endRange.nextMonthDay,
-span.flatpickr-day.startRange.inRange,
-span.flatpickr-day.endRange.inRange {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-    color: var(--calendar-day-selected-text);
-}
-
-/* Connector shadow between adjacent start/end range days */
-span.flatpickr-day.selected.startRange + .endRange:not(:nth-child(7n+1)),
-span.flatpickr-day.startRange.startRange + .endRange:not(:nth-child(7n+1)),
-span.flatpickr-day.endRange.startRange + .endRange:not(:nth-child(7n+1)) {
-    box-shadow: -10px 0 0 var(--accent-color);
-}
-
-span.flatpickr-day.inRange,
-span.flatpickr-day.prevMonthDay.inRange,
-span.flatpickr-day.nextMonthDay.inRange {
-    background: var(--tertiary-bg);
-    border-color: var(--tertiary-bg);
-    box-shadow: -5px 0 0 var(--tertiary-bg), 5px 0 0 var(--tertiary-bg);
-}
-
-span.flatpickr-day.today {
-    border-color: var(--accent-hover);
-}
-
-span.flatpickr-day.today:hover {
-    background: var(--accent-color);
-    color: var(--calendar-day-today-hover-text);
-}
-
-.flatpickr-current-month input.cur-year,
-.flatpickr-current-month input.cur-year[disabled],
-.flatpickr-current-month span.cur-month {
-    color: var(--accent-color);
+.calendar-icon,
+.search-icon {
+    position: absolute;
+    left: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--ink);
     pointer-events: none;
 }
 
-.numInputWrapper span.arrowUp,
-.numInputWrapper span.arrowDown {
-    display: none;
+/* === Date === */
+#date-filter-container {
+    flex-shrink: 0;
 }
 
-span.flatpickr-weekday {
-    color: var(--accent-color);
-    font-weight: bold;
+.date-picker-container {
+    position: relative;
 }
 
-/* === Compact layout === */
-/* Trim flatpickr's generous default whitespace without changing font size.
-   Defaults: 307.875px grid, 39px-tall day cells, 28px weekday + 34px month
-   header rows. Widths matched to 7×36px so cells leave no leftover gap. */
-.flatpickr-calendar,
-.flatpickr-days,
-.dayContainer {
-    width: 252px;
-    min-width: 252px;
-    max-width: 252px;
+/* The field is as wide as its text, which the second one is there to measure */
+#date-picker,
+#date-picker-sizer {
+    padding: 4px 6px 4px 26px;
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 620;
+    letter-spacing: -0.03em;
 }
 
-span.flatpickr-day {
-    height: 32px;
-    line-height: 32px;
-    max-width: 36px;
-}
-
-.flatpickr-weekdays {
-    height: 22px;
-}
-
-span.flatpickr-weekday {
-    height: 22px;
-    line-height: 22px;
-}
-
-.flatpickr-months .flatpickr-month,
-.flatpickr-months .flatpickr-prev-month,
-.flatpickr-months .flatpickr-next-month {
-    height: 30px;
-}
-
-.flatpickr-months .flatpickr-prev-month,
-.flatpickr-months .flatpickr-next-month {
-    padding: 7px 10px;
-}
-
-.flatpickr-current-month {
-    padding-top: 4px;
-}
-
-/* Date preset buttons above calendar */
-.flatpickr-presets {
-    display: flex;
-    gap: 6px;
-    padding: 8px 8px 4px;
-}
-
-.flatpickr-preset-btn {
-    flex: 1;
-    padding: 5px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-btn);
-    background: transparent;
-    color: var(--secondary-text);
-    font-family: var(--font-family);
-    font-size: 0.85em;
+#date-picker {
+    text-align: left;
     cursor: pointer;
-    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+#date-picker-sizer {
+    position: absolute;
+    visibility: hidden;
+    width: auto;
+    height: auto;
     white-space: nowrap;
 }
 
-.flatpickr-preset-btn:hover {
-    background: var(--tertiary-bg);
+/* === Filter Buttons === */
+.selector-controls,
+.selector-buttons {
+    display: contents;
+}
+
+.selector-button,
+#clear-filters-btn {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 3px;
+    max-width: 180px;
+    padding: 4px 9px;
+    cursor: pointer;
+}
+
+.selector-button span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* A filter that is on is printed the other way round */
+.selector-button.is-on {
+    background: var(--ink-block);
+    color: var(--paper);
+    box-shadow: inset 0 0 0 2px var(--paper);
+}
+
+.selector-button.is-on:is(:hover, [aria-expanded="true"]) {
+    background: color-mix(in oklab, var(--ink-block), white 12%);
+}
+
+/* Clears every filter but the dates; there only while one is on */
+#clear-filters-btn {
+    background: var(--menu-bg);
     color: var(--primary-text);
 }
 
-.flatpickr-preset-btn.active {
-    background: var(--accent-color);
-    border-color: var(--accent-color);
-    color: var(--calendar-day-selected-text);
+#clear-filters-btn:hover {
+    background: var(--tertiary-bg);
 }
 
-/* === Desktop Top Bar Layout === */
-/* On desktop, the panel is a dedicated full-width horizontal band across the
-   top of the screen. The band itself is fully transparent (no background, no
-   blur) — the controls carry their own backgrounds. The expanded left sheet
-   slides UNDER it (full height, sheet.css): the sheet surface shows through
-   beneath the logo / search / date picker, while the sheet's scrollable
-   content is padded down by --top-bar-height so text never overlaps the
-   controls. viewportManager accounts for the band's height when computing
-   the map's visible center. */
+#clear-filters-btn[hidden] {
+    display: none;
+}
+
+/* === The Headline === */
+/* Straight on the map or the list, with the outline that the map's own labels have.
+   The map leaves its place free: see "Room for the headline" in mapManager.js. */
+#headline {
+    box-sizing: border-box;
+    color: var(--primary-text);
+    font-family: var(--font-display);
+}
+
+.headline-title {
+    margin: 0;
+    font-size: 27px;
+    font-weight: 680;
+    letter-spacing: -.035em;
+    line-height: 1.06;
+    text-wrap: balance;
+}
+
+#headline[data-length="long"] .headline-title {
+    font-size: 23px;
+    letter-spacing: -.03em;
+}
+
+:is(.headline-title, .headline-word, .headline-join, .weather-degrees, .weather-name) {
+    -webkit-text-stroke: 4px var(--secondary-bg);
+    paint-order: stroke fill;
+}
+
+/* "in", "on": between the words */
+.headline-join {
+    opacity: .8;
+    font-weight: 480;
+    letter-spacing: -.03em;
+}
+
+/* A word opens the filter it comes from */
+.headline-word {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    text-wrap: balance;
+    text-decoration: underline transparent 2px;
+    text-underline-offset: 4px;
+    cursor: pointer;
+    transition: text-decoration-color .15s ease;
+}
+
+.headline-word:is(:hover, [aria-expanded="true"]) {
+    text-decoration-color: currentColor;
+}
+
+:is(.headline-word, .headline-count):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+.headline-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 12px;
+    margin: 6px 0 0;
+    font-size: 13.5px;
+    font-weight: 520;
+    letter-spacing: -.01em;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+}
+
+/* js/ui/weather.js */
+#weather {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+#weather[hidden] {
+    display: none;
+}
+
+.weather-degrees {
+    font-weight: 700;
+}
+
+.weather-icon {
+    display: inline-flex;
+    font-size: 19px;
+    line-height: 1;
+}
+
+/* The cloud and the fog are nearly white */
+[data-theme="light"] .weather-icon {
+    filter: drop-shadow(0 0 1px rgba(0, 0, 0, .6));
+}
+
+/* How many events. Closed, it is the button that opens the list. */
+.headline-count {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: inherit;
+    cursor: pointer;
+}
+
+.headline-count:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.headline-count[aria-expanded="false"] {
+    margin-left: -2px;
+    padding: 5px 9px;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+}
+
+.headline-count[aria-expanded="false"]:hover {
+    background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
+    text-decoration: none;
+}
+
+.headline-count[aria-expanded="false"]::after {
+    content: ' ▸';
+    content: ' ▸' / '';
+}
+
+/* One button for all the filters, on phones only */
+.filters-button {
+    display: none;
+}
+
+/* === Desktop === */
 @media (min-width: 769px) {
-    #filter-panel {
-        width: auto;
-        right: 0;
-        height: auto;
-        overflow: visible;
-        padding: 2px 8px;
-        /* iPad app: the WebView is edge-to-edge under the status bar — pad the
-           top bar down by the safe-area inset (0 in desktop browsers). */
-        padding-top: max(2px, var(--safe-area-top, env(safe-area-inset-top, 0px)));
-        margin: 0;
-        /* Fully transparent — controls get their own bg */
-        background-color: transparent;
-        backdrop-filter: none;
-        border: none;
-        border-radius: 0;
+    :root {
+        --headline-top: calc(var(--top-bar-height) + 6px);
     }
 
-    /* Neutralize tags-collapsed on desktop — top bar is always visible */
-    #filter-panel.tags-collapsed {
-        width: auto;
-        height: auto;
-        padding: 2px 8px;
-        padding-top: max(2px, var(--safe-area-top, env(safe-area-inset-top, 0px)));
-        overflow: visible;
+    /* Search is as wide as the list below it, so the filters begin where the list ends */
+    #omni-search-filter {
+        flex: none;
+        width: calc(var(--sheet-width) - 16px - var(--bar-height) - 6px);
     }
 
-    #filter-panel.tags-collapsed > * {
-        opacity: 1;
+    #date-filter-container {
+        margin-left: 10px;
     }
 
-    /* Filter controls in a single horizontal row, midlines aligned with the
-       chip bar (which is the tallest item, sized for chip shadows). */
-    #filter-container {
-        flex-direction: row;
-        align-items: center;
-        gap: 14px;
-        margin-bottom: 0;
-        padding: 0;
+    #headline {
+        position: fixed;
+        top: var(--headline-top);
+        left: 8px;
+        z-index: calc(var(--z-sheet) + 2);
+        width: calc(var(--sheet-width) - 16px);
+        padding: 5px 4px 6px 2px;
     }
 
-    /* Logo + search + date picker: aligned with the left sheet docked below.
-       The band's content sits 8px in from the viewport edge (panel padding);
-       the group ends 8px short of the sheet's right edge so the date picker
-       keeps a matching right inset. The search input (flex: 1) absorbs the
-       slack. */
-    #filter-container > div:first-child {
-        flex-shrink: 0;
-        gap: 6px;
-        width: calc(var(--sheet-width, 420px) - 16px);
-        box-sizing: border-box;
+    /* A tall popup covers it, unless the list is open */
+    :root:has(.maplibregl-popup):has(#sheet.sheet-collapsed) #headline {
+        z-index: calc(var(--z-popup) - 1);
     }
-
-    /* Controls: smaller to match chip bar height on desktop */
-    #date-picker,
-    #omni-search-input {
-        padding: 4px 10px 4px 24px;
-        font-size: 0.95em;
-    }
-
-    /* Logo pill matches the desktop inputs' height
-       (4px pad + 1.2 × 0.95em line ≈ 28px); asymmetric horizontal padding
-       half-centers the torch's shaft axis (see base rule). */
-    #logo-container {
-        padding: 3px 8.2px 3px 8.7px;
-    }
-
-    #logo {
-        height: 20px;
-    }
-
-    #date-picker-sizer {
-        font-size: 0.95em;
-        padding-left: 24px;
-        padding-right: 10px;
-    }
-
-    /* Menu items track the desktop top bar's smaller control size */
-    #logo-menu a,
-    #logo-menu button,
-    :is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) label {
-        padding: 7px 12px;
-        font-size: 0.95em;
-    }
-
-
-
-    /* The results live in the sheet (see sheet.css), which hosts #tags-wrapper /
-       #results-container — left-docked on desktop, bottom-docked on mobile. */
 }
 
-/* === Mobile Responsive Styles === */
-/* On mobile, the panel becomes a full-width collapsible header (85% of desktop sizes) */
+/* Where the window has no room for all the filters, their row scrolls sideways */
+@media (min-width: 769px) and (max-width: 1240px) {
+    #omni-search-filter {
+        flex: 0 1 calc(var(--sheet-width) - 16px - var(--bar-height) - 6px);
+        min-width: 150px;
+    }
+
+    .selector-controls {
+        display: flex;
+        flex: 0 1 auto;
+        min-width: 0;
+        gap: 6px;
+    }
+
+    .selector-buttons {
+        display: flex;
+        min-width: 0;
+        gap: 6px;
+        /* Room for the focus ring, which the scroll area would cut off */
+        padding: 4px;
+        margin: -4px;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .selector-buttons::-webkit-scrollbar {
+        display: none;
+    }
+}
+
+/* === Phones === */
 @media (max-width: 768px) {
     #filter-panel {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: auto;
-        overflow: visible;
-        margin: 0;
-        padding: 4px 6px;
-        /* Safe area padding for devices with notches/status bars */
-        padding-top: max(4px, var(--safe-area-top, env(safe-area-inset-top, 0px)));
-        display: flex;
-        flex-direction: column;
-        z-index: var(--z-panel);
-        /* Match desktop: transparent bg — controls get their own bg */
-        background-color: transparent;
-        backdrop-filter: none;
-        border: none;
-        border-radius: 0;
+        padding: max(6px, var(--safe-area-top, env(safe-area-inset-top, 0px))) 6px 0;
     }
 
-    /* Fallback for Android app if CSS variables aren't injected */
+    /* Fallback for the Android app if it does not say how high its status bar is */
     .fomo-android-app #filter-panel {
-        padding-top: max(4px, var(--safe-area-top, 36px));
+        padding-top: max(6px, var(--safe-area-top, 36px));
     }
 
     #logo-menu-wrapper {
         position: static;
     }
 
-    #logo-menu {
-        position: fixed;
-        top: auto;
-        left: 2px;
-        margin-top: 0;
+    /* The list of filters has their menus and says what they are set to. The fields stay
+       in the page, out of sight, because the menus read and set them. */
+    :is(#date-filter-container, .selector-controls) {
+        display: block;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        visibility: hidden;
     }
 
+    .filters-button {
+        --paper: var(--paper-participatory);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 11px;
+        font-size: 16px;
+        letter-spacing: -.02em;
+        cursor: pointer;
+    }
 
+    .filters-button-count:not(:empty) {
+        min-width: 19px;
+        padding: 2px 0;
+        border-radius: 10px;
+        background: var(--ink-block);
+        color: var(--paper);
+        font-size: 13px;
+        text-align: center;
+    }
 
+    /* The headline is the last line of the bar, and the only one about the filters */
+    #headline {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 6px;
+        padding: 3px 4px 4px 2px;
+    }
 
+    #headline[data-length="medium"] .headline-title {
+        font-size: 24px;
+    }
+
+    #headline[data-length="long"] .headline-title {
+        font-size: 20px;
+    }
+
+    /* Nothing else shows that these can be pressed */
+    .headline-word {
+        text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+        text-decoration-thickness: 1.5px;
+    }
+
+    .headline-word[aria-expanded="true"] {
+        text-decoration-color: currentColor;
+        text-decoration-thickness: 2.5px;
+    }
+
+    /* The sheet has the number of events */
+    .headline-note {
+        flex-shrink: 0;
+        margin-top: 3px;
+        font-size: 16px;
+    }
+
+    :is(.headline-count, .weather-name) {
+        display: none;
+    }
 }
 
-/* Independent event-format control. Native popover escapes the panel's clipping. */
-:is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button) {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    gap: 3px;
-    max-width: 180px;
-    padding: 6px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-pill);
-    background: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    color: var(--secondary-text);
-    font: inherit;
-    font-size: 1.08em;
-    line-height: 1.2;
-    letter-spacing: -0.03em;
-    cursor: pointer;
+@media (max-width: 340px) {
+    #omni-search-input {
+        padding-right: 4px;
+        font-size: 15px;
+    }
 }
-:is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button) span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button):hover, :is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button)[aria-expanded="true"] { color: var(--primary-text); }
-:is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button):focus-visible, :is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) :focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) {
-    position: fixed;
-    inset: auto;
-    margin: 0;
-    box-sizing: border-box;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-    padding: 0;
-    color: var(--secondary-text);
-    font-family: var(--font-display);
-}
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel)::-webkit-scrollbar { display: none; }
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) label { display: flex; align-items: center; gap: 9px; box-sizing: border-box; padding-top: 5px; padding-bottom: 5px; }
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) input { width: 17px; height: 17px; margin: 0; flex-shrink: 0; accent-color: var(--accent-color); }
-.format-selector-group-heading { display: flex; align-items: stretch; }
-.format-selector-group-heading label { flex: 1; }
-.format-selector-children { padding-left: 26px; }
-.format-selector-disclosure { display: flex; align-items: center; justify-content: center; width: 40px; flex-shrink: 0; padding: 0; border: 0; background: none; color: var(--secondary-text); font: inherit; font-size: 1.5em; cursor: pointer; }
-.format-selector-disclosure:hover { background: var(--tertiary-bg); color: var(--primary-text); }
-:is(#format-selector-panel, #neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) .format-selector-disclosure:focus-visible { outline-offset: -2px; }
-.format-selector-disclosure span { display: block; }
-.format-selector-disclosure[aria-expanded="true"] span { transform: rotate(90deg); }
-@media (min-width: 769px) {
-    :is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button) { font-size: .95em; padding: 4px 9px; }
-    #filter-container > div:first-child { width: auto; min-width: calc(var(--sheet-width, 420px) - 16px); }
-    #omni-search-filter { min-width: 120px; }
-}
-@media (max-width: 768px) {
-    #filter-container > div:first-child { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
-    #omni-search-filter { grid-column: 2; min-width: 0; }
-    #date-filter-container { grid-column: 3; justify-self: end; }
-    :is(#format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button) { min-width: 0; max-width: 100%; justify-self: end; font-size: 1em; padding-inline: 8px; }
-}
-
-/* Neighborhood navigation uses the existing selector's typography and colors. */
-:is(#neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) .neighborhood-search {
-    box-sizing: border-box;
-    width: 100%;
-    height: auto;
-    margin: 0 0 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    background: var(--secondary-bg);
-    color: var(--primary-text);
-    font: inherit;
-}
-.neighborhood-empty-message, .selector-empty-message { margin: 8px; color: var(--secondary-text); font-size: .9em; }
-:is(#neighborhood-selector-panel, #tag-selector-panel, #venue-selector-panel) .format-selector-children { padding-left: 16px; }
-
-:is(#tag-selector-panel, #venue-selector-panel) label { min-width: 0; overflow-wrap: anywhere; }
-:is(#tag-selector-panel, #venue-selector-panel) .tag-selector-active { border-bottom: 1px solid var(--border-color); padding-block: 4px; }
-:is(#tag-selector-panel, #venue-selector-panel) .tag-selector-state { margin-left: auto; font-size: .8em; color: var(--secondary-text); }
-@media (max-width: 768px) {
-    #format-selector-button, #neighborhood-selector-button, #tag-selector-button, #venue-selector-button { justify-self: stretch; justify-content: center; }
-}
-
-.selector-controls { display: contents; }
-@media (max-width: 768px) {
-    .selector-controls { display: grid; grid-column: 1 / 4; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-}
-
-/* BL97: browsers without the Popover API (iOS 16 WebKit) — PopoverSupport toggles this class. */
-html.no-popover [popover]:not(.popover-fallback-open) { display: none; }
-html.no-popover [popover].popover-fallback-open { display: block; z-index: 10000; }

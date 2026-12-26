@@ -12,7 +12,7 @@
  * - Event/location/tag data (data/*.json) is deliberately PASSED THROUGH
  *   untouched — the page manages those in IndexedDB (js/data/dataCache.js)
  *   because it must know whether it rendered from cache and must receive
- *   fresh bytes to merge (script.js _backgroundRefresh).
+ *   fresh bytes to merge (js/data/dataLoader.js backgroundRefresh).
  * - Map style JSONs are the exception: MapLibre fetches them itself, so they
  *   are precached + stale-while-revalidated here.
  *
@@ -34,13 +34,15 @@ const PRECACHE_REVALIDATE = __PRECACHE_REVALIDATE__;
 
 const PRECACHE = `precache-${SW_VERSION}`;
 const RUNTIME_STATIC = 'runtime-static-v1';
-const RUNTIME_STYLES = 'runtime-styles-v1';
+const RUNTIME_STYLES = 'runtime-styles-v2';
 const RUNTIME_TILES = 'runtime-tiles-v1';
 const CACHE_ALLOWLIST = [PRECACHE, RUNTIME_STATIC, RUNTIME_STYLES, RUNTIME_TILES];
 
 const TILE_ORIGIN = 'https://api.protomaps.com';
 // ~400 vector tiles ≈ 16–30 MB — covers a typical metro browsing footprint.
 const TILE_CACHE_MAX_ENTRIES = 400;
+// Event icons and other files loaded on demand, a few KB each.
+const STATIC_CACHE_MAX_ENTRIES = 600;
 // Refresh tiles older than this so basemap updates eventually propagate.
 const TILE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -80,6 +82,7 @@ self.addEventListener('activate', (event) => {
         await Promise.all(names
             .filter((name) => !CACHE_ALLOWLIST.includes(name))
             .map((name) => caches.delete(name)));
+        await pruneRuntimeStatic();
         await self.clients.claim();
     })());
 });
@@ -120,7 +123,7 @@ self.addEventListener('fetch', (event) => {
         // the background. Everything else under data/ (events/locations/tags
         // JSON) is owned by the page's IndexedDB layer — pass through.
         if (rel.startsWith('data/map-style-')) {
-            event.respondWith(staleWhileRevalidate(event, RUNTIME_STYLES, request, { ignoreSearch: true }));
+            event.respondWith(staleWhileRevalidate(event, RUNTIME_STYLES, request));
         }
         return;
     }
@@ -134,11 +137,13 @@ self.addEventListener('fetch', (event) => {
 });
 
 /**
- * Serve from cache, refreshing the cached copy in the background.
+ * Serve from cache, refreshing the cached copy in the background. The version
+ * query is part of the match: the refresh is stored under the new address, so a
+ * match without it would return the oldest map style for good.
  */
-async function staleWhileRevalidate(event, cacheName, request, matchOptions) {
+async function staleWhileRevalidate(event, cacheName, request) {
     const cache = await caches.open(cacheName);
-    const cached = await cache.match(request, matchOptions);
+    const cached = await cache.match(request);
     const refresh = fetch(request)
         .then((response) => {
             if (response && response.ok) cache.put(request, response.clone());
@@ -151,7 +156,9 @@ async function staleWhileRevalidate(event, cacheName, request, matchOptions) {
     }
     const response = await refresh;
     if (response) return response;
-    return Response.error();
+    // Offline: the precached map style, whatever version was asked for.
+    const precache = await caches.open(PRECACHE);
+    return await precache.match(request, { ignoreSearch: true }) || Response.error();
 }
 
 let tilePutCount = 0;
@@ -188,11 +195,24 @@ function isStale(response, maxAgeMs) {
  */
 function evictExcessTiles(cache) {
     if (++tilePutCount % 20 !== 0) return;
-    cache.keys().then((keys) => {
-        const excess = keys.length - TILE_CACHE_MAX_ENTRIES;
-        if (excess <= 0) return;
-        return Promise.all(keys.slice(0, excess).map((key) => cache.delete(key)));
-    }).catch(() => {});
+    trimCache(cache, TILE_CACHE_MAX_ENTRIES).catch(() => {});
+}
+
+async function trimCache(cache, maxEntries) {
+    const keys = await cache.keys();
+    await Promise.all(keys.slice(0, Math.max(0, keys.length - maxEntries)).map((key) => cache.delete(key)));
+}
+
+/**
+ * The first visit after a deploy still runs the previous service worker, which
+ * stores the new bundles (~760 KB) here. This one has them in its precache, and
+ * nobody asks for older ones again.
+ */
+async function pruneRuntimeStatic() {
+    const cache = await caches.open(RUNTIME_STATIC);
+    const bundles = (await cache.keys()).filter(({ url }) => /\/app\.[0-9a-f]{8}\.(js|css)$/.test(new URL(url).pathname));
+    await Promise.all(bundles.map((key) => cache.delete(key)));
+    await trimCache(cache, STATIC_CACHE_MAX_ENTRIES);
 }
 
 async function navigationNetworkFirst(request) {
@@ -203,6 +223,8 @@ async function navigationNetworkFirst(request) {
         // Exact page first (about.html), then the app shell.
         const cached = await cache.match(request, { ignoreSearch: true });
         if (cached) return cached;
+        // The shell's links are relative, so under /event/ or /events it has to open at its own address.
+        if (/^(events?|venue)(\/|$)/.test(new URL(request.url).pathname.slice(BASE_PATH.length))) return Response.redirect(BASE_PATH);
         const shell = await cache.match('index.html');
         if (shell) return shell;
         throw error;
@@ -210,20 +232,23 @@ async function navigationNetworkFirst(request) {
 }
 
 async function cacheFirstStatic(request) {
+    // The version query is part of the match: a page from after an upgrade must
+    // not get the previous vendor or font file from the previous precache.
     const precache = await caches.open(PRECACHE);
-    // ignoreSearch: the page requests vendor/maplibre-gl.js?v=… and
-    // data/map-style-*.json?v=… with version queries that must hit their
-    // precached entries regardless of how they were stored.
-    const precached = await precache.match(request, { ignoreSearch: true });
-    if (precached) return precached;
-
     const runtime = await caches.open(RUNTIME_STATIC);
-    const cached = await runtime.match(request);
+    const cached = await precache.match(request) || await runtime.match(request);
     if (cached) return cached;
 
-    const response = await fetch(request);
-    if (response && response.ok) {
-        runtime.put(request, response.clone()).catch(() => {});
+    try {
+        const response = await fetch(request);
+        if (response && response.ok) {
+            runtime.put(request, response.clone()).catch(() => {});
+        }
+        return response;
+    } catch (error) {
+        // Offline: another version of the file beats none.
+        const otherVersion = await precache.match(request, { ignoreSearch: true });
+        if (otherVersion) return otherVersion;
+        throw error;
     }
-    return response;
 }

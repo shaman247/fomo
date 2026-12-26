@@ -9,9 +9,10 @@ function app(venueLabels = {}) {
     const ctx = vm.createContext({ console, performance, setTimeout, Set, Map,
         __CITY__: {venueSelector: {labels: venueLabels}},
         Constants: { DISTANCE: { MAX_PROXIMITY_METERS: 50000 } },
+        FormatColors: { categoryFor: () => 'Other' },
         DiscoveryRanking: { score: e => e.preferenceScore || 0, stance: () => 0, placeKey: () => '' }
     });
-    for (const [file, name] of [['core/utils.js','Utils'], ['data/dataManager.js','DataManager'],
+    for (const [file, name] of [['core/utils.js','Utils'], ['core/schedule.js','Schedule'], ['data/dataManager.js','DataManager'],
         ['data/searchManager.js','SearchManager'], ['data/filterManager.js','FilterManager']]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8') + `\nthis.${name}=${name};`, ctx);
     }

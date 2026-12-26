@@ -55,6 +55,7 @@ const HistoryManager = (() => {
             structuredQuery: cb.getQuery?.() ?? null,
             formats: cb.getFormats?.() ?? null,
             neighborhoods: cb.getNeighborhoods?.() ?? null,
+            times: cb.getTimes?.() ?? null,
             dates,
             searchTerm: cb.getSearchTerm(),
             sheet
@@ -88,6 +89,7 @@ const HistoryManager = (() => {
 
         if (JSON.stringify(a.formats ?? null) !== JSON.stringify(b.formats ?? null)) return false;
         if (JSON.stringify(a.neighborhoods ?? null) !== JSON.stringify(b.neighborhoods ?? null)) return false;
+        if (JSON.stringify(a.times ?? null) !== JSON.stringify(b.times ?? null)) return false;
 
         // Dates
         if (a.dates.length !== b.dates.length) return false;
@@ -168,8 +170,7 @@ const HistoryManager = (() => {
         }
 
         // 3. Dates — set picker, then rebuild the date-filtered event list.
-        //    flatpickr.setDate() does NOT trigger onClose, so we call
-        //    updateFilteredEventList explicitly.
+        //    setDates does not render, so we call updateFilteredEventList explicitly.
         let datesChanged = JSON.stringify(cb.getFormats?.() ?? null) !== JSON.stringify(historyState.formats ?? null);
         if (datesChanged) cb.setFormats?.(historyState.formats ?? null);
         if (JSON.stringify(cb.getNeighborhoods?.() ?? null) !== JSON.stringify(historyState.neighborhoods ?? null)) {
@@ -178,31 +179,30 @@ const HistoryManager = (() => {
         }
         const savedDates = historyState.dates || [];
         if (savedDates.length >= 2) {
-            const datePicker = cb.getDatePicker();
-            if (datePicker) {
-                const currentDates = datePicker.selectedDates;
-                const savedStart = savedDates[0];
-                const savedEnd = savedDates[1];
-                const currentStart = currentDates[0] ? URLParams.formatDate(currentDates[0]) : '';
-                const currentEnd = currentDates[1] ? URLParams.formatDate(currentDates[1]) : '';
-
-                if (savedStart !== currentStart || savedEnd !== currentEnd) {
-                    // setDate needs Date objects: flatpickr parses string args
-                    // with its display format ("M j"), so YYYY-MM-DD strings
-                    // would fail to parse and clear the selection
-                    const parsed = savedDates.slice(0, 2).map(s => URLParams.parseDate(s).date);
-                    if (parsed.every(Boolean)) {
-                        datePicker.setDate(parsed);
-                        datesChanged = true;
-                    }
+            const saved = savedDates.slice(0, 2);
+            const current = cb.getSelectedDates().map(date => URLParams.formatDate(date));
+            if (saved.some((date, i) => date !== current[i])) {
+                const parsed = saved.map(s => URLParams.parseDate(s).date);
+                if (parsed.every(Boolean)) {
+                    cb.setDates(parsed);
+                    datesChanged = true;
                 }
             }
         }
 
-        // 4. Rebuild UI if tags or dates changed
-        if (datesChanged) cb.updateFilteredEventList();
+        // After the dates, which bring times of their own. Entries from before the
+        // time filter have none.
+        const { times } = historyState;
+        if (times !== undefined && JSON.stringify(cb.getTimes?.() ?? null) !== JSON.stringify(times)) {
+            cb.setTimes?.(times);
+            datesChanged = true;
+        }
+
+        // 4. Rebuild UI if tags or dates changed. updateFilteredEventList ends in
+        //    the same render as onFilterChange, so only one of them runs.
         if (tagsChanged) FilterPanelUI.updateAllTagVisuals();
-        if (tagsChanged || datesChanged) cb.onFilterChange();
+        if (datesChanged) cb.updateFilteredEventList();
+        else if (tagsChanged) cb.onFilterChange();
 
         // 5. Search
         const savedSearch = historyState.searchTerm || '';

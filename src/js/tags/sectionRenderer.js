@@ -33,10 +33,9 @@ const SectionRenderer = (() => {
         }
     };
 
-    /**
-     * Maximum items rendered per section (visible + hidden combined)
-     */
+    // Results shown per section at first, and how many more its button adds
     const SECTION_ITEM_LIMIT = 10;
+    const SECTION_ITEM_STEP = 50;
 
     // ========================================
     // STATE
@@ -57,9 +56,11 @@ const SectionRenderer = (() => {
         debugMode: false,
         lastSearchResults: [],
         lastSearchTerm: '',
+        limits: new Map(), // section -> how many of its results are shown, for this search
 
         // Callbacks
         createSearchResultButton: null,
+        describeResult: null,
         onSectionReorder: null,
         onAfterRender: null,
 
@@ -82,17 +83,19 @@ const SectionRenderer = (() => {
     // ========================================
 
     /**
-     * Creates the section header label
+     * Creates the section heading, styled as a chip in the same row as the results
      * @param {string} sectionTitle - Section title
      * @param {string} sectionKey - Section identifier
      * @returns {HTMLElement} Section header element
      */
     function createSectionHeader(sectionTitle, sectionKey) {
-        const header = document.createElement('button');
-        header.className = 'tag-button state-unselected toggle-hidden-button section-icon-button';
-        header.innerHTML = `<span class="section-label">${sectionTitle.toUpperCase()}</span>`;
-        header.setAttribute('aria-label', sectionTitle);
-        header.setAttribute('title', sectionTitle);
+        const header = document.createElement('h3');
+        header.id = `results-heading-${sectionKey}`;
+        header.className = 'tag-button section-heading';
+        const label = document.createElement('span');
+        label.className = 'section-label';
+        label.textContent = sectionTitle;
+        header.appendChild(label);
 
         // Right-click to dismiss section (move to bottom)
         header.addEventListener('contextmenu', (e) => {
@@ -116,6 +119,51 @@ const SectionRenderer = (() => {
         return header;
     }
 
+    /** The items that share a key with another one, grouped. */
+    function sharedBy(items, keyOf) {
+        const groups = new Map();
+        for (const item of items) {
+            const key = keyOf(item);
+            if (groups.has(key)) groups.get(key).push(item); else groups.set(key, [item]);
+        }
+        return [...groups.values()].filter(group => group.length > 1);
+    }
+
+    /**
+     * What to add to results that would otherwise read the same: the venue, or
+     * the next time and the venue when two share it.
+     * @returns {Map<Object, string>} Search result -> text
+     */
+    function distinguishingDetails(items) {
+        const details = new Map();
+        if (!state.describeResult) return details;
+        for (const namesakes of sharedBy(items, result => result.displayName || result.ref)) {
+            const described = namesakes.map(result => ({ result, ...state.describeResult(result) }));
+            for (const { result, venue } of described) if (venue) details.set(result, venue);
+            for (const group of sharedBy(described, item => item.venue || '')) {
+                for (const { result, venue, time } of group) {
+                    const text = [time, venue].filter(Boolean).join(' · ');
+                    if (text) details.set(result, text);
+                }
+            }
+        }
+        return details;
+    }
+
+    /**
+     * The half of a tag's name that its chip leaves out, written as in the Tags
+     * filter: Comedy / Film is "Comedy (Film)". Of two that still read the same,
+     * the one that is a type of venue says so.
+     * @returns {Map<Object, string>} Search result -> text
+     */
+    function tagDetails(items) {
+        const halves = new Map(items.map(result => [result, result.ref.split(' / ').slice(1)]));
+        for (const namesakes of sharedBy(items, result => [Utils.getTagDisplayName(result.ref), ...halves.get(result)].join(' / '))) {
+            for (const result of namesakes) if (result.ref.startsWith('venue:')) halves.get(result).push('Venue');
+        }
+        return new Map([...halves].filter(([, half]) => half.length).map(([result, half]) => [result, `(${half.join(', ')})`]));
+    }
+
     /**
      * Renders a single result section
      * @param {Array} results - Visible results
@@ -136,13 +184,30 @@ const SectionRenderer = (() => {
 
         // Create section header
         const header = createSectionHeader(sectionTitle, sectionKey);
-        sectionWrapper.appendChild(header);
+        sectionWrapper.setAttribute('role', 'group');
+        sectionWrapper.setAttribute('aria-labelledby', header.id);
 
-        // Create and add result elements (visible + hidden, capped)
-        const allItems = [...results, ...(hiddenItems || [])].slice(0, SECTION_ITEM_LIMIT);
-        allItems.forEach(result => {
-            sectionWrapper.appendChild(state.createSearchResultButton(result));
+        // The first results (visible, then hidden), and a button for the others
+        const allItems = [...results, ...(hiddenItems || [])];
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'search-results-more';
+        function show(limit) {
+            const items = allItems.slice(0, limit);
+            const details = sectionKey === 'tags' ? tagDetails(items) : distinguishingDetails(items);
+            const buttons = items.map(result => state.createSearchResultButton(result, details.get(result)));
+            const left = allItems.length - items.length;
+            more.textContent = `Show ${Math.min(left, SECTION_ITEM_STEP)} more of ${allItems.length.toLocaleString('en-US')}`;
+            more.setAttribute('aria-label', `${more.textContent} ${sectionTitle.toLowerCase()}`);
+            sectionWrapper.replaceChildren(header, ...buttons, ...(left ? [more] : []));
+            return buttons;
+        }
+        more.addEventListener('click', () => {
+            const shown = state.limits.get(sectionKey) || SECTION_ITEM_LIMIT;
+            state.limits.set(sectionKey, shown + SECTION_ITEM_STEP);
+            show(shown + SECTION_ITEM_STEP)[shown]?.focus({ preventScroll: true });
         });
+        show(state.limits.get(sectionKey) || SECTION_ITEM_LIMIT);
 
         state.resultsContainerDOM.appendChild(sectionWrapper);
     }
@@ -159,6 +224,7 @@ const SectionRenderer = (() => {
 
         state.debugMode = debugMode;
         state.lastSearchResults = { groupedResults, hiddenResults };
+        if (searchTerm !== state.lastSearchTerm) state.limits.clear();
         state.lastSearchTerm = searchTerm;
 
         if (!state.resultsContainerDOM) return;
@@ -233,12 +299,14 @@ const SectionRenderer = (() => {
      * @param {HTMLElement} config.resultsContainerDOM - Container for search results
      * @param {Array<string>} config.sectionOrder - Section order array
      * @param {Function} config.createSearchResultButton - Callback to create result buttons
+     * @param {Function} [config.describeResult] - (result) => { venue, time } or null
      * @param {Function} config.onSectionReorder - Callback when sections are reordered
      */
     function init(config) {
         state.resultsContainerDOM = config.resultsContainerDOM;
         state.sectionOrder = config.sectionOrder;
         state.createSearchResultButton = config.createSearchResultButton;
+        state.describeResult = config.describeResult || null;
         state.onSectionReorder = config.onSectionReorder;
         state.onAfterRender = config.onAfterRender || null;
     }

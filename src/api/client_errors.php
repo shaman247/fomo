@@ -14,15 +14,17 @@
  * Every report is kept and tagged "traffic": "real" or "automated" (with a
  * "traffic_reason", see beacon_traffic()), so automated renderers stay visible
  * without drowning real errors: each class has its own hourly cap. Also
- * rate-limited per client (hashed, never stored raw); the log rotates once at
- * LOG_MAX_BYTES. No IP addresses are written.
+ * rate-limited per client (beacon_within_limits(): a salted hash, dropped each
+ * hour); the log rotates once at LOG_MAX_BYTES. No IP addresses are written.
  */
 
 require __DIR__ . '/beacon_lib.php';
 
 const MAX_BODY_BYTES = 8192;
+// In Dec 2026 the busiest hour had 5 reports. At these caps a flood of long reports
+// (about 2 KB each) needs a day or more to push real ones out of the two log files.
 const PER_CLIENT_PER_HOUR = 20;
-const GLOBAL_PER_HOUR = ['real' => 500, 'automated' => 200];
+const GLOBAL_PER_HOUR = ['real' => 100, 'automated' => 50];
 const LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 beacon_require_same_origin_post();
@@ -43,12 +45,12 @@ $entry = [
     'message' => beacon_clean_text($data['message'], 300),
     'source' => beacon_clean_text($data['source'] ?? '', 120),
     'stack' => beacon_clean_text($data['stack'] ?? '', 800, true),
-    'bundle' => preg_match('/^[\w.-]{1,16}$/', $data['bundle'] ?? '') ? $data['bundle'] : '',
-    'platform' => preg_match('/^[a-z-]{1,16}$/', $data['platform'] ?? '') ? $data['platform'] : '',
+    'bundle' => beacon_pick($data['bundle'] ?? '', '/^[\w.-]{1,16}$/'),
+    'platform' => beacon_pick($data['platform'] ?? '', '/^[a-z-]{1,16}$/'),
     'dpr' => is_numeric($data['dpr'] ?? null) ? round((float)$data['dpr'], 3) : null,
-    'tz' => preg_match('~^[\w+\-/]{1,64}$~', $data['tz'] ?? '') ? $data['tz'] : '',
-    'viewport' => preg_match('/^\d{1,5}x\d{1,5}$/', $data['viewport'] ?? '') ? $data['viewport'] : '',
-    'screen' => preg_match('/^\d{1,5}x\d{1,5}$/', $data['screen'] ?? '') ? $data['screen'] : '',
+    'tz' => beacon_pick($data['tz'] ?? '', '~^[\w+\-/]{1,64}$~'),
+    'viewport' => beacon_pick($data['viewport'] ?? '', '/^\d{1,5}x\d{1,5}$/'),
+    'screen' => beacon_pick($data['screen'] ?? '', '/^\d{1,5}x\d{1,5}$/'),
     'hidden' => ($data['hidden'] ?? false) === true,
     'since_load' => is_numeric($data['sinceLoad'] ?? null) ? max(0, (int)$data['sinceLoad']) : null,
     'ua' => beacon_clean_text($ua, 300),
@@ -66,25 +68,12 @@ if (!$lock) {
     exit;
 }
 
-$hour = gmdate('YmdH');
-$statePath = "$logDir/ratelimit.json";
-$state = beacon_read_state($statePath, []);
-if (($state['hour'] ?? '') !== $hour || !is_array($state['totals'] ?? null)) {
-    $state = ['hour' => $hour, 'totals' => ['real' => 0, 'automated' => 0], 'clients' => []];
-}
-// Hourly-salted hash: rate-limits a client without keeping its address.
-$client = substr(hash('sha256', $hour . ($_SERVER['REMOTE_ADDR'] ?? '') . ($_SERVER['HTTP_USER_AGENT'] ?? '')), 0, 16);
-$clientCount = $state['clients'][$client] ?? 0;
-
-if ($state['totals'][$traffic] < GLOBAL_PER_HOUR[$traffic] && $clientCount < PER_CLIENT_PER_HOUR) {
-    $state['totals'][$traffic]++;
-    $state['clients'][$client] = $clientCount + 1;
+if (beacon_within_limits($logDir, $traffic, GLOBAL_PER_HOUR[$traffic], PER_CLIENT_PER_HOUR)) {
     $logPath = "$logDir/client_errors.log";
     if (@filesize($logPath) > LOG_MAX_BYTES) {
         @rename($logPath, "$logPath.1");
     }
     @file_put_contents($logPath, json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n", FILE_APPEND);
-    @file_put_contents($statePath, json_encode($state));
 }
 
 beacon_unlock($lock);

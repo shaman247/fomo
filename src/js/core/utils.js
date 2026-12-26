@@ -25,20 +25,36 @@ const Utils = (() => {
         return _decodeTextarea.value;
     }
 
+    // Markdown-like bold and italics. Marks inside words (user_name, "Sh*t and F*ck"),
+    // footnotes ("Dec 14*") and bullets ("* Free") are not markers. Bold comes first:
+    // ** contains *.
+    const BOLD_RES = [/(?<!\w)\*\*(?=\S)(.*?\S)\*\*(?!\w)/g, /(?<!\w)__(.*?)__(?!\w)/g];
+    const ITALIC_RES = [/(?<![\w*])\*(?=[^\s*])(.*?[^\s*])\*(?![\w*])/g, /(?<!\w)_(.*?)_(?!\w)/g];
+
+    /**
+     * Crawled text as HTML that is safe to assign to innerHTML: entities are
+     * decoded, everything is escaped, and only then are bold and italics added.
+     * The order matters: escaping before decoding would let "&lt;img ...&gt;"
+     * through as live markup.
+     */
     function formatAndSanitize(text) {
         if (typeof text !== 'string') return '';
+        let html = escapeHtml(decodeHtml(text));
+        for (const re of BOLD_RES) html = html.replace(re, '<strong>$1</strong>');
+        for (const re of ITALIC_RES) html = html.replace(re, '<em>$1</em>');
+        return html;
+    }
 
-        // 1. Decode HTML entities
-        let decodedText = decodeHtml(text);
-
-        // 2. Convert markdown-like bold and italics to HTML tags
-        // Bold: **text** or __text__ (but not underscores within words like user__name)
-        decodedText = decodedText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-        decodedText = decodedText.replace(/(?<!\w)__(.*?)__(?!\w)/g, '<strong>$1</strong>');
-        // Italics: *text* or _text_ (but not underscores within words like user_name)
-        decodedText = decodedText.replace(/\*(.*?)\*/g, '<em>$1</em>');
-        decodedText = decodedText.replace(/(?<!\w)_(.*?)_(?!\w)/g, '<em>$1</em>');
-        return decodedText;
+    /**
+     * The same text without the bold and italics markers, as plain text for
+     * textContent and labels. Not escaped: never assign it to innerHTML.
+     */
+    function formatPlain(text) {
+        if (typeof text !== 'string') return '';
+        let plain = decodeHtml(text);
+        if (!/[*_]/.test(plain)) return plain;
+        for (const re of [...BOLD_RES, ...ITALIC_RES]) plain = plain.replace(re, '$1');
+        return plain;
     }
 
     function isValidUrl(string) {
@@ -53,7 +69,15 @@ const Utils = (() => {
     // visitor's laptop in London too, not as the device-local 11pm.
     const _dateFormatter = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIMEZONE, month: 'short', day: 'numeric' });
     const _timeFormatter = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIMEZONE, hour: 'numeric', minute: 'numeric', hour12: true });
+    const _weekdayFormatter = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIMEZONE, weekday: 'short' });
+    const _longWeekdayFormatter = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIMEZONE, weekday: 'long' });
+    const _dayFormatter = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIMEZONE, day: 'numeric' });
+    /** "Dec 23" */
     const formatDateShort = date => _dateFormatter.format(date);
+    /** "Wed 23" */
+    const formatWeekday = date => `${_weekdayFormatter.format(date)} ${_dayFormatter.format(date)}`;
+    /** "Wed, Dec 23", or with the whole weekday "Wednesday, Dec 23" */
+    const formatDay = (date, isLong = false) => `${(isLong ? _longWeekdayFormatter : _weekdayFormatter).format(date)}, ${formatDateShort(date)}`;
 
     /**
      * Formats a time string in compact form (e.g., "7pm" instead of "7:00 PM")
@@ -69,45 +93,117 @@ const Utils = (() => {
     }
 
     /**
+     * The end an occurrence counts by (epoch ms). One session is one night out: a club
+     * night from 11pm to 6am ends with the day it began on. Only one that goes on past
+     * noon is on the next day too. A run of days has its last day the day before when it
+     * closes by the early-morning cutoff. Days and hours are the city's, not the device's.
+     */
+    function effectiveEndMs({ start, end }) {
+        const endDay = dayIndexInZone(end);
+        const isOvernight = endDay !== dayIndexInZone(start);
+        const lastMinute = 60 * (isRun({ start, end }) ? Constants.TIME.EARLY_MORNING_CUTOFF_HOUR : 12);
+        if (isOvernight && minuteOfDayInZone(end) <= lastMinute) return dayStartMsInZone(endDay) - 1;
+        return end.getTime();
+    }
+
+    /**
+     * The first and last day (day indexes) an occurrence counts for. A night belongs to
+     * the day it began on: what starts after midnight, before the early-morning cutoff,
+     * counts for the day before, unless most of it comes after the cutoff (a 4am hike, a
+     * fair listed from 12am). Kept on the occurrence, which does not change once parsed.
+     */
+    function daysOf(occurrence) {
+        if (!occurrence.days) {
+            const { start, end } = occurrence, cutoff = 60 * Constants.TIME.EARLY_MORNING_CUTOFF_HOUR;
+            const day = dayIndexInZone(start), minute = minuteOfDayInZone(start);
+            const ends = listedEnd(occurrence), isLate = minute < cutoff && !isRun(occurrence)
+                && !(ends && (ends - start) / 60000 > 2 * (cutoff - minute));
+            const first = isLate ? day - 1 : day;
+            occurrence.days = { first, last: isLate ? first : Math.max(first, dayIndexInZone(new Date(effectiveEndMs({ start, end })))) };
+        }
+        return occurrence.days;
+    }
+
+    /** Whether a listed time was given: an occurrence without one starts and ends at noon. */
+    const isTimeListed = text => Boolean(text && text.trim());
+
+    /** Whether an occurrence is a run of days (an exhibition, a fair), not one session. */
+    function isRun({ start, end }) {
+        const length = end - start, day = Constants.TIME.ONE_DAY_MS;
+        // Two days are an hour shorter when the clocks go forward between them
+        return Math.abs(length - day) <= day / 24 ? wallMs(end) - wallMs(start) >= day : length >= day;
+    }
+
+    /**
+     * When a session or run ends, or null when that is not listed. A session that
+     * ends before it starts ("10pm – 4am") ends the next day; its date is missing.
+     */
+    function listedEnd({ start, end, originalStartTime, originalEndTime }) {
+        if (!isTimeListed(originalEndTime) || end - start === 0) return null;
+        return end > start || !isTimeListed(originalStartTime) ? end : new Date(instantMs(wallMs(end) + Constants.TIME.ONE_DAY_MS));
+    }
+
+    /**
+     * Whether an occurrence can no longer be attended. One without a listed end
+     * counts as over a few hours after it starts, one without any time when its
+     * day is over.
+     * @param {Object} occurrence - Parsed occurrence
+     * @param {Date} [now]
+     * @returns {boolean}
+     */
+    function isOccurrenceOver(occurrence, now = new Date()) {
+        const { start, end, originalStartTime } = occurrence;
+        const listed = listedEnd(occurrence);
+        if (listed) return listed <= now;
+        if (isTimeListed(originalStartTime) && !isRun(occurrence)) {
+            return start.getTime() + Constants.TIME.ASSUMED_LENGTH_MS <= now.getTime();
+        }
+        return end < now && dayIndexInZone(end) < dayIndexInZone(now);
+    }
+
+    const isValidDate = date => date instanceof Date && !isNaN(date);
+    const lastDayOf = occ => isValidDate(occ.end)
+        ? dayIndexInZone(new Date(effectiveEndMs(occ))) : dayIndexInZone(occ.start);
+
+    /**
      * Returns structured datetime data for an event, separating occurrences that
      * match the active date filter from those that don't. The popup uses this to
-     * show matching dates prominently while keeping the rest accessible.
+     * show matching dates prominently while keeping the rest accessible. Dates
+     * already over are left out of the rest, unless there is nothing else to show.
      *
      * @param {Object} event - Event with `occurrences` and optional `matching_occurrences`
-     * @returns {{matchingText: string, otherText: string, otherCount: number}}
+     * @returns {{matchingText: string, otherText: string, otherCount: number, otherParts: number}}
+     *   otherCount is the number of other dates; otherParts how many ranges or
+     *   dates otherText lists them as
      */
     function buildEventDateTime(event) {
         const all = event && Array.isArray(event.occurrences) ? event.occurrences : null;
         if (!all || all.length === 0) {
-            return { matchingText: 'Date/Time N/A', otherText: '', otherCount: 0 };
+            return { matchingText: 'Date/Time N/A', otherText: '', otherCount: 0, otherParts: 0 };
         }
 
         if (all.length === 1) {
-            return { matchingText: formatSingleOccurrence(all[0]), otherText: '', otherCount: 0 };
+            return { matchingText: formatSingleOccurrence(all[0]), otherText: '', otherCount: 0, otherParts: 0 };
         }
 
         const matching = Array.isArray(event.matching_occurrences) ? event.matching_occurrences : all;
-        const matchingKeys = new Set(
-            matching
-                .filter(o => o.start instanceof Date && !isNaN(o.start))
-                .map(o => o.start.toISOString())
-        );
-
+        const matchingStarts = new Set(matching.filter(o => isValidDate(o.start)).map(o => o.start.getTime()));
         const matchingOccs = [];
         const otherOccs = [];
         for (const occ of all) {
-            if (!(occ.start instanceof Date) || isNaN(occ.start)) continue;
-            if (matchingKeys.has(occ.start.toISOString())) {
-                matchingOccs.push(occ);
-            } else {
-                otherOccs.push(occ);
-            }
+            if (!isValidDate(occ.start)) continue;
+            (matchingStarts.has(occ.start.getTime()) ? matchingOccs : otherOccs).push(occ);
         }
 
+        const now = new Date(), today = dayIndexInZone(now);
+        const upcoming = otherOccs.filter(occ => lastDayOf(occ) >= today && !(isValidDate(occ.end) && isOccurrenceOver(occ, now)));
+        const others = listDates(matchingOccs.length > 0 || upcoming.length > 0 ? upcoming : otherOccs);
+
         return {
-            matchingText: matchingOccs.length > 0 ? formatMultipleOccurrences(matchingOccs) : '',
-            otherText: otherOccs.length > 0 ? formatMultipleOccurrences(otherOccs) : '',
-            otherCount: otherOccs.length
+            matchingText: listDates(matchingOccs).parts.join('; '),
+            otherText: others.parts.join('; '),
+            otherCount: others.dateCount,
+            otherParts: others.parts.length
         };
     }
 
@@ -122,7 +218,8 @@ const Utils = (() => {
 
         const startDateStr = formatDateShort(start);
         const endDateStr = formatDateShort(end);
-        const isSameDay = dayIndexInZone(start) === dayIndexInZone(end);
+        // "10pm–4am" is one night: the date it ends on would read as a second day
+        const isSameDay = dayIndexInZone(start) === (isRun(occurrence) ? dayIndexInZone(end) : lastDayOf(occurrence));
 
         // Endpoints the pipeline synthesized are not published dates: an
         // end-only run's start is the crawl date, an open run's end a rolling
@@ -159,59 +256,64 @@ const Utils = (() => {
         return result;
     }
 
-    function formatMultipleOccurrences(occurrences) {
-        const segments = [];        // ordered output segments
-        const groupByDate = {};     // dateKey -> segment, for merging single-day occurrences
+    /**
+     * Occurrences as readable dates in date order. Consecutive days with the
+     * same times become one range ("Dec 24 – Jan 3: 10am–5pm").
+     * @returns {{parts: string[], dateCount: number}}
+     */
+    function listDates(occurrences) {
+        const spans = [];
+        const byDay = new Map();    // day index -> { date, times }
 
-        occurrences.forEach(occurrence => {
+        const sorted = [...occurrences].sort((a, b) => a.start - b.start);
+        for (const occurrence of sorted) {
             const { start, end, originalStartTime, originalEndTime } = occurrence;
-            if (!(start instanceof Date) || isNaN(start)) return;
 
-            const hasEnd = end instanceof Date && !isNaN(end);
-            const isMultiDay = hasEnd && dayIndexInZone(start) !== dayIndexInZone(end);
+            // Key by the APP_TIMEZONE calendar day so grouping matches the
+            // rendered date (the UTC date is the next day for evening events).
+            const day = dayIndexInZone(start);
 
             // Multi-day spans (e.g. exhibition runs) render as their own "start – end"
             // range so the end date isn't lost when grouping by start date.
             // Identical texts (e.g. several "Through Nov 8" spans) show once.
-            if (isMultiDay) {
+            if (lastDayOf(occurrence) !== day) {
                 const text = formatSingleOccurrence(occurrence);
-                if (!segments.some(s => s.text === text)) segments.push({ text });
-                return;
+                if (!spans.some(s => s.text === text)) spans.push({ startMs: start.getTime(), text });
+                continue;
             }
 
-            // Key by the APP_TIMEZONE calendar day so grouping matches the
-            // rendered displayDate (the UTC date is the next day for evening events).
-            const dateKey = dayIndexInZone(start);
-            let segment = groupByDate[dateKey];
-            if (!segment) {
-                segment = { displayDate: formatDateShort(start), times: new Set() };
-                groupByDate[dateKey] = segment;
-                segments.push(segment);
-            }
+            if (!byDay.has(day)) byDay.set(day, { date: start, times: new Set() });
 
             const hasStartTime = originalStartTime && originalStartTime.trim() !== '';
-            const hasEndTime = hasEnd && originalEndTime && originalEndTime.trim() !== '';
-
-            let timeStr = '';
-            if (hasStartTime && hasEndTime) {
+            const hasEndTime = isValidDate(end) && originalEndTime && originalEndTime.trim() !== '';
+            if (hasStartTime) {
                 const startTime = formatTimeCompact(start);
-                const endTime = formatTimeCompact(end);
-                timeStr = (startTime !== endTime) ? `${startTime}–${endTime}` : startTime;
-            } else if (hasStartTime) {
-                timeStr = formatTimeCompact(start);
+                const endTime = hasEndTime ? formatTimeCompact(end) : startTime;
+                byDay.get(day).times.add(startTime !== endTime ? `${startTime}–${endTime}` : startTime);
             }
+        }
 
-            if (timeStr) {
-                segment.times.add(timeStr);
+        const runs = [];
+        for (const [day, { date, times }] of byDay) {
+            const timesText = [...times].join(', ');
+            const run = runs.at(-1);
+            if (run && run.lastDay === day - 1 && run.timesText === timesText) {
+                run.lastDay = day;
+                run.lastDate = date;
+            } else {
+                runs.push({ startMs: date.getTime(), firstDate: date, lastDate: date, lastDay: day, timesText });
             }
-        });
+        }
+        for (const run of runs) {
+            const first = formatDateShort(run.firstDate);
+            const dates = run.lastDate === run.firstDate ? first : `${first} – ${formatDateShort(run.lastDate)}`;
+            run.text = run.timesText ? `${dates}: ${run.timesText}` : dates;
+        }
 
-        return segments.map(segment => {
-            if (segment.text) return segment.text;
-            return segment.times.size > 0
-                ? `${segment.displayDate}: ${Array.from(segment.times).join(', ')}`
-                : segment.displayDate;
-        }).join('; ');
+        return {
+            parts: [...spans, ...runs].sort((a, b) => a.startMs - b.startMs).map(part => part.text),
+            dateCount: spans.length + byDay.size
+        };
     }
 
     function parseTime(timeStr) {
@@ -256,7 +358,7 @@ const Utils = (() => {
         const timeParts = parseTime(timeStr);
         const wallUtc = Date.parse(`${dateStr}T${String(timeParts.hours).padStart(2, '0')}:${String(timeParts.minutes).padStart(2, '0')}:${String(timeParts.seconds).padStart(2, '0')}Z`);
         if (isNaN(wallUtc)) return null;
-        return new Date(wallUtc - offsetMsAt(wallUtc - offsetMsAt(wallUtc)));
+        return new Date(instantMs(wallUtc));
     }
 
     // APP_TIMEZONE's offset from UTC (ms) at an epoch-ms instant. Lets hot paths
@@ -288,6 +390,16 @@ const Utils = (() => {
         return offsetMs;
     }
 
+    // An instant as wall-clock time in APP_TIMEZONE, in ms as if that were UTC, and
+    // back. A day is 24 hours on this clock also when the city changes its clocks.
+    function wallMs(date) {
+        const ms = date.getTime();
+        return ms + offsetMsAt(ms);
+    }
+    function instantMs(wall) {
+        return wall - offsetMsAt(wall - offsetMsAt(wall));
+    }
+
     // Calendar-day index (days since epoch) of an instant in APP_TIMEZONE.
     function dayIndexInZone(date) {
         const ms = date.getTime();
@@ -301,10 +413,20 @@ const Utils = (() => {
         return Math.floor((((ms + offsetMsAt(ms)) % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY / 3600000);
     }
 
+    // Minute of the day (0-1439) of an instant in APP_TIMEZONE.
+    function minuteOfDayInZone(date) {
+        const ms = date.getTime();
+        return Math.floor((((ms + offsetMsAt(ms)) % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY / 60000);
+    }
+
+    // The day whose night an instant is in: until the early-morning cutoff, the day before.
+    function nightDayInZone(date) {
+        return hourInZone(date) < Constants.TIME.EARLY_MORNING_CUTOFF_HOUR ? dayIndexInZone(date) - 1 : dayIndexInZone(date);
+    }
+
     // Epoch ms of 00:00 in APP_TIMEZONE starting the given calendar-day index.
     function dayStartMsInZone(dayIndex) {
-        const utcMidnight = dayIndex * MS_PER_DAY;
-        return utcMidnight - offsetMsAt(utcMidnight - offsetMsAt(utcMidnight));
+        return instantMs(dayIndex * MS_PER_DAY);
     }
 
     // Calendar days picked in the UI (date picker, presets, URL params) are
@@ -330,6 +452,14 @@ const Utils = (() => {
         return new Date(year, month - 1, day);
     }
 
+    // The day of the night that is on, as a UI calendar day: at 1am, yesterday. The rest
+    // of the day it is today.
+    function nightTodayInZone() {
+        const day = todayInZone();
+        if (hourInZone(new Date()) < Constants.TIME.EARLY_MORNING_CUTOFF_HOUR) day.setDate(day.getDate() - 1);
+        return day;
+    }
+
     // Current UI theme. Reads the DOM as source of truth ('data-theme' is set
     // by ThemeManager); defaults to 'dark' before any theme is applied.
     function getCurrentTheme() {
@@ -341,12 +471,6 @@ const Utils = (() => {
     function isMobileLayout() {
         const bp = (typeof Constants !== 'undefined' && Constants.UI && Constants.UI.MOBILE_BREAKPOINT) || 768;
         return window.innerWidth <= bp;
-    }
-
-    function isCountryFlagEmoji(str) {
-        if (!str || str.length < 2) return false;
-        const codePoints = [...str].map(char => char.codePointAt(0));
-        return codePoints.every(cp => cp >= 0x1F1E6 && cp <= 0x1F1FF);
     }
 
     // MapLibre's SDF label font has no regional-indicator glyphs. DOM titles
@@ -375,7 +499,7 @@ const Utils = (() => {
         return text
             .normalize('NFD')                    // Decompose accents (é → e + combining accent)
             .replace(/[\u0300-\u036f]/g, '')     // Remove combining diacritical marks
-            .replace(/['']/g, "'")               // Normalize curly apostrophes to straight
+            .replace(/[\u2018\u2019\u02BC]/g, "'") // Curly apostrophes to straight (as escapes, so an editor cannot straighten them)
             .toLowerCase();
     }
 
@@ -398,24 +522,6 @@ const Utils = (() => {
         }
 
         return nameToDisplay;
-    }
-
-    /**
-     * Creates a debounced function that delays invoking func until after wait milliseconds
-     * @param {Function} func - Function to debounce
-     * @param {number} wait - Delay in milliseconds
-     * @returns {Function} Debounced function
-     */
-    function debounce(func, wait) {
-        let timeout;
-        return function executedFunction(...args) {
-            const later = () => {
-                clearTimeout(timeout);
-                func(...args);
-            };
-            clearTimeout(timeout);
-            timeout = setTimeout(later, wait);
-        };
     }
 
     /**
@@ -702,6 +808,7 @@ const Utils = (() => {
         escapeHtml,
         decodeHtml,
         formatAndSanitize,
+        formatPlain,
         getTagDisplayName,
         appendChipContent,
         partitionTagStates,
@@ -715,20 +822,31 @@ const Utils = (() => {
         tagFilterFacet,
         isValidUrl,
         buildEventDateTime,
+        formatDateShort,
+        formatTimeCompact,
+        formatWeekday,
+        formatDay,
+        effectiveEndMs,
+        isTimeListed,
+        isRun,
+        listedEnd,
+        isOccurrenceOver,
         parseDateInZone,
         dayIndexInZone,
         hourInZone,
+        minuteOfDayInZone,
         dayStartMsInZone,
         calendarDayIndex,
         getTodayInZone,
         todayInZone,
+        nightTodayInZone,
+        nightDayInZone,
+        daysOf,
         getCurrentTheme,
         isMobileLayout,
-        isCountryFlagEmoji,
         stripCountryFlagEmoji,
         normalizeForSearch,
         getDisplayName,
-        debounce,
         calculateHaversineDistance,
         parseLocationKey,
         SafeStorage,

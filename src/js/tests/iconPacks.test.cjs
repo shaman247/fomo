@@ -181,3 +181,23 @@ test('invalid membership and oversized startup packs fail the build', () => {
         assert.throws(() => buildPacks(artwork, { schema_version: 1, groups }));
     }
 });
+test('the bundled catalog is compact but reads back exactly', () => {
+    const { compactCatalog, readCatalog } = require('../../../config/event-icons/build.cjs');
+    const icon = (id, revision, ext, extra) => ({ id, url: `images/event-icons/${id}.${revision}${ext}`, revision, ...extra });
+    const icons = {
+        chess: null, // drawn with a Noto icon that comes later
+        go: icon('go', '0123456789ab', '.svg', { pack: 'games', gzipBytes: 12 }),
+        photo: icon('photo', 'aaaaaaaaaaaa', '.png'),
+        'noto-1f333': icon('noto-1f333', 'bbbbbbbbbbbb', '.svg', { pack: 'startup', gzipBytes: 34 }),
+        'noto-0031-20e3': icon('noto-0031-20e3', 'cccccccccccc', '.svg'),
+        'noto-1f000': icon('noto-1f000', 'dddddddddddd', '.svg')
+    };
+    icons.chess = icons['noto-1f333'];
+    const emoji = { '🌳': 'noto-1f333', '1': 'noto-0031-20e3' }; // one emoji does not follow from its ID, one icon has none
+    // The function runs in the page from its source text.
+    const read = vm.runInNewContext(`(${readCatalog})`);
+    const catalog = read(JSON.parse(JSON.stringify(compactCatalog({ icons, emoji }))), { revision: 'r1' });
+    assert.deepEqual(JSON.parse(JSON.stringify(catalog)), { revision: 'r1', icons, emoji });
+    assert.deepEqual(Object.keys(catalog.icons), Object.keys(icons));
+    assert.equal(catalog.icons.chess, catalog.icons['noto-1f333']);
+});

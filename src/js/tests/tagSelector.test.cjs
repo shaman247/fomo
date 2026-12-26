@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 function setup(venueTags = [], labels = {}, roots = {}) {
     const ctx = vm.createContext({ console, Set, Map, __CITY__: {venueSelector: {tags: venueTags, labels}, filterRoots: {tag: roots.tag || ["Music", "Art", "Nightlife", "Community", "Dance"], venue: roots.venue || [...venueTags, "Venue", "Event Space"]}} });
-    for (const [file, name] of [['core/utils.js', 'Utils'], ['tags/tagStateManager.js', 'TagStateManager'], ['ui/tagSelector.js', 'TagSelector']]) {
+    for (const [file, name] of [['core/utils.js', 'Utils'], ['tags/tagStateManager.js', 'TagStateManager'],
+        ['ui/formatSelector.js', 'FormatSelector'], ['ui/tagSelector.js', 'TagSelector']]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8') + `\nthis.${name} = ${name};`, ctx);
     }
     vm.runInContext('this.VenueSelector = VenueSelector;', ctx);

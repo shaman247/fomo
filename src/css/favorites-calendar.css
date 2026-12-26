@@ -1,0 +1,20 @@
+/* The calendar panel under the Favorites lists (js/ui/favoritesCalendar.js). Follows #interest-editor and its buttons. */
+#calendar-feed { flex-shrink: 0; max-height: 60%; overflow-y: auto; margin-bottom: 16px; border-radius: var(--radius-card); background: var(--menu-bg); }
+#calendar-feed > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 8px 14px; border-radius: inherit; color: var(--primary-text); cursor: pointer; list-style: none; }
+#calendar-feed > summary::-webkit-details-marker { display: none; }
+#calendar-feed > summary::after { content: ''; width: 7px; height: 7px; margin: 0 4px 0 auto; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(2px) rotate(-135deg); transition: transform 0.2s var(--ease-settle); }
+#calendar-feed[open] > summary::after { transform: translateY(-2px) rotate(45deg); }
+#calendar-feed > summary:hover { background: var(--menu-tint); }
+#calendar-feed > summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
+.calendar-feed-body { display: grid; gap: 12px; padding: 4px 14px 14px; }
+#interests-dialog .calendar-feed-small, .calendar-feed-check small { font-size: 0.88em; color: var(--secondary-text); }
+.calendar-feed-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.calendar-feed-actions :is(button, a) { display: inline-flex; align-items: center; min-height: 36px; box-sizing: border-box; padding: 7px 12px; border: 0; border-radius: var(--radius-pill); background: var(--menu-tint); color: var(--primary-text); font: inherit; font-size: 1.08em; letter-spacing: -0.03em; line-height: 1.2; text-decoration: none; cursor: pointer; }
+.calendar-feed-actions :is(button, a):hover { background: var(--menu-box); }
+.calendar-feed-actions :is([data-key="on"], [data-key="open"]) { background: var(--accent-color); color: var(--ink); font-weight: 600; }
+.calendar-feed-check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.calendar-feed-check input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent-color); }
+.calendar-feed-check small { display: block; }
+.calendar-feed-alert { display: flex; gap: 10px; align-items: center; }
+#interests-dialog #calendar-feed-status { flex-shrink: 0; padding-bottom: 12px; font-size: 0.88em; overflow-wrap: anywhere; }
+@media (max-width: 768px) { .calendar-feed-actions :is(button, a), #calendar-feed select { min-height: 44px; } }

@@ -6,7 +6,8 @@ const vm = require('node:vm');
 
 // Minimal in-memory IndexedDB: one database per instance, structured-clone
 // semantics on put/get (like the real store), async requests and
-// transactions that complete once their requests have settled.
+// transactions that complete once their requests have settled. Writes reach
+// the stores when their transaction completes, so a "closed tab" loses them.
 function fakeIndexedDB() {
     const stores = new Map();
     let exists = false;
@@ -24,22 +25,25 @@ function fakeIndexedDB() {
         }, 0);
         return req;
     };
-    const objectStore = (name) => {
+    const objectStore = (name, writes) => {
         const s = stores.get(name);
         const key = (value, k) => (s.keyPath ? value[s.keyPath] : k);
         return {
             get: k => request(() => (s.data.has(k) ? structuredClone(s.data.get(k)) : undefined)),
             getKey: k => request(() => (s.data.has(k) ? k : undefined)),
-            put: (value, k) => request(() => { s.data.set(key(value, k), structuredClone(value)); }),
-            clear: () => request(() => s.data.clear())
+            getAllKeys: () => request(() => [...s.data.keys()]),
+            put: (value, k) => { const copy = structuredClone(value); return request(() => { writes.push(() => s.data.set(key(value, k), copy)); }); },
+            delete: k => request(() => { writes.push(() => s.data.delete(k)); }),
+            clear: () => request(() => { writes.push(() => s.data.clear()); })
         };
     };
     const db = {
         objectStoreNames: { contains: name => stores.has(name) },
         createObjectStore(name, opts) { stores.set(name, { keyPath: opts && opts.keyPath, data: new Map() }); },
         transaction() {
-            const tx = { objectStore };
-            setTimeout(() => txWaiters.push(() => tx.oncomplete && tx.oncomplete()), 0);
+            const writes = [];
+            const tx = { objectStore: name => objectStore(name, writes) };
+            setTimeout(() => txWaiters.push(() => { writes.forEach(write => write()); if (tx.oncomplete) tx.oncomplete(); }), 0);
             return tx;
         },
         close() {}
@@ -81,38 +85,37 @@ function load(idb, { files = FILES, online = true, subtle = true, onFetch = null
         TextEncoder, TextDecoder, structuredClone, performance,
         crypto: subtle ? globalThis.crypto : {},
         indexedDB: idb, navigator: { userAgent: '', onLine: online },
-        window: {}, Constants: {}, document: { addEventListener: (_, fn) => fn(), getElementById: () => null },
-        async fetch(url) {
+        window: {}, Constants: { TIME: { EARLY_MORNING_CUTOFF_HOUR: 5 } }, document: { addEventListener: (_, fn) => fn(), getElementById: () => null },
+        async fetch(url, options) {
             requests.push(url);
-            if (onFetch) await onFetch(url);
+            if (onFetch) await onFetch(url, options);
             if (!online) throw new Error('Failed to fetch');
             const name = url.split('?')[0];
             if (!(name in files)) return { ok: false, status: 404 };
             return { ok: true, status: 200, text: async () => JSON.stringify(files[name]) };
         }
     });
-    for (const file of ['data/dataCache.js', 'data/dataManager.js']) {
+    for (const file of ['data/dataCache.js', 'data/dataManager.js', 'data/dataLoader.js']) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), context);
     }
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../core/utils.js'), 'utf8'), context);
     const source = fs.readFileSync(path.join(__dirname, '../script.js'), 'utf8');
     vm.runInContext(source.replace('    App.init();', '    globalThis.App = App;'), context);
-    const app = context.App;
-    app._sessionHashes = new Map();
-    app._cachePutPromises = [];
+    const app = context.App, loader = vm.runInContext('DataLoader', context);
     Object.assign(app.config, CONFIG);
-    return { app, cache: vm.runInContext('DataCache', context), manager: vm.runInContext('DataManager', context), requests, context };
+    loader.init({ state: app.state, config: app.config, callbacks: { onMerged() {}, onReplaced() {}, onStatus() {} } });
+    return { app, loader, cache: vm.runInContext('DataCache', context), manager: vm.runInContext('DataManager', context), requests, context };
 }
 
 async function networkSession(idb, options) {
-    const { app, cache, requests } = load(idb, options);
+    const { app, loader, cache, requests } = load(idb, options);
     await cache.init();
     app.state.dataFromCache = cache.isUsable();
-    app.state.manifest = await app._loadDataFile(CONFIG.MANIFEST_URL);
+    app.state.manifest = await loader._loadDataFile(CONFIG.MANIFEST_URL);
     app.state.loadedChunks = new Set(['day0', 'remainder']);
-    for (const url of Object.keys(FILES).slice(1)) await app._loadDataFile(url);
-    await app._markSnapshotComplete();
-    return { app, cache, requests };
+    for (const url of Object.keys(FILES).slice(1)) await loader._loadDataFile(url);
+    await loader._markSnapshotComplete();
+    return { app, loader, cache, requests };
 }
 
 // What a pre-2026-10-12 bundle left behind: parsed-data records, FNV hashes.
@@ -144,12 +147,12 @@ test('network loads store UTF-8 bytes, not parsed data, and stamp a version-5 sn
 test('a version-5 snapshot reloads offline with identical data', async () => {
     const idb = fakeIndexedDB();
     await networkSession(idb);
-    const { app, cache, requests } = load(idb, { online: false });
+    const { app, loader, cache, requests } = load(idb, { online: false });
     await cache.init();
     assert.equal(cache.isUsable(), true);
     app.state.dataFromCache = cache.isUsable();
     for (const [url, data] of Object.entries(FILES)) {
-        assert.deepEqual(JSON.parse(JSON.stringify(await app._loadDataFile(url))), data);
+        assert.deepEqual(JSON.parse(JSON.stringify(await loader._loadDataFile(url))), data);
     }
     assert.deepEqual(requests, []);
 });
@@ -162,8 +165,8 @@ test('an incomplete snapshot is never used offline', async () => {
     await first.cache.init();
     first.app.state.manifest = FILES['data/manifest.json'];
     first.app.state.loadedChunks = new Set(['day0', 'remainder']);
-    for (const url of Object.keys(files)) await first.app._loadDataFile(url);
-    await first.app._markSnapshotComplete();
+    for (const url of Object.keys(files)) await first.loader._loadDataFile(url);
+    await first.loader._markSnapshotComplete();
     assert.equal(idb.stores.get('meta').data.has('snapshot'), false);
     const next = load(idb, { online: false });
     await next.cache.init();
@@ -174,13 +177,13 @@ test('a version-4 snapshot of parsed records survives the upgrade and loads offl
     const idb = fakeIndexedDB();
     await load(idb).cache.init(); // creates the stores
     seedLegacySnapshot(idb);
-    const { app, cache, requests } = load(idb, { online: false });
+    const { app, loader, cache, requests } = load(idb, { online: false });
     await cache.init();
     assert.equal(cache.isUsable(), true);
     assert.equal(idb.stores.get('files').data.size, Object.keys(FILES).length);
     app.state.dataFromCache = true;
     for (const [url, data] of Object.entries(FILES)) {
-        assert.deepEqual(JSON.parse(JSON.stringify(await app._loadDataFile(url))), data);
+        assert.deepEqual(JSON.parse(JSON.stringify(await loader._loadDataFile(url))), data);
     }
     assert.deepEqual(requests, []);
 });
@@ -203,16 +206,16 @@ test('the legacy snapshot migrates to byte records on its first background refre
     const idb = fakeIndexedDB();
     await load(idb).cache.init();
     seedLegacySnapshot(idb);
-    const { app, cache } = load(idb);
+    const { app, loader, cache } = load(idb);
     await cache.init();
     app.state.dataFromCache = true;
     app.state.isInitialLoad = false;
     let applied = 0;
-    app._applyFreshSnapshot = async (fresh) => {
+    loader._applyFreshSnapshot = async (fresh) => {
         applied++;
         for (const file of fresh.files.values()) assert.ok(file.data !== undefined);
     };
-    await app._backgroundRefresh();
+    await loader.backgroundRefresh();
     assert.equal(applied, 1); // FNV-era hashes never equal SHA-256 ones
     for (const record of idb.stores.get('files').data.values()) {
         assert.ok(record.bytes instanceof Uint8Array);
@@ -231,24 +234,24 @@ test('an unchanged refresh compares hashes without parsing; a changed file parse
         s.cache.parseBytes = (bytes) => { parsed.push(bytes.length); return realParse(bytes); };
         return s;
     };
-    let { app, cache, manager } = session(FILES);
+    let { app, loader, cache, manager } = session(FILES);
     await cache.init();
     app.state.dataFromCache = true;
-    let fresh = await app._fetchFreshSnapshot();
+    let fresh = await loader._fetchFreshSnapshot();
     const unparsed = [...fresh.files].filter(([, f]) => f.data === undefined).map(([u]) => u);
     assert.deepEqual(unparsed.sort(), Object.keys(FILES).filter(u => u !== CONFIG.MANIFEST_URL).sort());
     let applied = 0;
     app.state.isInitialLoad = false;
-    app._applyFreshSnapshot = async () => { applied++; };
-    await app._backgroundRefresh();
+    loader._applyFreshSnapshot = async () => { applied++; };
+    await loader.backgroundRefresh();
     assert.equal(applied, 0);
     assert.deepEqual(parsed, []);
 
     const changed = { ...FILES, 'data/events.day0.json': [{ id: 1, name: 'Café Jazz 🎷 (moved)' }] };
-    ({ app, cache, manager } = session(changed));
+    ({ app, loader, cache, manager } = session(changed));
     await cache.init();
     app.state.dataFromCache = true;
-    fresh = await app._fetchFreshSnapshot();
+    fresh = await loader._fetchFreshSnapshot();
     const plain = value => JSON.parse(JSON.stringify(value));
     assert.deepEqual(plain(fresh.files.get('data/events.day0.json').data), changed['data/events.day0.json']);
     assert.equal(fresh.files.get('data/events.day0.json').unchanged, false);
@@ -265,9 +268,9 @@ test('an unchanged refresh compares hashes without parsing; a changed file parse
         async calculateTagStatsAsync() {},
         async buildSearchIndexAsync() {}
     });
-    app._swapRefreshedState = () => { built.swapped = true; };
+    loader._swapRefreshedState = () => { built.swapped = true; };
     parsed.length = 0;
-    await app._applyFreshSnapshot(fresh);
+    await loader._applyFreshSnapshot(fresh);
     assert.equal(parsed.length, Object.keys(FILES).length - 2); // all but the manifest and the changed chunk
     assert.deepEqual(JSON.parse(JSON.stringify(built.events)),
         [...changed['data/events.day0.json'], ...FILES['data/events.remainder.json']]);
@@ -318,7 +321,7 @@ function markStored(idb) {
     for (const record of idb.stores.get('files').data.values()) record.marker = 'seeded';
 }
 
-function stubRebuild(manager, app) {
+function stubRebuild(manager, loader) {
     const built = {};
     Object.assign(manager, {
         buildTagHierarchyMaps: () => ({ hierarchyTagsSet: new Set(), descendantsOf: {}, parentsOf: {}, childrenOf: {},
@@ -330,7 +333,7 @@ function stubRebuild(manager, app) {
         async calculateTagStatsAsync() {},
         async buildSearchIndexAsync() {}
     });
-    app._swapRefreshedState = () => { built.swapped = true; };
+    loader._swapRefreshedState = () => { built.swapped = true; };
     return built;
 }
 
@@ -338,10 +341,10 @@ test('with the inventory, an unchanged refresh downloads only the inventory, the
     const idb = fakeIndexedDB();
     await networkSession(idb);
     markStored(idb);
-    const { app, requests } = await cacheSession(idb, withInventory(FILES));
+    const { loader, requests } = await cacheSession(idb, withInventory(FILES));
     let applied = 0;
-    app._applyFreshSnapshot = async () => { applied++; };
-    await app._backgroundRefresh();
+    loader._applyFreshSnapshot = async () => { applied++; };
+    await loader.backgroundRefresh();
     assert.deepEqual(paths(requests).sort(), ['data/manifest.json', 'data/query-manifest.json', 'data/tags.json']);
     assert.equal(applied, 0);
     for (const record of idb.stores.get('files').data.values()) assert.equal(record.marker, 'seeded');
@@ -352,9 +355,9 @@ test('with the inventory, a refresh downloads only the changed file and rebuilds
     await networkSession(idb);
     markStored(idb);
     const changed = { ...FILES, 'data/events.day0.json': [{ id: 1, name: 'Café Jazz 🎷 (moved)' }] };
-    const { app, manager, cache, requests } = await cacheSession(idb, withInventory(changed));
-    const built = stubRebuild(manager, app);
-    await app._backgroundRefresh();
+    const { loader, manager, cache, requests } = await cacheSession(idb, withInventory(changed));
+    const built = stubRebuild(manager, loader);
+    await loader.backgroundRefresh();
     assert.deepEqual(paths(requests).sort(),
         ['data/events.day0.json', 'data/manifest.json', 'data/query-manifest.json', 'data/tags.json']);
     assert.equal(built.swapped, true);
@@ -383,8 +386,8 @@ test('an inventory that does not match the live manifest is ignored: every file 
     // manifest's exportedAt moved, the inventory still describes the old files.
     const reexported = { ...FILES, 'data/manifest.json': { days: ['2026-10-12'], exportedAt: 'later' },
         'data/events.day0.json': [{ id: 1, name: 'Café Jazz 🎷 (moved)' }] };
-    const { app, requests } = await cacheSession(idb, withInventory(reexported, FILES));
-    const fresh = await app._fetchFreshSnapshot();
+    const { loader, requests } = await cacheSession(idb, withInventory(reexported, FILES));
+    const fresh = await loader._fetchFreshSnapshot();
     assert.deepEqual(paths(requests).sort(), ['data/query-manifest.json', ...Object.keys(FILES)].sort());
     assert.equal(fresh.files.get('data/events.day0.json').unchanged, false);
 });
@@ -398,10 +401,24 @@ test('without an inventory (404) the refresh downloads everything, at most four 
         await new Promise(resolve => setTimeout(resolve, 5));
         inFlight--;
     };
-    const { app, requests } = await cacheSession(idb, FILES, { onFetch });
-    await app._fetchFreshSnapshot();
+    const { loader, requests } = await cacheSession(idb, FILES, { onFetch });
+    await loader._fetchFreshSnapshot();
     assert.deepEqual(paths(requests).sort(), ['data/query-manifest.json', ...Object.keys(FILES)].sort());
     assert.equal(peak, 4);
+});
+
+test('the refresh downloads behind everything else; a first visit does not', async () => {
+    const idb = fakeIndexedDB();
+    const priorities = [];
+    const onFetch = async (url, options) => { priorities.push(options.priority); };
+    await networkSession(idb, { onFetch });
+    assert.ok(priorities.length > 0);
+    assert.deepEqual([...new Set(priorities)], [undefined]);
+    priorities.length = 0;
+    const { loader } = await cacheSession(idb, FILES, { onFetch });
+    await loader._fetchFreshSnapshot();
+    assert.equal(priorities.length, 1 + Object.keys(FILES).length); // the inventory (404) and every file
+    assert.deepEqual([...new Set(priorities)], ['low']);
 });
 
 test('a failed refresh stops at the first error and never reaches the client error reporter', async () => {
@@ -410,10 +427,10 @@ test('a failed refresh stops at the first error and never reaches the client err
     const errors = [];
     const files = { ...FILES };
     delete files['data/tags.json']; // tags.json answers 404: the first queued download fails
-    const { app, requests } = await cacheSession(idb, files, { errors });
+    const { loader, requests } = await cacheSession(idb, files, { errors });
     let applied = 0;
-    app._applyFreshSnapshot = async () => { applied++; };
-    await app._backgroundRefresh();
+    loader._applyFreshSnapshot = async () => { applied++; };
+    await loader.backgroundRefresh();
     assert.equal(applied, 0);
     assert.deepEqual(errors, []);
     // The inventory (404), the manifest, then the four downloads the workers had
@@ -426,21 +443,59 @@ test('a network failure on the inventory fails the refresh without downloading a
     await networkSession(idb);
     const errors = [];
     const onFetch = async (url) => { if (url.startsWith('data/query-manifest.json')) throw new Error('Failed to fetch'); };
-    const { app, requests } = await cacheSession(idb, withInventory(FILES), { onFetch, errors });
-    await assert.rejects(app._fetchFreshSnapshot(), /Unable to connect/);
+    const { loader, requests } = await cacheSession(idb, withInventory(FILES), { onFetch, errors });
+    await assert.rejects(loader._fetchFreshSnapshot(), /Unable to connect/);
     assert.deepEqual([...new Set(paths(requests))], ['data/query-manifest.json']);
     assert.deepEqual(errors, []);
 });
 
+test('a refresh is saved in one step: a tab closed midway leaves the old snapshot, never a mix', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    const stores = () => [idb.stores.get('files').data, idb.stores.get('meta').data.get('snapshot')];
+    // A file of an earlier export that nothing lists any more.
+    stores()[0].set('data/events.remainder7.json', { url: 'data/events.remainder7.json', bytes: new Uint8Array(1), hash: 'old' });
+    const changed = { ...FILES, 'data/manifest.json': { days: ['2026-10-13'] }, 'data/events.day0.json': [{ id: 3, name: 'Next day' }],
+        'data/tags.json': { geotags: ['Uptown'] } };
+    const { loader } = await cacheSession(idb, changed);
+    const fresh = await loader._fetchFreshSnapshot();
+    const generations = new Set();
+    let saving = true;
+    const saved = loader._persistFreshSnapshot(fresh).then(() => { saving = false; });
+    while (saving) {
+        const [files, meta] = stores();
+        generations.add(Object.keys(meta.hashes).every(url => files.get(url)?.hash === meta.hashes[url]) ? meta.manifestDays[0] : 'mixed');
+        await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    await saved;
+    assert.deepEqual([...generations], ['2026-10-12']);
+    const [files, meta] = stores();
+    assert.deepEqual([...meta.manifestDays], ['2026-10-13']);
+    assert.deepEqual([...files.keys()].sort(), Object.keys(FILES).sort());
+    for (const url of Object.keys(FILES)) assert.equal(files.get(url).hash, meta.hashes[url], url);
+});
+
+test('day files that are over are neither downloaded nor counted as a change', async () => {
+    const idb = fakeIndexedDB();
+    await networkSession(idb);
+    const { app, loader, requests } = await cacheSession(idb, withInventory(FILES));
+    app.state.firstDayStr = '2026-10-13';
+    let applied = 0;
+    loader._applyFreshSnapshot = async () => { applied++; };
+    await loader.backgroundRefresh();
+    assert.equal(applied, 0);
+    assert.deepEqual(paths(requests).sort(), ['data/manifest.json', 'data/query-manifest.json', 'data/tags.json']);
+});
+
 test('a tab that becomes visible refreshes after a delay, and not if it is hidden again by then', async () => {
-    const { app, context } = load(fakeIndexedDB());
+    const { app, loader, context } = load(fakeIndexedDB());
     const timers = [];
     context.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
     context.clearTimeout = () => {};
     app.state.isInitialLoad = false;
-    app._lastRefreshCheck = 0;
+    loader.lastRefreshCheck = 0;
     let refreshes = 0;
-    app._backgroundRefresh = () => { refreshes++; };
+    loader.backgroundRefresh = () => { refreshes++; };
     context.document.visibilityState = 'visible';
     app._onVisibilityRecheck();
     assert.equal(refreshes, 0);

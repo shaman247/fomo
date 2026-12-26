@@ -100,7 +100,7 @@ $sources = $sources->fetchAll(PDO::FETCH_ASSOC);
         <dt>Short Name</dt><dd><?= h($event['short_name']) ?></dd>
         <?php endif; ?>
         <?php if ($event['emoji']): ?>
-        <dt>Emoji</dt><dd><?= $event['emoji'] ?></dd>
+        <dt>Emoji</dt><dd><?= h($event['emoji']) ?></dd>
         <?php endif; ?>
         <?php if ($event['sublocation']): ?>
         <dt>Sublocation</dt><dd><?= h($event['sublocation']) ?></dd>
@@ -157,7 +157,7 @@ $sources = $sources->fetchAll(PDO::FETCH_ASSOC);
     <h3>Location</h3>
     <dl class="detail-grid">
         <?php if ($event['loc_name']): ?>
-        <dt>Venue</dt><dd><?= $event['loc_emoji'] ?? '' ?> <?= detailLink('locations', $event['loc_id'], $event['loc_name'], null, 'event-link') ?></dd>
+        <dt>Venue</dt><dd><?= h($event['loc_emoji']) ?> <?= detailLink('locations', $event['loc_id'], $event['loc_name'], null, 'event-link') ?></dd>
         <?php if ($event['address']): ?>
         <dt>Address</dt><dd class="text-wrap"><?= h($event['address']) ?></dd>
         <?php endif; ?>
@@ -226,7 +226,7 @@ $sources = $sources->fetchAll(PDO::FETCH_ASSOC);
                 <?php endif; ?>
                 <span class="muted">#<?= $src['id'] ?></span>
                 <?php if ($src['emoji']): ?>
-                <span><?= $src['emoji'] ?></span>
+                <span><?= h($src['emoji']) ?></span>
                 <?php endif; ?>
             </div>
             <div class="source-content"><?= h($src['name']) ?></div>

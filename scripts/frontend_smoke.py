@@ -13,6 +13,7 @@ Per case it fails on:
 - map sprites that never render (rendered `marker-symbols` features whose
   sprite image is missing or fully transparent) — the DPR 1.25 bug was a
   console error plus blank sprites, not an exception
+- a headline without words, or phone filters that do not open
 - (timezone cases) event times or the default list differing from the
   America/New_York-device reference run
 - (reference case) the client ErrorReporter not beaconing a deliberate error
@@ -95,7 +96,15 @@ SPRITE_STATUS_JS = """
     const map = window.__smokeMap;
     if (!map) return { stage: 'no map' };
     if (!map.getLayer('marker-symbols')) return { stage: 'no marker layer' };
-    const features = map.queryRenderedFeatures({ layers: ['marker-symbols'] });
+    // Events arrive in steps. Until the last one, runs differ in what they show, and
+    // MapLibre throws while a tile still draws the data of the step before.
+    if (!document.querySelector('#phase2-loading-indicator.done')) return { stage: 'events still loading' };
+    let features;
+    try {
+        features = map.queryRenderedFeatures({ layers: ['marker-symbols'] });
+    } catch (error) {
+        return { stage: String(error) };
+    }
     const ids = [...new Set(features.map(f => f.properties.iconImageId).filter(Boolean))];
     let ok = 0, blank = 0, missing = 0;
     for (const id of ids) {
@@ -111,17 +120,53 @@ SPRITE_STATUS_JS = """
 """
 
 LIST_NAMES_JS = """
-() => [...document.querySelectorAll('#results-container .popup-event-card')]
+() => [...document.querySelectorAll('#results-container .list-row')]
     .slice(0, 10).map(card => (card.getAttribute('aria-label') || '').replace(/^Open /, ''))
 """
 
-POPUP_TIMES_JS = """
-() => [...document.querySelectorAll('.maplibre-popup-content .popup-event-card')]
-    .filter(card => card.querySelector('.popup-event-card-datetime'))
-    .map(card => [
-        (card.querySelector('.popup-event-card-name')?.textContent || '').replace(/[\\s\\u00a0\\u2606\\u2605]+$/, ''),
-        card.querySelector('.popup-event-card-datetime').innerText.trim()
-    ])
+# The event on the card, then the others at its venue. A countdown moves on between two runs.
+CARD_TIMES_JS = """
+() => {
+    const card = document.querySelector('.maplibre-popup-content.event-card');
+    const text = selector => [...card.querySelectorAll(selector)].map(el => el.innerText.trim()).join('; ')
+        .replace(/\\bIn \\d+ min/, 'In … min');
+    return [[card.querySelector('.event-card-name').firstChild.textContent, text('.event-card-time, .event-card-dates')],
+        ...[...card.querySelectorAll('.event-row')].map(row => [...row.querySelector('.event-row-text').children]
+            .map(el => el.textContent.replace(/\\bIn \\d+ min/, 'In … min')))];
+}
+"""
+
+# The headline and the number of events under it
+HEADLINE_JS = """
+() => {
+    const words = document.querySelector('.headline-title')?.textContent.trim();
+    if (!words) return 'no headline';
+    if (!document.title.startsWith(words)) return `the page is called ${document.title}`;
+    return /^[\\d,]+ events?/.test(document.getElementById('list-toggle').textContent) ? 'ok' : 'no number of events';
+}
+"""
+
+# On a phone every filter is in one list, with its menu inside
+FILTER_LIST_JS = """
+async () => {
+    const button = document.getElementById('filters-button'), list = document.getElementById('filter-list');
+    const shown = element => element.getBoundingClientRect().height > 0, later = () => new Promise(r => setTimeout(r, 400));
+    if (!shown(button)) return 'no Filters button';
+    if (shown(list)) return 'the list is open before the button was pressed';
+    button.click();
+    await later();
+    if (!shown(list)) return 'the button did not open the list';
+    if (button.getAttribute('aria-expanded') !== 'true') return 'aria-expanded not set';
+    for (const row of list.querySelectorAll('.filter-list-row')) {
+        row.click();
+        await later();
+        const body = document.getElementById(row.getAttribute('aria-controls'));
+        if (body.getBoundingClientRect().height < 80) return `${row.textContent}: its menu did not open`;
+    }
+    list.querySelector('.filter-list-done').click();
+    await later();
+    return shown(list) ? 'the list did not close' : 'ok';
+}
 """
 
 # Emulates pre-Safari-17 WebKit: no Popover API, and matches(':popover-open') throws.
@@ -137,21 +182,19 @@ LEGACY_WEBKIT_SCRIPT = """
 })();
 """
 
-# Under the legacy script: panels start hidden, the button opens one, an outside tap closes it.
+# Under the legacy script: menus start hidden, the button opens one, an outside tap closes it.
 POPOVER_FALLBACK_JS = """
 async () => {
-    const button = document.getElementById('format-selector-button');
-    const panel = document.getElementById('format-selector-panel');
-    if (!button || !panel) return 'selector missing';
-    const shown = () => getComputedStyle(panel).display !== 'none';
-    if (shown()) return 'panel visible before opening';
+    const button = document.getElementById('filters-button'), list = document.getElementById('filter-list');
+    const shown = () => getComputedStyle(list).display !== 'none';
+    if (shown()) return 'list visible before opening';
     button.click();
     await new Promise(r => setTimeout(r, 100));
-    if (!shown()) return 'button did not open the panel';
+    if (!shown()) return 'button did not open the list';
     if (button.getAttribute('aria-expanded') !== 'true') return 'aria-expanded not set';
     document.body.click();
     await new Promise(r => setTimeout(r, 100));
-    if (shown()) return 'outside click did not close the panel';
+    if (shown()) return 'outside click did not close the list';
     return 'ok';
 }
 """
@@ -241,10 +284,13 @@ async def run_case(browser, base_url, case, timeout):
         if case['tz_probe'] and not result['failures']:
             await probe_times(page, result)
 
-        if case['legacy_webkit'] and not result['failures']:
-            verdict = await page.evaluate(POPOVER_FALLBACK_JS)
+        for name, wanted, script in (('headline', True, HEADLINE_JS), ('filter list', case['mobile'], FILTER_LIST_JS),
+                                     ('popover fallback', case['legacy_webkit'], POPOVER_FALLBACK_JS)):
+            if not wanted or result['failures']:
+                continue
+            verdict = await page.evaluate(script)
             if verdict != 'ok':
-                result['failures'].append(f'popover fallback: {verdict}')
+                result['failures'].append(f'{name}: {verdict}')
 
         if case['reporter_probe']:
             await page.evaluate(f"setTimeout(() => {{ throw new Error('{REPORTER_PROBE_MESSAGE}'); }})")
@@ -282,24 +328,24 @@ async def run_case(browser, base_url, case, timeout):
 
 
 async def probe_times(page, result):
-    """Record the default list and the event times in the first listed event's popup."""
+    """Record the default list and the event times on the first listed event's card."""
     # DOM clicks: the first-visit welcome modal covers the page for real pointer input.
-    await page.evaluate("() => document.querySelector('#sheet-handle')?.click()")
+    await page.evaluate("() => document.querySelector('#list-toggle')?.click()")
     try:
-        await page.wait_for_selector('#results-container .popup-event-card', state='attached', timeout=8000)
+        await page.wait_for_selector('#results-container .list-row', state='attached', timeout=8000)
     except Exception:
         result['failures'].append('tz: event list never rendered')
         return
     result['list'] = await page.evaluate(LIST_NAMES_JS)
     # Every case opens its own first event; when the lists match, that's the same event.
-    await page.evaluate("() => document.querySelector('#results-container .popup-event-card').click()")
+    await page.evaluate("() => document.querySelector('#results-container .list-row').click()")
     try:
-        await page.wait_for_selector('.maplibre-popup-content .popup-event-card-datetime', state='attached', timeout=8000)
+        await page.wait_for_selector('.maplibre-popup-content.event-card .event-card-time', state='attached', timeout=8000)
     except Exception:
-        result['failures'].append('tz: no event popup with times opened')
+        result['failures'].append('tz: no event card opened')
         return
     await asyncio.sleep(0.5)
-    result['times'] = dict(await page.evaluate(POPUP_TIMES_JS))
+    result['times'] = dict(await page.evaluate(CARD_TIMES_JS))
 
 
 def compare_times(result, reference):

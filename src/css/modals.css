@@ -3,7 +3,8 @@
  * Modal and Dialog Styles
  * ============================================================================
  *
- * Modal dialogs and notifications:
+ * Modal dialogs (native <dialog>s, also the base of Favorites in interests.css)
+ * and notifications:
  * - Settings modal with radio options
  * - Welcome modal with info and links
  * - Toast notifications for user feedback
@@ -16,25 +17,10 @@
  * Mobile behavior: Toast notifications adjust size and position
  */
 
-.modal {
-    display: none;
-    position: fixed;
-    z-index: var(--z-modal);
-    left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.6);
-    backdrop-filter: blur(3px);
-    align-items: center;
-    justify-content: center;
-}
-
-.modal.show {
-    display: flex;
-}
-
 .modal-content {
+    padding: 0;
+    border: none;
+    color: var(--primary-text);
     background-color: var(--secondary-bg);
     border-radius: var(--radius-card);
     box-shadow: var(--popup-shadow);
@@ -49,6 +35,20 @@
     animation: modal-slide-in 0.2s ease-out;
 }
 
+.modal-content:not([open]) {
+    display: none;
+}
+
+/* Focus rests on a dialog that has no control of its own; it needs no ring. */
+.modal-content:focus {
+    outline: none;
+}
+
+.modal-content::backdrop {
+    background: rgb(0 0 0 / 40%);
+    backdrop-filter: blur(3px);
+}
+
 @keyframes modal-slide-in {
     from {
         opacity: 0;
@@ -58,12 +58,6 @@
         opacity: 1;
         transform: translateY(0);
     }
-}
-
-.modal-logo {
-    display: block;
-    width: 144px;
-    height: auto;
 }
 
 .modal-header {
@@ -100,7 +94,7 @@
 
 .modal-close-btn:hover {
     background-color: var(--tertiary-bg);
-    color: var(--popup-close-hover);
+    color: var(--primary-text);
 }
 
 .modal-body {
@@ -155,39 +149,12 @@
 
 .setting-option input[type="radio"]:focus-visible,
 .setting-option input[type="checkbox"]:focus-visible {
-    outline: 2px solid var(--accent-color);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
 }
 
 .setting-option span {
     flex: 1;
-}
-
-.emoji-preview {
-    display: inline-block;
-    font-size: 1.32em;
-    vertical-align: middle;
-}
-
-.emoji-preview-noto {
-    vertical-align: middle;
-    display: inline-block;
-}
-
-.setting-status {
-    font-size: 1.02em;
-    color: var(--secondary-text);
-    font-style: italic;
-    margin-left: auto;
-    white-space: nowrap;
-}
-
-.setting-status.loading {
-    color: var(--accent-color);
-}
-
-.setting-status.loaded {
-    color: var(--accent-hover);
 }
 
 /* === Welcome Modal Specific Styles === */
@@ -200,7 +167,7 @@
 }
 
 #welcome-modal .modal-body h3 {
-    color: var(--accent-color);
+    color: var(--accent-text);
     font-family: var(--font-family);
     font-size: 1.32em;
     font-weight: 500;
@@ -208,39 +175,26 @@
     margin-bottom: 12px;
 }
 
-#welcome-modal {
-    display: flex;
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity 0.8s ease, visibility 0.8s ease;
+/* Fades in and out. Browsers without discrete transitions just close it. */
+@keyframes welcome-fade-in {
+    from { opacity: 0; }
 }
 
-#welcome-modal.show {
-    opacity: 1;
-    visibility: visible;
-}
-
-/* Welcome + settings modals: lighter overlay dim, and the same translucent
-   surface treatment as the filter-panel pill controls. */
 #welcome-modal,
-#settings-modal {
-    background-color: rgba(0, 0, 0, 0.4);
+#welcome-modal::backdrop {
+    opacity: 0;
+    transition: opacity 0.8s ease, display 0.8s allow-discrete, overlay 0.8s allow-discrete;
 }
 
-#welcome-modal .modal-content,
-#settings-modal .modal-content,
-#interests-dialog {
-    background-color: color-mix(in srgb, var(--primary-bg) 85%, transparent);
-    backdrop-filter: blur(3px);
-    -webkit-backdrop-filter: blur(3px);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-modal);
+#welcome-modal[open],
+#welcome-modal[open]::backdrop {
+    opacity: 1;
+    animation: welcome-fade-in 0.8s ease;
 }
 
-#welcome-modal .modal-content {
-    position: relative;
-    animation: none;
-    transition: opacity 0.8s ease, transform 0.8s ease;
+/* Fading out, it is still painted but no longer in the way. */
+#welcome-modal:not([open]) {
+    pointer-events: none;
 }
 
 #welcome-modal .modal-body {
@@ -304,30 +258,16 @@
 }
 
 #welcome-modal .modal-body li strong {
-    color: var(--accent-color);
+    color: var(--accent-text);
 }
 
 #welcome-modal .modal-body a {
-    color: var(--accent-color);
+    color: var(--accent-text);
 }
 
 #welcome-modal .modal-body a:hover {
-    color: var(--accent-hover);
+    color: var(--accent-text-hover);
     text-decoration: underline;
-}
-
-#welcome-modal .modal-body a.external-link {
-    text-decoration: none;
-}
-
-#welcome-modal .modal-body a.external-link:hover {
-    text-decoration: none;
-}
-
-#welcome-modal .modal-body a.external-link svg {
-    width: 1.1em;
-    height: 1.1em;
-    vertical-align: -0.15em;
 }
 
 /* === Feedback Modal Styles === */
@@ -361,7 +301,7 @@
 
 #feedback-message:focus {
     outline: none;
-    border-color: var(--accent-color);
+    border-color: var(--accent-text);
 }
 
 #feedback-message::placeholder {
@@ -412,11 +352,11 @@
 }
 
 .feedback-status.loading {
-    color: var(--accent-color);
+    color: var(--accent-text);
 }
 
 .feedback-status.success {
-    color: var(--accent-color);
+    color: var(--accent-text);
 }
 
 .feedback-status.error {
@@ -440,6 +380,7 @@
     transition: opacity 0.3s ease, transform 0.3s ease;
     pointer-events: none;
     max-width: 90%;
+    overflow-wrap: anywhere; /* a link that could not be copied */
     text-align: center;
     font-size: 17px;
     border: 1px solid var(--border-color);
@@ -452,12 +393,12 @@
 }
 
 .toast-notification.success {
-    background: linear-gradient(135deg, #2d5016 0%, #1a3d0f 100%);
+    background: #234613;
     border-color: var(--accent-color);
 }
 
 .toast-notification.error {
-    background: linear-gradient(135deg, #5c1a1a 0%, #3d0f0f 100%);
+    background: #4c1515;
     border-color: #ff6b6b;
 }
 
@@ -466,10 +407,6 @@
 @media (max-width: 768px) {
     .modal-content {
         max-width: 460px;
-    }
-
-    .modal-logo {
-        width: 122px;
     }
 
     .modal-header {
@@ -511,7 +448,4 @@
     font-size: 0.8rem;
     z-index: 20;
     pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-    #welcome-modal { transition: none; }
 }

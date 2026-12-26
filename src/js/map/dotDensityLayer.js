@@ -1,7 +1,8 @@
-/** Passive dark-theme dots: accumulate coverage, blend format hues and brighten overlaps in OKLab.
+/** Dark-theme dots: accumulate coverage, blend format hues and brighten overlaps in OKLab.
  * Custom-layer API: https://maplibre.org/maplibre-gl-js/docs/API/interfaces/CustomLayerInterface/
  * No map-pixel readbacks or DOM overlays; the density buffer is cached until
  * the camera, viewport or eligible/promoted places change.
+ * Clicks and hover are MapManager's (_dotAt), from the same places.
  */
 const DotDensityLayer = (() => {
     const id = 'marker-dot-density';
