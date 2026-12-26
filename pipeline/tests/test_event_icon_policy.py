@@ -325,6 +325,24 @@ class IconPolicyTests(unittest.TestCase):
         # Without the hierarchy view, tag differences fall back to exact comparison.
         self.assertFalse(input_matches(dict(EVENT, tags=['Go', 'Free']), row))
 
+    def test_a_format_split_keeps_the_icon_approved_under_the_old_format(self):
+        """2026-12-25: storytimes typed Reading became Storytime; the question is the same."""
+        import event_icon_policy as policy
+        view = dict(ancestors={}, roots={'family'}, curated={'Storytime', 'Family', 'Go'}, places=set())
+        old = dict(EVENT, event_type='Reading', tags=['Storytime', 'Family', 'Go'])
+        row = self.reviewed(event=old)
+        with patch.object(policy, '_tag_view', view):
+            split = dict(old, event_type='Storytime')
+            self.assertTrue(input_matches(split, row) and context_matches(split, row))
+            self.assertEqual(export_icon(split, row), 'game-go')
+            for changed in (dict(old, event_type='Class'), dict(split, name='Chess Night'),
+                            dict(split, tags=['Storytime', 'Family'])):
+                with self.subTest(changed=changed):
+                    self.assertFalse(input_matches(changed, row) and context_matches(changed, row))
+            # Only from the old format to the new one.
+            back = self.reviewed(event=split)
+            self.assertFalse(input_matches(old, back) and context_matches(old, back))
+
     def test_added_tags_keep_review_but_a_refined_parent_requeues(self):
         """D24: additions alone keep the icon; a child tag that makes a held
         parent implied (Board Games -> Go) is a refinement and re-queues."""

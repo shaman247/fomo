@@ -106,6 +106,16 @@ The tag export includes an `icon_ids` map read directly from the database. The b
 ./venv/bin/python pipeline/tag_icon_assignments.py --apply --tag MTG --icon fallback --export
 ```
 
+Many tags at once, and a check of all of them (2026-12-26):
+
+```sh
+# [{"tag": "Concert", "scope": "event", "icon": "format-live-band"}, {"tag": "SoHo", "scope": "venue", "emoji": "📍"}]
+./venv/bin/python pipeline/tag_icon_assignments.py --changes changes.json            # dry run; add --apply --backup FILE --export
+./venv/bin/python pipeline/tag_icon_assignments.py --audit                           # read-only; exit 1 if anything is listed
+```
+
+`--changes` refuses the whole file on an unknown tag, icon or emoji, a duplicate or a stray key. `--audit` lists curated tags with no picture, an unknown icon, an emoji without artwork, a place without 📍, and a topic with 📍. Only `--changes` with an `emoji` changes `tags.emoji`.
+
 The seed preserves existing non-null choices and only fills empty fields; do not schedule it as recurring maintenance, since intentionally cleared fields are empty too. Ordinary pipeline exports never reseed. Manual `--tag` edits can replace or clear a choice. All database writes and local exports take the shared lock. Nothing is uploaded by these commands.
 
 The shared chip renderer covers filter/search chips, popup tag labels, and tag Favorites. Event/place Favorites labels opt out of tag lookup. Selected tag colors use the custom artwork, while forbidden states and palette-driven themes retain their styling. Existing cached exports without `icon_ids` continue to show emoji.

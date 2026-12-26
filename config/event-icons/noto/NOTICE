@@ -3,8 +3,204 @@ Upstream https://github.com/googlefonts/noto-emoji at 8998f5dd683424a73e2314a8c1
 SVG/PNG artwork is distributed under Apache-2.0; see LICENSE.
 Region flag designs originate in upstream third_party/region-flags; see upstream README.
 
-Fomo custom ensemble adaptations (2026-09-08):
-art/brass-band.svg adapts Noto U+1F3BA with an original trombone.
-art/big-band.svg adapts Noto U+1F3B7, U+1F3BA and U+1F941.
-art/jazz-piano-trio.svg adapts Noto U+1F3B9 and U+1F941 with an original bass-clef symbol.
-Modified composition, scale and placement; original Noto copyright and Apache-2.0 license retained.
+Fomo custom icon redraw (2026-12-25), files containing adapted Noto artwork:
+art/academic-exam-prep.svg: U+270F.
+art/animal-drawing.svg: U+270F, U+1F418.
+art/art-auction.svg: U+1F5BC.
+art/artist-studio-visit.svg: U+1F3A8.
+art/ballet-barre.svg: U+1FA70.
+art/beekeeping.svg: U+1F41D.
+art/blacksmithing.svg: U+1F528.
+art/block-party.svg: U+1F388.
+art/board-games.svg: U+1F3B2.
+art/book-club.svg: U+1F4D6.
+art/book-sale.svg: U+1F3F7, U+1F4DA.
+art/cake-decorating.svg: U+1F353.
+art/candle-making.svg: U+1F56F.
+art/card-making.svg: U+270F, U+2764.
+art/cemetery-walk.svg: U+1F333, U+1FAA6.
+art/ceramic-painting.svg: U+1F338, U+1F58C.
+art/choir.svg: U+1F468, U+1F469, U+1F471+U+200D+U+2640.
+art/cider-tasting.svg: U+1F34E.
+art/clay-handbuilding.svg: U+1F932.
+art/climate-talk.svg: U+1F30D, U+1F321.
+art/clothing-swap.svg: U+1F455, U+1F457.
+art/cocktail-shaker.svg: U+1F378.
+art/coffee-cupping.svg: U+1F944.
+art/community-recycling.svg: U+267B, U+1F96B.
+art/composting.svg: U+267B, U+1F343, U+1F34C, U+1F34E, U+1F955, U+1F95A.
+art/conversation-practice.svg: U+1F5E3.
+art/costume-contest.svg: U+1F3C6.
+art/creature-feature.svg: U+1F996.
+art/cross-stitch.svg: U+1FAA1.
+art/dance-partner.svg: U+1F483, U+1F57A.
+art/debate.svg: U+1F5E3.
+art/digital-illustration.svg: U+1F98A.
+art/donation-drive.svg: U+2764, U+1F9E6, U+1F9F8.
+art/drag-show.svg: U+2728.
+art/emergency-preparedness.svg: U+1F392, U+1F526.
+art/escape-room.svg: U+23F1, U+1F511, U+1F512, U+1F6AA.
+art/expert-panel.svg: U+1F468, U+1F468+U+200D+U+1F9B3, U+1F469+U+200D+U+1F9B0.
+art/film-festival.svg: U+1F3AC.
+art/financial-literacy.svg: U+1FA99.
+art/first-aid-training.svg: U+1FA79.
+art/food-distribution.svg: U+1F34E, U+1F955, U+1F956, U+1F96B, U+1F96C.
+art/food-walking-tour.svg: U+1F374, U+1F45F.
+art/fragrance-appreciation.svg: U+1F338.
+art/gallery-reception.svg: U+1F5BC, U+1F942.
+art/garden-stewardship.svg: U+1F331, U+1F337, U+1F96C.
+art/ghost-tour.svg: U+1F47B, U+1F526.
+art/group-hike.svg: U+1F3D4, U+1F97E.
+art/headshot-session.svg: U+1F469+U+200D+U+1F4BC, U+1F4F7.
+art/horror-film.svg: U+1F315, U+1F3DA, U+1F987.
+art/hydroponics.svg: U+1F96C.
+art/ikebana.svg: U+1F338, U+1F33A.
+art/invasive-plant-identification.svg: U+26A0, U+1F33F, U+1F50D.
+art/journaling.svg: U+1F4D4, U+1F58A.
+art/junk-journaling.svg: U+1F33C, U+1F39F, U+1F98B.
+art/karaoke.svg: U+1F3A4.
+art/kids-stem.svg: U+2699.
+art/knife-skills.svg: U+1F52A.
+art/landscape-painting.svg: U+1F58C.
+art/letter-writing.svg: U+2764, U+1F58B.
+art/line-dance.svg: U+1F468, U+1F469.
+art/literary-open-mic.svg: U+1F3A4, U+1F4D6.
+art/litter-cleanup.svg: U+1F964.
+art/miniature-houses.svg: U+1F3E0, U+1F932.
+art/mixed-crafts.svg: U+2702.
+art/mixed-open-mic.svg: U+1F3A4.
+art/museum-sleepover.svg: U+1F319, U+1F3DB, U+1F634.
+art/musical-chairs.svg: U+1F3B5, U+1FA91.
+art/musical-theater.svg: U+1F46F+U+200D+U+2640.
+art/oil-painting.svg: U+1F3A8.
+art/oktoberfest.svg: U+1F37A, U+1F968.
+art/outdoor-cinema.svg: U+1F319, U+1F37F.
+art/paint-and-sip.svg: U+1F377, U+1F3A8.
+art/pantry-restocking.svg: U+1F35E, U+1F96B, U+1FAD9.
+art/park-stewardship.svg: U+1F333.
+art/party-cruise.svg: U+1F3B5, U+1F6F3, U+1FAA9.
+art/pet-costume-contest.svg: U+1F436, U+1F947.
+art/photography-walk.svg: U+1F45F, U+1F4F7.
+art/piano-trio.svg: U+1F3BB.
+art/pilates.svg: U+1F468.
+art/planetarium.svg: U+1FA90.
+art/plant-swap.svg: U+1F331, U+1F337.
+art/play-dough.svg: U+2B50.
+art/poetry-writing.svg: U+1F4DC, U+1FAB6.
+art/pole-dance.svg: U+1F938+U+200D+U+2640.
+art/political-talk.svg: U+2B50, U+1F3DB.
+art/preschool-multisport.svg: U+26BD, U+1F3C0.
+art/pressed-flowers.svg: U+1F338, U+1F33C, U+1F33F, U+1F343.
+art/puzzle-swap.svg: U+1F9E9.
+art/radio-theater.svg: U+1F3AD, U+1F4FB.
+art/rakugo.svg: U+1F468.
+art/ravioli.svg: U+1F33F.
+art/reading-to-dogs.svg: U+1F436, U+1F4D6.
+art/research-symposium.svg: U+1F52C.
+art/resin-jewelry.svg: U+2728, U+1F33C, U+1F343.
+art/rubber-stamping.svg: U+2B50.
+art/scavenger-hunt.svg: U+1F50D.
+art/science-fiction-film.svg: U+1F680, U+1FA90.
+art/screenwriting.svg: U+270F, U+1F3AC.
+art/seed-collecting.svg: U+1F33B.
+art/seining.svg: U+1F41F.
+art/sensory-play.svg: U+2B50, U+1FAA3.
+art/silent-disco.svg: U+1F3A7, U+1FAA9.
+art/silent-reading.svg: U+1F4D6, U+1F92B.
+art/singalong.svg: U+1F3B5, U+1F603, U+1F604.
+art/spelling-bee.svg: U+1F41D.
+art/still-life-painting.svg: U+1F34E, U+1F350, U+1F490, U+1F58C.
+art/superhero-film.svg: U+1F9B8.
+art/support-group.svg: U+2764.
+art/take-home-kit.svg: U+2702, U+2B50, U+1F58C, U+1F58D.
+art/tech-help.svg: U+1F4BB.
+art/terrarium.svg: U+1F335, U+1F33F, U+1F344.
+art/therapy-dog-visit.svg: U+2764, U+1F436.
+art/tower-race.svg: U+1F3C1, U+1F3C3.
+art/track-running.svg: U+1F45F.
+art/trading-card-games.svg: U+26A1, U+1F343, U+1F525.
+art/tree-care.svg: U+1F333.
+art/tree-identification.svg: U+1F333, U+1F341, U+1F50D.
+art/upcycling.svg: U+267B.
+art/urban-sketching.svg: U+270F, U+1F3D9.
+art/video-game-music-concert.svg: U+1F3AE, U+1F3B5.
+art/walking-tour.svg: U+1F45F, U+1F4CD.
+art/watercolor.svg: U+1F58C.
+art/wine-chocolate-pairing.svg: U+1F36B, U+1F377.
+art/zine-making.svg: U+2702, U+2B50.
+Modified composition, scale, placement and, in places, color; original Noto copyright and Apache-2.0 license retained.
+
+Fomo new icons (2026-12-25), files containing adapted Noto artwork:
+art/activity-yoga.svg: U+1F469.
+art/civic-meeting.svg: U+1F3DB.
+art/craft-screen-printing.svg: U+1F455.
+art/craft-vision-board.svg: U+2708, U+2764, U+2B50.
+art/dance-contemporary.svg: U+1F469.
+art/equipment-pilates-reformer.svg: U+1F468.
+art/format-animation.svg: U+1F431.
+art/format-sculpture-exhibition.svg: U+1F468.
+art/genre-holiday-film.svg: U+1F3AC.
+art/genre-romance-film.svg: U+2764.
+art/hip-hop-dance.svg: U+1F468.
+art/kids-dance.svg: U+1F467.
+art/live-opera.svg: U+1F471+U+200D+U+2640.
+art/opera-screening.svg: U+1F471+U+200D+U+2640.
+art/qigong.svg: U+1F468.
+art/storytime.svg: U+1F4D6.
+art/tai-chi.svg: U+1F468, U+270B.
+art/zumba.svg: U+1F469.
+art/activity-race-volunteering.svg: U+1F3C3.
+art/cabaret.svg: U+1F399, U+1F3A9.
+art/craft-ornament-making.svg: U+1F58C.
+art/craft-scale-models.svg: U+1F58C.
+art/craft-scrapbooking.svg: U+1F338, U+1F467, U+2702, U+2764.
+art/craft-snow-globe.svg: U+1F384, U+26C4.
+art/craft-wreath-making.svg: U+1F380.
+art/dance-belly-dance.svg: U+1F469.
+art/dance-tango.svg: U+1F339, U+1F468, U+1F469.
+art/format-burlesque.svg: U+1F469, U+1FAB6.
+art/format-holiday-market.svg: U+1F381, U+1F384.
+art/genre-early-music.svg: U+1F468.
+art/genre-silent-film.svg: U+1F92B.
+art/improv-comedy.svg: U+1F468.
+art/musical-improv.svg: U+1F468.
+art/tribute-concert.svg: U+1F3A4, U+1F468.
+art/activity-kids-art.svg: U+1F58C, U+270B.
+art/craft-drawing.svg: U+270F.
+art/format-family-film.svg: U+1F37F, U+1F9D2.
+art/format-jazz-vocal.svg: U+1F399, U+1F469.
+art/format-laser-music-show.svg: U+1F3B5.
+art/format-lecture.svg: U+1F468.
+art/format-museum-tour.svg: U+1F5BC, U+1F9D1.
+art/format-sports-watch-party.svg: U+1F37A, U+26BD.
+art/genre-action-film.svg: U+1F3AC, U+1F4A5.
+art/genre-comedy-film.svg: U+1F3AC, U+1F602.
+art/genre-punk.svg: U+1F468.
+art/genre-reggae.svg: U+1F334.
+art/genre-rnb-soul.svg: U+1F3A4, U+1F469+U+200D+U+1F9B1.
+art/holiday-new-years-countdown.svg: U+1F55B.
+art/activity-cooking-class.svg: U+1F963, U+1F9D1+U+200D+U+1F373.
+art/activity-video-games.svg: U+1F3AE.
+art/art-history-talk.svg: U+1F469, U+1F5BC.
+art/author-conversation.svg: U+1F3A4, U+1F4D6.
+art/fantasy-film.svg: U+1F3F0, U+1F409.
+art/format-dance-party.svg: U+1FAA9.
+art/format-stage-play.svg: U+1F3AD, U+1F46F.
+art/genre-jazz.svg: U+1F3B7.
+art/language-learning.svg: U+1F9D1.
+art/live-film-score.svg: U+1F315, U+1F3BB.
+art/rooftop-party.svg: U+1F378, U+1F379, U+1FAA9.
+art/teen-advisory-board.svg: U+1F466, U+1F467, U+1F4A1, U+1F9D2, U+270B.
+art/big-band.svg: U+1F3B7, U+1F3BA, U+1F468, U+1F9D1, U+1F9D4.
+art/brass-band.svg: U+1F3BA, U+1F468, U+1F469.
+art/ensemble-chamber.svg: U+1F3BB, U+1F469, U+1F9D1.
+art/ensemble-music-duo.svg: U+1F3A4, U+1F469, U+1F9D1.
+art/format-live-band.svg: U+1F3A4, U+1F3B8, U+1F468, U+1F469, U+1F9D4.
+art/genre-blues.svg: U+1F3B8, U+1F468.
+art/genre-latin-music.svg: U+1F9D1.
+art/jazz-piano-trio.svg: U+1F3BB, U+1F468, U+1F468+U+200D+U+1F9B3, U+1F469.
+art/music-jam.svg: U+1F3B7, U+1F3B8, U+1F469, U+1F9D4, U+1FA98.
+art/orchestra.svg: U+1F468+U+200D+U+1F9B3.
+art/singer-songwriter.svg: U+1F3A4, U+1F469.
+art/string-quartet.svg: U+1F3BB, U+1F468, U+1F468+U+200D+U+1F9B3, U+1F469, U+1F9D1.
+Modified composition, scale, placement and, in places, color; original Noto copyright and Apache-2.0 license retained.

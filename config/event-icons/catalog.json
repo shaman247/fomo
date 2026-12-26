@@ -129,12 +129,12 @@
     },
     {
       "id": "glassblowing",
-      "label": "Glassblowing",
+      "label": "Glassblowing and flameworking",
       "provider": "custom",
       "source": "art/glassblowing.svg",
       "fallback_emoji": "🎨",
-      "use_for": "Glassblowing classes, participatory glass shaping with a blowpipe.",
-      "avoid_for": "Fused/stained glass, generic glass art, or unrelated flame work."
+      "use_for": "Glassblowing, flameworking and lampworking classes where participants shape hot glass with a blowpipe or torch.",
+      "avoid_for": "Fused/stained glass, cold glasswork, generic glass art, or unrelated flame work."
     },
     {
       "id": "sport-pickleball",
@@ -556,8 +556,8 @@
       "provider": "custom",
       "source": "art/stand-up-comedy.svg",
       "fallback_emoji": "🎤",
-      "use_for": "Stand-up comedy shows, spoken comic sets and participatory stand-up open mics.",
-      "avoid_for": "Sketch/improv theater without stand-up, films, generic theater comedy, singing, or comedy only incidental to another activity."
+      "use_for": "Stand-up comedy shows, spoken comic sets and participatory stand-up open mics, including comedy-club shows, comedian lineups and a comedian's tour date when the listing names no other comedy format.",
+      "avoid_for": "Sketch/improv theater without stand-up, films, comic plays, singing, or comedy only incidental to another activity."
     },
     {
       "id": "craft-mending",
@@ -889,7 +889,7 @@
       "provider": "custom",
       "source": "art/track-running.svg",
       "fallback_emoji": "🏃🏽",
-      "use_for": "Running workouts, interval training and running events explicitly conducted on an athletics track.",
+      "use_for": "Running workouts and interval training on an athletics track, and indoor or outdoor track and field meets.",
       "avoid_for": "Road or trail running, off-track tempo or hill sessions, walking, railway tracks, motor racing, or a club named Track Club whose event is not on a track."
     },
     {
@@ -1331,7 +1331,7 @@
       "source": "art/dance-partner.svg",
       "fallback_emoji": "💃",
       "use_for": "Partner Dance, Social Dance and explicit paired dance styles such as ballroom dance, salsa, bachata, swing and Lindy Hop.",
-      "avoid_for": "Music-only tango/salsa concerts, solo dance, venue Ballrooms as rooms, or a fixed gender pairing requirement."
+      "avoid_for": "Tango with its own icon, music-only tango/salsa concerts, solo dance, venue Ballrooms as rooms, or a fixed gender pairing requirement."
     },
     {
       "id": "dance-contemporary",
@@ -1947,12 +1947,12 @@
     },
     {
       "id": "dance-zumba",
-      "label": "Zumba",
+      "label": "Zumba and dance fitness",
       "source": "art/zumba.svg",
       "provider": "custom",
       "fallback_emoji": "💃",
-      "use_for": "Explicit Zumba and floor-based Zumba Gold dance-fitness classes; a generic grounded athletic dance pose symbolizes the named format.",
-      "avoid_for": "Generic dance, music-only performances, chair-only or aquatic variants, a specific routine or intensity guarantee, or official brand affiliation."
+      "use_for": "Zumba, Zumba Gold and other dance-fitness or dance-cardio classes done standing on the floor.",
+      "avoid_for": "Classes that teach a dance style, step aerobics, chair-only or aquatic classes, strength or cardio classes without dance, and performances."
     },
     {
       "id": "equipment-bookmobile",
@@ -2968,7 +2968,7 @@
       "provider": "custom",
       "source": "art/early-childhood-music.svg",
       "fallback_emoji": "🎵",
-      "use_for": "Participatory infant, toddler and preschool music programs centered on singing, rhythm play or music-led movement.",
+      "use_for": "Participatory infant, toddler and preschool music programs centered on singing, rhythm play or music-led movement, including parachute play and sign-and-sing classes.",
       "avoid_for": "General early learning with incidental songs, ordinary storytime, adult singalongs, child concerts without participation, or a promise of particular instruments."
     },
     {
@@ -5502,12 +5502,12 @@
     },
     {
       "id": "activity-mixed-crafts",
-      "label": "Craft hour",
+      "label": "Crafts",
       "provider": "custom",
       "source": "art/mixed-crafts.svg",
       "fallback_emoji": "✂️",
-      "use_for": "Drop-in and scheduled craft sessions with varied materials, such as crafternoons and craft clubs.",
-      "avoid_for": "Programs with a single established craft icon (crochet, origami, pottery), art classes focused on one medium, or craft fairs and markets."
+      "use_for": "Craft sessions and single craft projects that have no more specific icon: crafternoons, craft clubs, seasonal and holiday crafts, paper crafts, and making or decorating small objects, for any age.",
+      "avoid_for": "Projects whose craft has its own icon (crochet, origami, pottery, painting), art classes focused on one medium, or craft fairs and markets."
     },
     {
       "id": "activity-kids-drama",
@@ -5796,6 +5796,465 @@
       "fallback_emoji": "✨",
       "use_for": "Reiki sessions, circles and Reiki certification classes.",
       "avoid_for": "Qigong, massage, meditation or medical-treatment claims."
+    },
+    {
+      "id": "holiday-kwanzaa-kinara",
+      "label": "Kwanzaa kinara",
+      "provider": "custom",
+      "source": "art/kwanzaa-kinara.svg",
+      "fallback_emoji": "🕯️",
+      "use_for": "Events explicitly about Kwanzaa: Kwanzaa celebrations and kickoffs, kinara candle lightings, Kwanzaa markets and festivals, karamu feasts and programs on the seven Kwanzaa principles (Nguzo Saba).",
+      "avoid_for": "Generic winter-holiday or multi-holiday events, Hanukkah or menorah lightings, Diwali, candle making or decorating that is not for Kwanzaa, and events with only a passing Kwanzaa mention."
+    },
+    {
+      "id": "activity-yoga",
+      "label": "Yoga",
+      "provider": "custom",
+      "source": "art/activity-yoga.svg",
+      "fallback_emoji": "🧘",
+      "use_for": "Yoga classes and practice in any general style, including vinyasa, hatha, restorative, yin and heated yoga.",
+      "avoid_for": "Chair yoga and kids yoga with their own icons, seated meditation, Pilates, tai chi or sound baths that only mention yoga."
+    },
+    {
+      "id": "craft-vision-board",
+      "label": "Vision board",
+      "provider": "custom",
+      "source": "art/craft-vision-board.svg",
+      "fallback_emoji": "📌",
+      "use_for": "Workshops where people make a vision board or goal board from pictures and words.",
+      "avoid_for": "General collage, scrapbooking, goal-setting talks without board making, or art exhibitions."
+    },
+    {
+      "id": "equipment-pilates-reformer",
+      "label": "Reformer Pilates",
+      "provider": "custom",
+      "source": "art/equipment-pilates-reformer.svg",
+      "fallback_emoji": "🧘",
+      "use_for": "Pilates classes on a reformer, tower or other spring apparatus.",
+      "avoid_for": "Mat Pilates with its own icon, yoga, barre or general strength training."
+    },
+    {
+      "id": "format-sculpture-exhibition",
+      "label": "Sculpture",
+      "provider": "custom",
+      "source": "art/format-sculpture-exhibition.svg",
+      "fallback_emoji": "🗿",
+      "use_for": "Exhibitions of sculpture and classes in carving or modeling sculpture.",
+      "avoid_for": "Outdoor sculpture walks with their own icon, pottery, clay handbuilding or mixed exhibitions where sculpture is minor."
+    },
+    {
+      "id": "genre-holiday-film",
+      "label": "Holiday film",
+      "provider": "custom",
+      "source": "art/genre-holiday-film.svg",
+      "fallback_emoji": "🎬",
+      "use_for": "Screenings of Christmas and winter-holiday films.",
+      "avoid_for": "Holiday concerts and stage shows, films only shown during the holidays, or tree lightings."
+    },
+    {
+      "id": "craft-mosaic",
+      "label": "Mosaic",
+      "provider": "custom",
+      "source": "art/craft-mosaic.svg",
+      "fallback_emoji": "🎨",
+      "use_for": "Making mosaics from tile, glass or paper pieces, including mosaic lamps and candle holders.",
+      "avoid_for": "Decorative tile painting, stained glass, jigsaw puzzles or tours of historic mosaics."
+    },
+    {
+      "id": "craft-fuse-beads",
+      "label": "Fuse beads",
+      "provider": "custom",
+      "source": "art/craft-fuse-beads.svg",
+      "fallback_emoji": "🎨",
+      "use_for": "Perler, Hama and other fuse-bead crafts arranged on a pegboard.",
+      "avoid_for": "Bead stringing and jewelry with their own icon, diamond painting or pixel-art games."
+    },
+    {
+      "id": "craft-screen-printing",
+      "label": "Screen printing",
+      "provider": "custom",
+      "source": "art/craft-screen-printing.svg",
+      "fallback_emoji": "👕",
+      "use_for": "Screen printing and silkscreen classes, open studios and demonstrations.",
+      "avoid_for": "Block printing, monotype and gel-plate printing with their own icons, heat-press or iron-on projects without a screen, or office printing."
+    },
+    {
+      "id": "genre-romance-film",
+      "label": "Romance film",
+      "provider": "custom",
+      "source": "art/genre-romance-film.svg",
+      "fallback_emoji": "🎬",
+      "use_for": "Screenings of romance films and romantic comedies.",
+      "avoid_for": "Valentine's parties, speed dating, romance novels or films where romance is a minor plot."
+    },
+    {
+      "id": "craft-ornament-making",
+      "label": "Ornament making",
+      "provider": "custom",
+      "source": "art/craft-ornament-making.svg",
+      "fallback_emoji": "🎄",
+      "use_for": "Making or decorating holiday and seasonal ornaments to hang, in any material.",
+      "avoid_for": "No-sew quilted ornaments, beaded barrettes, mizuhiki and buoy decoration with their own icons, tree lightings, or ornament sales without making."
+    },
+    {
+      "id": "craft-gingerbread-house",
+      "label": "Gingerbread house",
+      "provider": "custom",
+      "source": "art/craft-gingerbread-house.svg",
+      "fallback_emoji": "🍪",
+      "use_for": "Building and decorating gingerbread houses, edible or crafted, including graham-cracker houses, contests and gingerbread displays.",
+      "avoid_for": "Gingerbread stories, films and shows, general cookie decorating, or gingerbread-flavored food and drinks."
+    },
+    {
+      "id": "craft-wreath-making",
+      "label": "Wreath making",
+      "provider": "custom",
+      "source": "art/craft-wreath-making.svg",
+      "fallback_emoji": "🌿",
+      "use_for": "Making or decorating wreaths for any season, in greenery, paper, ribbon or other materials.",
+      "avoid_for": "Victorian hairwork, general floral arranging, memorial wreath-laying ceremonies, or plant sales that only sell wreaths."
+    },
+    {
+      "id": "format-holiday-market",
+      "label": "Holiday market",
+      "provider": "custom",
+      "source": "art/format-holiday-market.svg",
+      "fallback_emoji": "🎁",
+      "use_for": "Seasonal markets, bazaars, craft fairs and winter villages centered on holiday shopping.",
+      "avoid_for": "Farmers markets, flea markets and year-round maker markets with their own icons, Kwanzaa markets with their own icon, or a single shop's sale."
+    },
+    {
+      "id": "format-nutcracker",
+      "label": "The Nutcracker",
+      "provider": "custom",
+      "source": "art/format-nutcracker.svg",
+      "fallback_emoji": "🩰",
+      "use_for": "Performances, screenings, excerpts and family programs of The Nutcracker, in ballet or any other adaptation.",
+      "avoid_for": "Other ballets, general holiday shows, or concerts where one Nutcracker selection is incidental."
+    },
+    {
+      "id": "activity-race-volunteering",
+      "label": "Race volunteering",
+      "provider": "custom",
+      "source": "art/activity-race-volunteering.svg",
+      "fallback_emoji": "🙋",
+      "use_for": "Volunteer shifts at running races and other road events, including fluid stations, bag check, course marshals and post-race support.",
+      "avoid_for": "Running in the race, run clubs, general volunteering, volunteer fairs or volunteer orientations with their own icons."
+    },
+    {
+      "id": "genre-early-music",
+      "label": "Baroque and early music",
+      "provider": "custom",
+      "source": "art/genre-early-music.svg",
+      "fallback_emoji": "🎻",
+      "use_for": "Concerts centered on medieval, Renaissance or Baroque music, including period-instrument ensembles and harpsichord or viola da gamba recitals.",
+      "avoid_for": "General classical programs with one Baroque piece, choir concerts or organ recitals with their own icons, and Baroque visual art or architecture."
+    },
+    {
+      "id": "genre-silent-film",
+      "label": "Silent film",
+      "provider": "custom",
+      "source": "art/genre-silent-film.svg",
+      "fallback_emoji": "🎞️",
+      "use_for": "Screenings and programs of silent-era films, with or without live accompaniment.",
+      "avoid_for": "Sound films with a live score, silent discos, silent reading, or classic sound films."
+    },
+    {
+      "id": "genre-film-noir",
+      "label": "Film noir",
+      "provider": "custom",
+      "source": "art/genre-film-noir.svg",
+      "fallback_emoji": "🕵️",
+      "use_for": "Screenings, series and discussions of film noir and neo-noir.",
+      "avoid_for": "Performers, parties or dinners with Noir in the name, and general crime or mystery films with their own icon."
+    },
+    {
+      "id": "genre-blues",
+      "label": "Blues",
+      "provider": "custom",
+      "source": "art/genre-blues.svg",
+      "fallback_emoji": "🎸",
+      "use_for": "Blues concerts, jams and festivals where blues is the stated main genre.",
+      "avoid_for": "Seasonal or mood uses such as winter blues, artists or films with Blues only in the name, mixed-genre nights, or a different defining genre."
+    },
+    {
+      "id": "craft-scale-models",
+      "label": "Scale models and miniatures",
+      "provider": "custom",
+      "source": "art/craft-scale-models.svg",
+      "fallback_emoji": "🖌️",
+      "use_for": "Building model kits such as Gunpla, painting tabletop miniatures, and tabletop miniature gaming such as Warhammer.",
+      "avoid_for": "Small paintings on tiny canvases, miniature houses and dioramas with their own icons, trading-card games, 3D printing, or model-train displays."
+    },
+    {
+      "id": "format-burlesque",
+      "label": "Burlesque",
+      "provider": "custom",
+      "source": "art/format-burlesque.svg",
+      "fallback_emoji": "🎭",
+      "use_for": "Burlesque shows, revues and burlesque dance classes.",
+      "avoid_for": "Drag shows or cabarets without burlesque, pole dance with its own icon, or talks about historical variety theater."
+    },
+    {
+      "id": "craft-scrapbooking",
+      "label": "Scrapbooking",
+      "provider": "custom",
+      "source": "art/craft-scrapbooking.svg",
+      "fallback_emoji": "✂️",
+      "use_for": "Making scrapbooks and decorated memory albums.",
+      "avoid_for": "Junk journaling, zine making, bookbinding or vision boards with their own icons, and general collage."
+    },
+    {
+      "id": "dance-tango",
+      "label": "Tango",
+      "provider": "custom",
+      "source": "art/dance-tango.svg",
+      "fallback_emoji": "💃",
+      "use_for": "Tango classes, practicas, milongas and dance performances.",
+      "avoid_for": "Tango concerts without dancing, toddler classes with Tango in the name, films with Tango in the title, or other partner dances."
+    },
+    {
+      "id": "dance-belly-dance",
+      "label": "Belly dance",
+      "provider": "custom",
+      "source": "art/dance-belly-dance.svg",
+      "fallback_emoji": "💃",
+      "use_for": "Belly dance and raqs sharqi classes, showcases and performances.",
+      "avoid_for": "Other solo dance styles, general Middle Eastern music, or dance fitness without belly dance."
+    },
+    {
+      "id": "craft-snow-globe",
+      "label": "Snow globe making",
+      "provider": "custom",
+      "source": "art/craft-snow-globe.svg",
+      "fallback_emoji": "❄️",
+      "use_for": "Making snow globes, including jar, paper and pop-up snow-globe crafts.",
+      "avoid_for": "Snow-globe photo backdrops, general winter crafts, or shows and films with Snow Globe in the title."
+    },
+    {
+      "id": "craft-suncatcher",
+      "label": "Suncatcher making",
+      "provider": "custom",
+      "source": "art/craft-suncatcher.svg",
+      "fallback_emoji": "☀️",
+      "use_for": "Making or painting suncatchers in glass, plastic, beads, tissue paper or other translucent materials.",
+      "avoid_for": "Stained-glass or fused-glass classes with their own icons when no suncatcher is made, and general painting."
+    },
+    {
+      "id": "format-live-band",
+      "label": "Live band",
+      "provider": "custom",
+      "source": "art/format-live-band.svg",
+      "fallback_emoji": "🎸",
+      "use_for": "Live concerts, gigs and tour stops by a band or music act in rock, indie, pop or an unstated genre, including multi-band bills, cover bands and listings that give only the act's name at a music venue.",
+      "avoid_for": "Acts whose stated genre, ensemble or main instrument has its own icon (jazz, blues, punk, hip-hop, R&B, Latin, reggae, tribute acts, singer-songwriters, big bands, brass bands, chamber groups, orchestras), classical recitals, DJ sets, karaoke, open mics and music classes."
+    },
+    {
+      "id": "format-art-exhibition",
+      "label": "Art exhibition",
+      "provider": "custom",
+      "source": "art/format-art-exhibition.svg",
+      "fallback_emoji": "🖼️",
+      "use_for": "Viewing visual art on display: museum and gallery exhibitions, solo and group shows, art installations and art fairs, including listings that name only the artist or show title at a gallery or museum.",
+      "avoid_for": "Exhibitions mainly of sculpture, opening or closing receptions, guided tours, talks, artmaking workshops, and displays of history, science or objects that are not presented as art."
+    },
+    {
+      "id": "format-lecture",
+      "label": "Talk or lecture",
+      "provider": "custom",
+      "source": "art/format-lecture.svg",
+      "fallback_emoji": "🎤",
+      "use_for": "One or two speakers presenting a subject to an audience, in person or online: lectures, illustrated talks, seminars, history and subject talks and informational webinars.",
+      "avoid_for": "Panels of several speakers, author conversations, artist talks, art-history or music-history talks, astronomy, climate, computing, mathematics or political talks with their own icons, civic meetings, information sessions about a school or service, hands-on classes, stand-up comedy and performances."
+    },
+    {
+      "id": "holiday-new-years-countdown",
+      "label": "New Year's celebration",
+      "provider": "custom",
+      "source": "art/holiday-new-years-countdown.svg",
+      "fallback_emoji": "🎆",
+      "use_for": "New Year's Eve parties, balls, open-bar nights, midnight or noon countdowns, ball drops and children's Noon Year celebrations on or around December 31.",
+      "avoid_for": "Lunar New Year, Rosh Hashanah and other new years, New Year's Day hikes, swims, meditation or resolution workshops, and New Year's Eve performances whose main draw is a concert, comedy show or play with its own icon."
+    },
+    {
+      "id": "activity-cooking-class",
+      "label": "Cooking class",
+      "provider": "custom",
+      "source": "art/activity-cooking-class.svg",
+      "fallback_emoji": "🍳",
+      "use_for": "Hands-on cooking and baking classes, culinary workshops, cook-alongs and chef-led demonstrations for adults, teens or children.",
+      "avoid_for": "Classes centered on a food or skill with its own icon (pasta, pizza, sushi, ravioli, macarons, knife skills, cake decorating), cookie decorating, tastings, chef dinners, cooking competitions watched by an audience and community meal preparation."
+    },
+    {
+      "id": "activity-kids-art",
+      "label": "Children's art",
+      "provider": "custom",
+      "source": "art/activity-kids-art.svg",
+      "fallback_emoji": "🎨",
+      "use_for": "Art-making for babies, children, teens or families: process art, painting, open art studios, art classes and museum family art workshops in general or mixed media.",
+      "avoid_for": "Programs centered on a single craft or medium with its own icon, general craft sessions without art-making, adult classes and exhibitions of children's work."
+    },
+    {
+      "id": "craft-canvas-painting",
+      "label": "Canvas painting class",
+      "provider": "custom",
+      "source": "art/craft-canvas-painting.svg",
+      "fallback_emoji": "🎨",
+      "use_for": "Painting classes for teens and adults with an unspecified or mixed medium, including instructor-led step-by-step canvas painting of a set picture.",
+      "avoid_for": "Paint-and-sip sessions with drinks, painting in acrylic, oil, watercolor or gouache with its own icon, landscape or still-life painting courses, painting on ceramics, glass, wood or rocks, children's process art, and viewing finished paintings."
+    },
+    {
+      "id": "genre-rnb-soul",
+      "label": "R&B and soul",
+      "provider": "custom",
+      "source": "art/genre-rnb-soul.svg",
+      "fallback_emoji": "🎤",
+      "use_for": "Concerts, live sets and themed music nights centered on R&B, soul, neo-soul, Motown or funk.",
+      "avoid_for": "Lists where R&B or soul is one genre among several, jazz, blues or gospel concerts, tribute acts, dance classes, and 'soul' used in a name or mood."
+    },
+    {
+      "id": "craft-drawing",
+      "label": "Drawing class",
+      "provider": "custom",
+      "source": "art/craft-drawing.svg",
+      "fallback_emoji": "✏️",
+      "use_for": "Drawing and sketching classes, workshops and sketch groups in general or mixed subjects and dry media.",
+      "avoid_for": "Figure drawing, animal drawing, still-life drawing, charcoal, comics, urban sketching or mindful drawing with their own icons, children's general art sessions, raffles or prize drawings, and exhibitions of drawings."
+    },
+    {
+      "id": "format-sports-watch-party",
+      "label": "Sports watch party",
+      "provider": "custom",
+      "source": "art/format-sports-watch-party.svg",
+      "fallback_emoji": "📺",
+      "use_for": "Gatherings at bars, pubs, theaters or community spaces to watch a live broadcast sports match together, including soccer, football, basketball, combat sports and championship finals.",
+      "avoid_for": "Attending a match in person, playing a sport, sports films, and watch parties for television series or award shows."
+    },
+    {
+      "id": "format-jazz-vocal",
+      "label": "Jazz singer",
+      "provider": "custom",
+      "source": "art/format-jazz-vocal.svg",
+      "fallback_emoji": "🎤",
+      "use_for": "Jazz concerts and club sets led by or billed around a singer, including vocal jazz, American Songbook and swing vocalists with a trio or band.",
+      "avoid_for": "Instrumental jazz, jazz sets with an unstated or incidental singer, cabaret shows, big bands, opera or art-song recitals, and singing classes."
+    },
+    {
+      "id": "format-museum-tour",
+      "label": "Guided museum tour",
+      "provider": "custom",
+      "source": "art/format-museum-tour.svg",
+      "fallback_emoji": "🖼️",
+      "use_for": "Docent- or educator-led tours of a museum, gallery, collection or exhibition.",
+      "avoid_for": "Tours led by the exhibition's curator, self-guided viewing, verbal-description tours, architecture, historic-house, backstage, neighborhood or walking tours, and tours that are only a short lead-in to an artmaking workshop."
+    },
+    {
+      "id": "genre-punk",
+      "label": "Punk and emo",
+      "provider": "custom",
+      "source": "art/genre-punk.svg",
+      "fallback_emoji": "🎸",
+      "use_for": "Concerts and themed nights centered on punk, hardcore, pop-punk, post-punk or emo.",
+      "avoid_for": "Bills where punk is one genre among several unrelated ones, metal, general rock or indie, and events that use 'punk' only in a name."
+    },
+    {
+      "id": "genre-hip-hop-music",
+      "label": "Hip-hop and rap",
+      "provider": "custom",
+      "source": "art/genre-hip-hop-music.svg",
+      "fallback_emoji": "🎤",
+      "use_for": "Hip-hop and rap concerts, producer and beat showcases, and DJ nights or parties centered on hip-hop.",
+      "avoid_for": "Hip-hop dance classes, rap cyphers with their own icon, nights that list hip-hop as one genre among several, and talks or exhibitions about hip-hop."
+    },
+    {
+      "id": "genre-latin-music",
+      "label": "Latin music",
+      "provider": "custom",
+      "source": "art/genre-latin-music.svg",
+      "fallback_emoji": "🪇",
+      "use_for": "Concerts, club nights and parties centered on Latin music, including salsa and merengue bands, Latin jazz, cumbia, reggaeton and Latin dance parties with a DJ.",
+      "avoid_for": "Partner-dance classes and socials focused on dancing technique, flamenco, tango, Brazilian music, mariachi or folk ensembles billed as such, and nights that list Latin as one genre among several."
+    },
+    {
+      "id": "genre-reggae",
+      "label": "Reggae and dancehall",
+      "provider": "custom",
+      "source": "art/genre-reggae.svg",
+      "fallback_emoji": "🎶",
+      "use_for": "Concerts, sound-system sessions and parties centered on reggae, dub, dancehall, ska or soca.",
+      "avoid_for": "Nights that list reggae or soca as one genre among several, steelpan performances, general Caribbean cultural festivals and dance classes."
+    },
+    {
+      "id": "genre-comedy-film",
+      "label": "Comedy film",
+      "provider": "custom",
+      "source": "art/genre-comedy-film.svg",
+      "fallback_emoji": "🎬",
+      "use_for": "Screenings of comedy films, including romantic, action or family comedies when comedy is the leading genre in the listing.",
+      "avoid_for": "Holiday films, animated films, romance films presented as love stories, live comedy, comedy tapings and listings that do not say or clearly show the film is a comedy."
+    },
+    {
+      "id": "genre-action-film",
+      "label": "Action and adventure film",
+      "provider": "custom",
+      "source": "art/genre-action-film.svg",
+      "fallback_emoji": "🎬",
+      "use_for": "Screenings of action, adventure, spy, heist, war-action, martial-arts or disaster films.",
+      "avoid_for": "Superhero, science-fiction, fantasy, horror, animated or holiday films with their own icons, dramas, and listings that do not say or clearly show the film is an action or adventure film."
+    },
+    {
+      "id": "format-family-film",
+      "label": "Family movie",
+      "provider": "custom",
+      "source": "art/format-family-film.svg",
+      "fallback_emoji": "🍿",
+      "use_for": "Movie showings programmed for children or families, including library family movies and kids' movie matinees, when no film-genre icon fits better.",
+      "avoid_for": "Animated films and holiday films with their own icons, film festivals, sensory-friendly screenings, general screenings for adults or seniors, and stage shows."
+    },
+    {
+      "id": "format-laser-music-show",
+      "label": "Laser music show",
+      "provider": "custom",
+      "source": "art/format-laser-music-show.svg",
+      "fallback_emoji": "🎶",
+      "use_for": "Planetarium and theater laser-light shows set to recorded music.",
+      "avoid_for": "Planetarium star shows without lasers, live concerts with laser effects, laser tag, laser cutting and outdoor light displays."
+    },
+    {
+      "id": "format-stage-play",
+      "label": "Play",
+      "provider": "custom",
+      "source": "art/format-stage-play.svg",
+      "fallback_emoji": "🎭",
+      "use_for": "Staged plays, theater pieces and children's theater shows that have no more specific icon.",
+      "avoid_for": "Musicals, solo shows, staged readings, puppet or shadow theater, dance, opera, cabaret, drag, magic, circus, comedy shows and improv, which have their own icon or emoji; concerts and variety shows."
+    },
+    {
+      "id": "genre-jazz",
+      "label": "Jazz",
+      "provider": "custom",
+      "source": "art/genre-jazz.svg",
+      "fallback_emoji": "🎷",
+      "use_for": "Jazz concerts, club sets and jazz nights that have no more specific icon.",
+      "avoid_for": "Jazz singers, big bands, piano trios, Latin jazz, jam sessions and tribute acts with their own icon; sets clearly led by one other instrument, such as solo piano; jazz dance; talks and exhibitions about jazz."
+    },
+    {
+      "id": "format-dance-party",
+      "label": "Dance party",
+      "provider": "custom",
+      "source": "art/format-dance-party.svg",
+      "fallback_emoji": "🪩",
+      "use_for": "Dance parties, club nights and themed dance nights where dancing is the point and no DJ is established.",
+      "avoid_for": "DJ-led nights, rooftop and boat parties, New Year countdowns, partner-dance socials, drag shows and genre nights with their own icon; bar nights without dancing, and parties built around another activity."
+    },
+    {
+      "id": "activity-video-games",
+      "label": "Video games",
+      "provider": "custom",
+      "source": "art/activity-video-games.svg",
+      "fallback_emoji": "🎮",
+      "use_for": "Video-game play sessions, clubs and tournaments on consoles, computers or phones, such as Mario Kart, Minecraft and Super Smash Bros.",
+      "avoid_for": "Arcade cabinets, virtual reality, Jackbox games, game-making and coding classes, video-game music concerts, trading-card and board games, and crafts with a video-game theme."
     }
   ]
 }

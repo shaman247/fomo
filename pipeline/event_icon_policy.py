@@ -18,6 +18,9 @@ MERGE_CONFLICT_REASON = 'Conflicting agent icon decisions after event merge.'
 SIMILAR_DESCRIPTION = 0.6
 # Price, eligibility and occasion facets never choose an activity icon.
 ICON_NEUTRAL_TAGS = frozenset({'Free', 'Age', '18+', '21+', 'All Ages', 'Young Adults', 'Occasion'})
+# A Format split off from another one: an approval given under the old label still
+# answers the same question (2026-12-25: children's storytimes were typed Reading).
+_FORMAT_SPLIT_FROM = {'Storytime': 'Reading'}
 _SCHEDULE_LINE = re.compile(r'^\s*20\d\d-\d\d-\d\d\b.*$', re.M)
 _STOP_WORDS = frozenset('the and for with from are this that its your you our will join all more'.split())
 _tag_view = None
@@ -124,7 +127,8 @@ def semantic_matches(event, row):
 
     Same title, emoji and Format, a similar description, and every curated
     activity tag of the baseline still held (added tags are allowed; a removed
-    or replaced tag re-queues). Location, room, URLs, source and keyword churn
+    or replaced tag re-queues; a tag that became the event's Format is held, see
+    _FORMAT_SPLIT_FROM). Location, room, URLs, source and keyword churn
     cannot change which activity the event is. Never applies without a valid
     saved baseline.
 
@@ -142,13 +146,16 @@ def semantic_matches(event, row):
     baseline = policy['context']
     if normalize(event.get('name')) != normalize(baseline.get('name')):
         return False
-    if any(event.get(k) != baseline.get(k) for k in ('emoji', 'event_type')):
+    typ, approved_type = event.get('event_type'), baseline.get('event_type')
+    if event.get('emoji') != baseline.get('emoji'):
+        return False
+    if typ != approved_type and _FORMAT_SPLIT_FROM.get(typ, typ) != approved_type:
         return False
     if not similar_description(baseline.get('description'), event.get('description')):
         return False
-    before = icon_tags(baseline['tags'], baseline.get('event_type'))
-    after = icon_tags(event.get('tags', []), event.get('event_type'))
-    return before is not None and after is not None and set(before) <= set(after)
+    before = icon_tags(baseline['tags'], approved_type)
+    after = icon_tags(event.get('tags', []), typ)
+    return before is not None and after is not None and set(before) <= {*after, typ}
 
 
 def review_hold(row):
