@@ -9,6 +9,7 @@
 !/LICENSE
 !/README.md
 !/build.js
+!/.htaccess
 !/package.json
 !/package-lock.json
 # Tracked top-level directories
@@ -132,6 +133,7 @@ scripts/*
 !scripts/generate_share_card.py
 !scripts/build_similarity.py
 !scripts/geocode.php
+!scripts/city_box.php
 # /run-pipeline pipeline + cleanup scripts
 !scripts/due_tasks.py
 !scripts/find_review_candidates.py
@@ -143,6 +145,10 @@ scripts/*
 !scripts/audit_event_tags.py
 !scripts/sync_format_tags.py
 !scripts/reconcile_tag_aliases.py
+# Project upkeep
+!scripts/run_tests.py
+!scripts/backup_database.py
+!scripts/check_live_export.py
 # Git hooks (canonical source; symlinked into .git/hooks/pre-commit)
 !scripts/git-hooks/
 !scripts/git-hooks/pre-commit
@@ -151,6 +157,8 @@ scripts/*
 
 # PHP config with database credentials
 src/api/config.php
+# Written by build.js from the city config
+src/api/weather_config.json
 
 # SSH private keys
 *.pem
@@ -182,9 +190,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
-
-# FTP credentials backup
-.ftpconfig
 
 # ===================
 # iOS / Xcode
@@ -291,6 +296,7 @@ mobile/android/**/lint-results*
 # Scoped hierarchy maintenance and safe ancestor backfill
 !scripts/audit_tag_hierarchy.py
 !scripts/promote_tag.py
+!scripts/bot_report.py
 !scripts/backfill_category_tags.py
 !scripts/audit_geographic_hierarchy.py
 

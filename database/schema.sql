@@ -236,6 +236,7 @@ CREATE TABLE IF NOT EXISTS events (
     INDEX idx_website (website_id),
     INDEX idx_archived (archived),
     INDEX idx_reviewed (reviewed),
+    INDEX idx_events_event_type (event_type),
     FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE SET NULL,
     FOREIGN KEY (website_id) REFERENCES websites(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -512,6 +513,7 @@ CREATE TABLE IF NOT EXISTS crawl_results (
     INDEX idx_crawl_run (crawl_run_id),
     INDEX idx_website (website_id),
     INDEX idx_status (status),
+    INDEX idx_crawl_results_website_hash (website_id, content_hash, status),
     FOREIGN KEY (crawl_run_id) REFERENCES crawl_runs(id) ON DELETE CASCADE,
     FOREIGN KEY (website_id) REFERENCES websites(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -740,6 +742,13 @@ CREATE TABLE IF NOT EXISTS grantees (
 -- ============================================================================
 -- INFRASTRUCTURE
 -- ============================================================================
+
+-- Files in database/migrations/ that have been run here (database/apply_migration.py).
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    filename VARCHAR(255) NOT NULL PRIMARY KEY,
+    applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    note VARCHAR(255) DEFAULT NULL COMMENT 'Set when the file was recorded without being run by apply_migration.py'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Advisory write-lock holder - serializes bulk DB writes across concurrent sessions
 -- (connection-scoped MySQL advisory lock; see pipeline/dblock.py).

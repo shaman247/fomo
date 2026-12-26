@@ -1,8 +1,7 @@
 """
 Edit Logger Module
 
-Logs all changes to core tables for sync and audit purposes.
-Each edit is stored as an immutable log entry with a UUID for global uniqueness.
+Logs changes to core tables as immutable audit entries, each with a UUID.
 """
 
 import uuid
@@ -12,7 +11,7 @@ from typing import Optional, Dict, Any, List
 
 class EditLogger:
     """
-    Logs edits to the database for sync and audit tracking.
+    Logs edits to the database for audit tracking.
 
     Usage:
         logger = EditLogger(cursor, connection)
@@ -198,168 +197,3 @@ class EditLogger:
             old_value=record_data,
             new_value=None
         )
-
-    def get_edits_since(self, since_id: int = 0, source: str = None,
-                        limit: int = 1000) -> List[Dict]:
-        """
-        Get edits since a given edit ID.
-
-        Args:
-            since_id: Return edits with ID > since_id
-            source: Filter by source ('local', 'website', 'crawl')
-            limit: Maximum number of edits to return
-
-        Returns:
-            List of edit dicts
-        """
-        sql = """
-            SELECT id, edit_uuid, table_name, record_id, field_name, action,
-                   old_value, new_value, source, user_id, editor_ip,
-                   editor_user_agent, editor_info, created_at, applied_at
-            FROM edits
-            WHERE id > %s
-        """
-        params = [since_id]
-
-        if source:
-            sql += " AND source = %s"
-            params.append(source)
-
-        sql += " ORDER BY id ASC LIMIT %s"
-        params.append(limit)
-
-        self.cursor.execute(sql, params)
-
-        columns = [
-            'id', 'edit_uuid', 'table_name', 'record_id', 'field_name', 'action',
-            'old_value', 'new_value', 'source', 'user_id', 'editor_ip',
-            'editor_user_agent', 'editor_info', 'created_at', 'applied_at'
-        ]
-
-        edits = []
-        for row in self.cursor.fetchall():
-            edit = dict(zip(columns, row))
-            # Convert datetime objects to ISO strings for serialization
-            if edit['created_at']:
-                edit['created_at'] = edit['created_at'].isoformat()
-            if edit['applied_at']:
-                edit['applied_at'] = edit['applied_at'].isoformat()
-            edits.append(edit)
-
-        return edits
-
-    def get_record_history(self, table_name: str, record_id: int) -> List[Dict]:
-        """
-        Get edit history for a specific record.
-
-        Args:
-            table_name: Name of the table
-            record_id: ID of the record
-
-        Returns:
-            List of edit dicts, newest first
-        """
-        self.cursor.execute("""
-            SELECT e.id, e.edit_uuid, e.field_name, e.action,
-                   e.old_value, e.new_value, e.source, e.editor_info,
-                   e.created_at, u.display_name as user_name, u.email as user_email
-            FROM edits e
-            LEFT JOIN users u ON e.user_id = u.id
-            WHERE e.table_name = %s AND e.record_id = %s
-            ORDER BY e.created_at DESC
-        """, (table_name, record_id))
-
-        columns = [
-            'id', 'edit_uuid', 'field_name', 'action', 'old_value', 'new_value',
-            'source', 'editor_info', 'created_at', 'user_name', 'user_email'
-        ]
-
-        edits = []
-        for row in self.cursor.fetchall():
-            edit = dict(zip(columns, row))
-            if edit['created_at']:
-                edit['created_at'] = edit['created_at'].isoformat()
-            edits.append(edit)
-
-        return edits
-
-    def apply_edit(self, edit: Dict) -> bool:
-        """
-        Apply an edit from another source to the local database.
-
-        Args:
-            edit: Edit dict from get_edits_since()
-
-        Returns:
-            True if successfully applied
-        """
-        table_name = edit['table_name']
-        record_id = edit['record_id']
-        action = edit['action']
-
-        if table_name not in self.TRACKED_TABLES:
-            return False
-
-        try:
-            if action == 'UPDATE':
-                field_name = edit['field_name']
-                new_value = edit['new_value']
-
-                # Apply the update
-                self.cursor.execute(
-                    f"UPDATE {table_name} SET {field_name} = %s WHERE id = %s",
-                    (new_value, record_id)
-                )
-
-            elif action == 'DELETE':
-                self.cursor.execute(
-                    f"DELETE FROM {table_name} WHERE id = %s",
-                    (record_id,)
-                )
-
-            elif action == 'INSERT':
-                # INSERT is more complex - need to handle the full record
-                # For now, skip INSERT syncs (they should be handled differently)
-                return False
-
-            # Record that we applied this edit
-            self.cursor.execute("""
-                INSERT INTO edits (
-                    edit_uuid, table_name, record_id, field_name, action,
-                    old_value, new_value, source, editor_info, applied_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
-                ON DUPLICATE KEY UPDATE applied_at = NOW()
-            """, (
-                edit['edit_uuid'],
-                table_name,
-                record_id,
-                edit.get('field_name'),
-                action,
-                edit.get('old_value'),
-                edit.get('new_value'),
-                edit['source'],
-                f"synced from {edit['source']}"
-            ))
-
-            return True
-
-        except Exception as e:
-            print(f"Error applying edit {edit['edit_uuid']}: {e}")
-            return False
-
-
-def get_edit_logger(cursor, connection, source: str = 'local',
-                    editor_info: str = None) -> EditLogger:
-    """
-    Factory function to create an EditLogger.
-
-    Args:
-        cursor: Database cursor
-        connection: Database connection
-        source: Origin of edits ('local', 'website', or 'crawl')
-        editor_info: Additional context string
-
-    Returns:
-        EditLogger instance
-    """
-    return EditLogger(cursor, connection, source=source, editor_info=editor_info)

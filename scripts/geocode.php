@@ -2,7 +2,7 @@
 <?php
 /**
  * Geocode venue names or addresses using Google Maps Geocoding API
- * Results are biased toward the NYC metro area by default.
+ * Results are biased toward the city config's geocode_bounds (or its bbox).
  *
  * Usage:
  *   php scripts/geocode.php "Culture House"
@@ -39,7 +39,7 @@ $batch_mode = in_array('--batch', $argv) || in_array('-b', $argv);
 if ($show_help) {
     echo <<<HELP
 Geocode venue names or addresses using Google Maps Geocoding API
-Results are biased toward the NYC metro area by default.
+Results are biased toward the configured city's area.
 
 Usage:
   php scripts/geocode.php [options] <venue name or address>
@@ -69,8 +69,8 @@ Output (default):
 Output (--json):
   {"name":"Culture House","address":"958 6th Ave, New York, NY 10001, USA","lat":40.75031,"lng":-73.9872}
 
-Note: The script automatically biases results toward NYC metro area.
-      Just provide a venue name - no need to add "New York" or addresses.
+Note: The script automatically biases results toward the configured city's area.
+      Just provide a venue name - no need to add the city or an address.
 
 HELP;
     exit(0);
@@ -84,17 +84,21 @@ if (!$api_key) {
     exit(1);
 }
 
-// NYC metro area bounding box (SW corner to NE corner)
-// Covers NYC boroughs plus nearby NJ, Westchester, and Long Island
-define('NYC_BOUNDS', '40.4774,-74.2591|41.2919,-73.4809');
+require_once __DIR__ . '/city_box.php';
+
+/** The API's bounds parameter (SW corner|NE corner), or null when the city config has no box. */
+function geocode_bounds() {
+    $box = city_box('geocode_bounds') ?? city_box('bbox');
+    return $box ? "{$box['min_lat']},{$box['min_lng']}|{$box['max_lat']},{$box['max_lng']}" : null;
+}
 
 /**
- * Geocode a venue name or address, biased toward NYC metro area
+ * Geocode a venue name or address, biased toward the configured city's area
  */
 function geocode_address($query, $api_key) {
     $url = 'https://maps.googleapis.com/maps/api/geocode/json?' . http_build_query([
         'address' => $query,
-        'bounds' => NYC_BOUNDS,  // Bias results toward NYC metro area
+        'bounds' => geocode_bounds(),  // Biases results; does not restrict them
         'region' => 'us',        // Prefer US results
         'key' => $api_key,
     ]);

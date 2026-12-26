@@ -446,7 +446,7 @@ User feedback submitted via the website.
 | `created_at` | TIMESTAMP | Record creation time |
 
 ### `users`
-Optional user accounts for tracking edits (authentication is optional).
+Unused: accounts for an unfinished sync design (see [Edit Log](#edit-log)).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -459,7 +459,7 @@ Optional user accounts for tracking edits (authentication is optional).
 | `last_login_at` | TIMESTAMP | Last login time |
 
 ### `edits`
-Immutable edit log for tracking all changes to core tables. Used for sync and audit.
+Immutable edit log for tracking changes to core tables.
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -479,8 +479,17 @@ Immutable edit log for tracking all changes to core tables. Used for sync and au
 | `created_at` | TIMESTAMP | When edit was created |
 | `applied_at` | TIMESTAMP | When edit was applied (NULL if pending) |
 
+### `schema_migrations`
+Which files in `database/migrations/` have run. Written by `apply_migration.py`, and by `setup.py` for a new database.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `filename` | VARCHAR(255) | Primary key |
+| `applied_at` | TIMESTAMP | When it was run or recorded |
+| `note` | VARCHAR(255) | Set when the file was recorded without being run by `apply_migration.py` |
+
 ### `sync_state`
-Tracks sync progress between local and production databases.
+Unused: sync progress for an unfinished sync design (see [Edit Log](#edit-log)).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -490,7 +499,7 @@ Tracks sync progress between local and production databases.
 | `last_sync_at` | TIMESTAMP | When last sync occurred |
 
 ### `conflicts`
-Pending conflicts for manual review during sync.
+Unused: sync conflicts for an unfinished sync design (see [Edit Log](#edit-log)).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -527,10 +536,12 @@ mysql -u root fomo < database/backups/fomo_backup_YYYYMMDD.sql
 
 # 3. Run migrations if schema has changed since the backup
 python database/migrate_schema.py
+python database/apply_migration.py          # lists the files in migrations/ and which have run
+python database/apply_migration.py FILE     # runs one and records it
 ```
 
-`migrate_schema.py` adds columns and indexes only. If the backup predates 2026-12-04, also run
-`database/migrations/20261204_websites_fresh_extraction_trigger.sql` by hand (see the `websites` table).
+`migrate_schema.py` adds missing columns and indexes. It then lists every other difference from the schema files (tables,
+column types, foreign keys, checks, triggers), which need a migration file. `--dry-run` shows both without changing anything.
 
 ### Alternative: Create Empty Schema
 
@@ -541,9 +552,10 @@ cd database
 python setup.py
 ```
 
-This creates the `fomo` database and all tables, but with no data.
+This creates the `fomo` database from `schema.sql` and `schema_triggers.sql` (triggers that need `DELIMITER`), with no data.
+It exits non-zero if any statement fails.
 
-Use `python setup.py --drop-tables` to drop and recreate all tables (WARNING: deletes all data).
+Use `python setup.py --drop-tables` to drop and recreate all tables (WARNING: deletes all data; it asks for the database name).
 
 ### Creating Backups
 
@@ -626,53 +638,13 @@ SELECT e.action, e.field_name, e.old_value, e.new_value, e.source, e.created_at
 FROM edits e
 WHERE e.table_name = 'locations' AND e.record_id = 123
 ORDER BY e.created_at DESC;
-
--- Get pending sync conflicts
-SELECT c.table_name, c.record_id, c.field_name, c.local_value, c.website_value
-FROM conflicts c
-WHERE c.status = 'pending';
 ```
 
-## Bidirectional Sync
+## Edit Log
 
-> **Not currently implemented.** The `edits`, `sync_state`, and `conflicts` tables exist in the schema, but `scripts/sync_bidirectional.py` does not exist — the only sync scripts present are `scripts/sync_feedback.py` and `scripts/sync_format_tags.py`. The design below describes the planned feature.
-
-The database supports bidirectional sync between local and production, with edit history and conflict resolution.
-
-### How It Works
-
-1. **Edit Logging**: All changes to core tables are logged in the `edits` table with a UUID
-2. **Sync Protocol**: The `sync_bidirectional.py` script exchanges edit logs between databases
-3. **Conflict Detection**: When the same field is edited in both databases, a conflict is created
-4. **Manual Resolution**: Conflicts are reviewed and resolved via the admin UI
-
-### Sync Commands
-
-```bash
-# Full bidirectional sync
-python scripts/sync_bidirectional.py
-
-# Preview what would be synced (dry run)
-python scripts/sync_bidirectional.py --dry-run
-
-# Only pull edits from production
-python scripts/sync_bidirectional.py --pull-only
-
-# Only push local edits to production
-python scripts/sync_bidirectional.py --push-only
-
-# Show sync status
-python scripts/sync_bidirectional.py --status
-```
-
-### Environment Variables
-
-Add to `.env` for sync:
-
-```
-PROD_API_URL=https://fomo.nyc/api
-SYNC_API_KEY=your-secret-key
-```
+Changes to core tables are recorded in `edits`, for audit only. Nothing syncs the local and production databases: the
+`sync_state`, `conflicts` and `users` tables belong to a sync design that was never finished, and the endpoints and admin
+pages written for it were removed in December 2026. Only the tables remain, all empty.
 
 ### Edit Logger (Python)
 
@@ -692,9 +664,6 @@ logger.log_update('locations', 123, 'name', 'Old Name', 'New Name')
 
 # Log a delete
 logger.log_delete('locations', 123, {'name': 'Central Park', ...})
-
-# Get edits since ID
-edits = logger.get_edits_since(100, source='website')
 ```
 
 ### Tracked Tables

@@ -3,7 +3,7 @@
 Mirrors the canonicalization invariant documented in
 memory/occurrence_time_canonicalization.md. If you change the rules in
 processor.py::_standardize_time or extractor.py::_clean_extracted_time, update
-this file and verify src/api/time_format.php still passes the same cases.
+this file.
 """
 
 import os

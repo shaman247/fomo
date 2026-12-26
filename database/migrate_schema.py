@@ -3,7 +3,8 @@
 Schema Migration Script
 
 Compares the current database schema against schema.sql and applies any missing
-columns, indexes, or tables.
+columns or indexes. Then lists every other difference (tables, column types, foreign
+keys, checks, triggers, extra indexes), which it reports but never changes.
 
 Usage:
     python migrate_schema.py
@@ -37,6 +38,37 @@ DB_CONFIG = {
 
 SCRIPT_DIR = Path(__file__).parent
 SCHEMA_FILE = SCRIPT_DIR / 'schema.sql'
+
+# What to compare, and the query that lists it for one database.
+STRUCTURE = {
+    'column': """
+        SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME),
+               CONCAT_WS(' ', COLUMN_TYPE, COLLATION_NAME, IF(IS_NULLABLE = 'YES', 'NULL', 'NOT NULL'),
+                         'DEFAULT', COALESCE(COLUMN_DEFAULT, 'none'), EXTRA)
+        FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = %s""",
+    'index': """
+        SELECT CONCAT(TABLE_NAME, '.', INDEX_NAME),
+               CONCAT(IF(NON_UNIQUE, '', 'UNIQUE '), GROUP_CONCAT(
+                   CONCAT(COLUMN_NAME, COALESCE(CONCAT('(', SUB_PART, ')'), '')) ORDER BY SEQ_IN_INDEX))
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = %s
+        GROUP BY TABLE_NAME, INDEX_NAME, NON_UNIQUE""",
+    'foreign key': """
+        SELECT CONCAT(k.TABLE_NAME, '.', GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION)),
+               CONCAT(k.REFERENCED_TABLE_NAME, ' ON DELETE ', r.DELETE_RULE)
+        FROM information_schema.KEY_COLUMN_USAGE k
+        JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+          ON r.CONSTRAINT_SCHEMA = k.TABLE_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME
+         AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+        WHERE k.TABLE_SCHEMA = %s AND k.REFERENCED_TABLE_NAME IS NOT NULL
+        GROUP BY k.TABLE_NAME, k.CONSTRAINT_NAME""",
+    'check': """
+        SELECT CONCAT(TABLE_NAME, ': ', CHECK_CLAUSE), ''
+        FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = %s""",
+    'trigger': """
+        SELECT CONCAT(EVENT_OBJECT_TABLE, '.', TRIGGER_NAME),
+               CONCAT_WS(' ', ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT)
+        FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = %s""",
+}
 
 
 def get_db_config():
@@ -297,6 +329,50 @@ def generate_migrations(current, expected):
     return migrations
 
 
+def read_structure(cursor, database):
+    """{(kind, name): definition} for one database, read from information_schema."""
+    structure = {}
+    for kind, query in STRUCTURE.items():
+        cursor.execute(query, (database,))
+        for name, definition in cursor.fetchall():
+            structure[kind, name] = ' '.join(str(definition).split())
+    return structure
+
+
+def structure_differences(cursor, database):
+    """Build the schema files in a temporary database and list how `database` differs from it."""
+    from setup import schema_statements
+    reference = f'{database}_schema_check_{os.getpid()}'
+    cursor.execute(f"CREATE DATABASE `{reference}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+    try:
+        cursor.execute(f"USE `{reference}`")
+        for statement in schema_statements():
+            cursor.execute(statement)
+        expected = read_structure(cursor, reference)
+    finally:
+        cursor.execute(f"DROP DATABASE `{reference}`")
+        cursor.execute(f"USE `{database}`")
+    actual = read_structure(cursor, database)
+
+    differences = []
+    tables = {side: {name.split('.')[0] for kind, name in structure if kind == 'column'}
+              for side, structure in (('expected', expected), ('actual', actual))}
+    differences += [f"table {t}: missing" for t in sorted(tables['expected'] - tables['actual'])]
+    differences += [f"table {t}: not in schema.sql" for t in sorted(tables['actual'] - tables['expected'])]
+    shared = tables['expected'] & tables['actual']
+    for key in sorted(expected.keys() | actual.keys()):
+        kind, name = key
+        if name.split('.')[0].split(':')[0] not in shared or expected.get(key) == actual.get(key):
+            continue
+        if key not in actual:
+            differences.append(f"{kind} {name}: missing ({expected[key][:120]})")
+        elif key not in expected:
+            differences.append(f"{kind} {name}: not in schema.sql ({actual[key][:120]})")
+        else:
+            differences.append(f"{kind} {name}: is ({actual[key][:120]}), schema.sql has ({expected[key][:120]})")
+    return differences
+
+
 def run_migrations(cursor, connection, migrations, dry_run=False):
     """Execute migration statements."""
     if not migrations:
@@ -374,6 +450,12 @@ def main():
         else:
             print("\n[ERROR] Some migrations failed.")
             sys.exit(1)
+
+        differences = structure_differences(cursor, get_db_config()['database'])
+        if differences:
+            print(f"\n{len(differences)} difference(s) from schema.sql remain; this script does not change them:")
+            for difference in differences:
+                print(f"  - {difference}")
 
     except Error as e:
         print(f"\nDatabase error: {e}")

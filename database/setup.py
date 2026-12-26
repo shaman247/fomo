@@ -14,6 +14,7 @@ Options:
 
 import argparse
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -38,31 +39,44 @@ DB_CONFIG = {
 
 # Paths
 SCRIPT_DIR = Path(__file__).parent
-SCHEMA_FILE = SCRIPT_DIR / 'schema.sql'
+SCHEMA_FILES = [SCRIPT_DIR / 'schema.sql', SCRIPT_DIR / 'schema_triggers.sql']
+MIGRATIONS_DIR = SCRIPT_DIR / 'migrations'
 
-# Tables in order for dropping (respects foreign keys)
-ALL_TABLES = [
-    # Crawl data (must be dropped before events)
-    'event_sources',
-    'crawl_event_tags',
-    'crawl_event_occurrences',
-    'crawl_events',
-    'crawl_results',
-    'crawl_runs',
-    # Events
-    'event_tags',
-    'location_tags',
-    'event_urls',
-    'event_occurrences',
-    'events',
-    # Websites and locations
-    'website_locations',
-    'website_urls',
-    'websites',
-    'location_alternate_names',
-    'locations',
-    'tags'
-]
+# Quoted text is kept whole and comments are dropped, so only a bare delimiter ends a statement:
+# column COMMENTs in schema.sql contain semicolons, "--" and apostrophes.
+_SQL_TOKEN = (r"""(?P<quoted>'(?:[^'\\]|\\.|'')*'|"(?:[^"\\]|\\.|"")*"|`[^`]*`)"""
+              r"""|(?P<comment>--(?=\s|\Z)[^\n]*|\#[^\n]*|/\*.*?\*/)""")
+
+
+def split_statements(sql):
+    """Split a SQL script into statements, without comments. Honors DELIMITER lines, as `mysql` does."""
+    statements = []
+    first, *sections = re.split(r'(?im)^DELIMITER[ \t]+(\S+)[ \t]*$', sql)
+    for delimiter, text in [(';', first), *zip(sections[::2], sections[1::2])]:
+        current, position = [], 0
+        for token in re.finditer(f'{_SQL_TOKEN}|(?P<end>{re.escape(delimiter)})', text, re.S):
+            current.append(text[position:token.start()])
+            position = token.end()
+            if token.lastgroup == 'quoted':
+                current.append(token.group())
+            elif token.lastgroup == 'end':
+                statements.append(''.join(current))
+                current = []
+        statements.append(''.join(current) + text[position:])
+    return [s.strip() for s in statements if s.strip()]
+
+
+def schema_statements():
+    """The schema files' statements, minus the ones that pick the database (main() already has)."""
+    return [s for path in SCHEMA_FILES for s in split_statements(path.read_text(encoding='utf-8'))
+            if not re.match(r'(CREATE\s+DATABASE|USE)\b', s, re.I)]
+
+
+def schema_tables():
+    """Names of the tables schema.sql creates."""
+    names = (re.match(r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)', s, re.I)
+             for s in schema_statements())
+    return [m.group(1) for m in names if m]
 
 
 def get_db_config():
@@ -117,12 +131,14 @@ def create_database():
 
 
 def drop_tables(connection):
-    """Drop all tables."""
+    """Drop every table schema.sql creates."""
     cursor = connection.cursor()
     try:
-        for table in ALL_TABLES:
+        cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+        for table in schema_tables():
             cursor.execute(f"DROP TABLE IF EXISTS {table}")
             print(f"  Dropped table: {table}")
+        cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
         connection.commit()
         return True
     except Error as e:
@@ -133,52 +149,42 @@ def drop_tables(connection):
 
 
 def create_schema(connection):
-    """Create tables from schema.sql."""
+    """Create everything in the schema files. False if any statement failed."""
     cursor = connection.cursor()
-
+    failed = 0
     try:
-        with open(SCHEMA_FILE, 'r') as f:
-            schema_sql = f.read()
-
-        # Remove SQL comments
-        lines = []
-        for line in schema_sql.split('\n'):
-            # Remove full-line comments
-            stripped = line.strip()
-            if stripped.startswith('--'):
-                continue
-            # Remove inline comments
-            if '--' in line:
-                line = line[:line.index('--')]
-            lines.append(line)
-        schema_sql = '\n'.join(lines)
-
-        # Split by semicolons and execute each statement
-        statements = schema_sql.split(';')
-        for statement in statements:
-            statement = statement.strip()
-            if not statement:
-                continue
-            if statement.upper().startswith('CREATE DATABASE'):
-                continue
-            if statement.upper().startswith('USE '):
-                continue
-
+        for statement in schema_statements():
             try:
                 cursor.execute(statement)
             except Error as e:
-                # Ignore "table already exists" errors
-                if e.errno != 1050:
-                    print(f"Warning: {e}")
-
+                failed += 1
+                print(f"Error: {e}\n  in: {statement[:80].splitlines()[0]}")
         connection.commit()
-        print("Schema created successfully.")
-        return True
-    except Error as e:
-        print(f"Error creating schema: {e}")
-        return False
     finally:
         cursor.close()
+    if failed:
+        print(f"Schema NOT created: {failed} statement(s) failed.")
+        return False
+    print("Schema created successfully.")
+    return True
+
+
+def is_empty(connection):
+    """True if the database has none of the schema's tables yet."""
+    cursor = connection.cursor()
+    cursor.execute("SHOW TABLES")
+    existing = {row[0] for row in cursor.fetchall()}
+    cursor.close()
+    return not existing & set(schema_tables())
+
+
+def record_migrations(connection):
+    """Mark every migration as applied: a database built from the schema files already has them."""
+    cursor = connection.cursor()
+    cursor.executemany("INSERT IGNORE INTO schema_migrations (filename, note) VALUES (%s, 'in schema.sql at setup')",
+                       [(path.name,) for path in sorted(MIGRATIONS_DIR.glob('*.sql'))])
+    connection.commit()
+    cursor.close()
 
 
 def show_stats(connection):
@@ -230,14 +236,21 @@ def main():
     try:
         # Drop tables if requested
         if args.drop_tables:
+            name = get_db_config()['database']
+            if input(f"\nThis deletes all data in '{name}'. Type the database name to continue: ") != name:
+                print("Nothing dropped.")
+                sys.exit(1)
             print("\nDropping existing tables...")
             if not drop_tables(connection):
                 sys.exit(1)
 
         # Create schema
         print("\nCreating schema...")
+        new = is_empty(connection)
         if not create_schema(connection):
             sys.exit(1)
+        if new:
+            record_migrations(connection)
 
         # Show stats
         show_stats(connection)

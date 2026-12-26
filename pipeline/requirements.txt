@@ -1,0 +1,37 @@
+# Direct dependencies of pipeline/, scripts/ and database/ (Python 3.12).
+#   python3.12 -m venv venv
+#   ./venv/bin/pip install -r pipeline/requirements.txt
+#   ./venv/bin/playwright install chromium      # again after every Crawl4AI or Playwright upgrade
+# The optional semantic encoder has its own environment: requirements-similarity.txt.
+
+# Crawling
+Crawl4AI==0.9.3
+playwright==1.62.0
+playwright-stealth==2.0.3
+beautifulsoup4==4.14.3
+requests==2.33.1
+httpx==0.28.1
+
+# Extraction and processing
+jsonschema==4.23.0
+pydantic==2.12.5
+pillow==12.2.0
+regex==2026.8.31
+
+# Database and configuration
+mysql-connector-python==9.7.0
+python-dotenv==1.2.2
+PyYAML==6.0.3
+
+# Similarity model
+numpy==2.4.4
+scipy==1.17.1
+
+# Source plugins (calendar feeds, process cleanup)
+icalendar==7.1.0
+python-dateutil==2.9.0.post0
+psutil==7.2.2
+
+# Asset scripts only (app icons, map label font)
+svgpathtools==1.7.2
+fonttools==4.63.0

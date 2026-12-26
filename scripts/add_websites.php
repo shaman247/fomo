@@ -14,6 +14,9 @@
  * clutter dry-runs (everything reports "already exists") and obscure the
  * next addition. Re-running with the same entries is a no-op, but they
  * should still be deleted as part of finishing the task.
+ *
+ * Each website is saved whole or not at all. The exit status is 1 if any entry was
+ * refused or failed, so check it: "Added: N" alone does not say all of them made it.
  */
 
 // ============================================================================
@@ -80,7 +83,10 @@ Example website entry:
       'name' => 'Blue Note',
       'description' => 'Legendary jazz club...',  // Optional: organization description
       'base_url' => 'https://www.bluenotejazz.com/',  // Root domain (optional)
-      'urls' => ['https://www.bluenotejazz.com/nyc/schedule'],  // Crawl URLs (optional)
+      'urls' => ['https://www.bluenotejazz.com/nyc/schedule'],  // Crawl URLs (optional). A URL that needs
+                                   // its own script: ['url' => '...', 'js_code' => '...']
+      'js_code' => '...',          // Runs in the browser before scraping, on every crawl URL
+                                   // above that has no js_code of its own (optional)
       'crawl_frequency' => 4,      // Days between crawls (optional)
       'crawl_after' => '2026-06-01', // Don't crawl until this date (optional, for seasonal events)
       'keywords' => '&event_id=',  // URL keywords to follow (optional)
@@ -111,15 +117,40 @@ if (empty($new_websites)) {
 
 echo "Websites to add: " . count($new_websites) . "\n\n";
 
+// Every key an entry may have. Anything else is refused: a typo, or a column this script
+// doesn't set, would otherwise be dropped without a word.
+const WEBSITE_KEYS = ['name', 'description', 'base_url', 'urls', 'js_code', 'crawl_frequency', 'crawl_after', 'selector',
+                      'keywords', 'max_pages', 'notes', 'location', 'tags', 'parent'];
+
+// Crawl URLs as ['url' => ..., 'js_code' => ... or null].
+function crawl_urls($site) {
+    return array_map(function ($entry) use ($site) {
+        $entry = is_array($entry) ? $entry : ['url' => $entry];
+        return $entry + ['js_code' => $site['js_code'] ?? null];
+    }, $site['urls'] ?? []);
+}
+
 // Validate websites before connecting
 $errors = [];
 foreach ($new_websites as $i => $site) {
     $idx = $i + 1;
+    $label = "Website #$idx (" . ($site['name'] ?? '') . ")";
+    if ($unknown = array_diff(array_keys($site), WEBSITE_KEYS)) {
+        $errors[] = "$label: unknown key(s): " . implode(', ', $unknown);
+    }
+    foreach ($site['urls'] ?? [] as $url) {
+        if (is_array($url) ? array_diff(array_keys($url), ['url', 'js_code']) || empty($url['url']) : !$url) {
+            $errors[] = "$label: each of 'urls' must be an address or ['url' => ..., 'js_code' => ...]";
+        }
+    }
+    if (!empty($site['js_code']) && empty($site['urls'])) {
+        $errors[] = "$label: 'js_code' needs 'urls': it is stored with each crawl URL";
+    }
     if (empty($site['name'])) {
         $errors[] = "Website #$idx: 'name' is required";
     }
     if (empty($site['base_url'])) {
-        $errors[] = "Website #$idx ({$site['name']}): 'base_url' is required";
+        $errors[] = "$label: 'base_url' is required";
     }
 }
 
@@ -194,7 +225,7 @@ function get_location_id_pdo($pdo, $name) {
 }
 
 // Resolve a 'parent' entry value (website id or exact name) to a website id.
-// Returns null (with a warning printed by the caller) when unresolved.
+// Returns null when unresolved; the caller then refuses the entry.
 function get_parent_website_id_pdo($pdo, $parent) {
     if (is_int($parent) || ctype_digit((string)$parent)) {
         $stmt = $pdo->prepare("SELECT id FROM websites WHERE id = ?");
@@ -227,9 +258,9 @@ function insert_website_pdo($pdo, $site, $parent_website_id = null) {
 }
 
 function add_website_urls_pdo($pdo, $website_id, $urls) {
-    $stmt = $pdo->prepare("INSERT INTO website_urls (website_id, url, sort_order) VALUES (?, ?, ?)");
+    $stmt = $pdo->prepare("INSERT INTO website_urls (website_id, url, sort_order, js_code) VALUES (?, ?, ?, ?)");
     foreach ($urls as $i => $url) {
-        $stmt->execute([$website_id, $url, $i]);
+        $stmt->execute([$website_id, $url['url'], $i, $url['js_code']]);
     }
 }
 
@@ -270,6 +301,7 @@ if (!empty($duplicates)) {
 // Process each website
 $added = 0;
 $skipped = 0;
+$failed = 0;
 
 foreach ($new_websites as $site) {
     // Check if already exists
@@ -287,7 +319,9 @@ foreach ($new_websites as $site) {
         $location_id = get_location_id_pdo($pdo, $site['location']);
 
         if (!$location_id) {
-            echo "  WARNING: Location '{$site['location']}' not found for {$site['name']}\n";
+            echo "  ERROR: {$site['name']} not added: location '{$site['location']}' not found\n";
+            $failed++;
+            continue;
         }
     }
 
@@ -297,13 +331,15 @@ foreach ($new_websites as $site) {
         $parent_website_id = get_parent_website_id_pdo($pdo, $site['parent']);
 
         if (!$parent_website_id) {
-            echo "  WARNING: Parent website '{$site['parent']}' not found for {$site['name']}\n";
+            echo "  ERROR: {$site['name']} not added: parent website '{$site['parent']}' not found\n";
+            $failed++;
+            continue;
         }
     }
 
     $tags = $site['tags'] ?? [];
 
-    $urls = $site['urls'] ?? [];
+    $urls = crawl_urls($site);
 
     if ($is_dry_run) {
         echo "  [DRY RUN] Would add: {$site['name']}\n";
@@ -312,7 +348,7 @@ foreach ($new_websites as $site) {
         }
         if (!empty($urls)) {
             foreach ($urls as $url) {
-                echo "            Crawl URL: {$url}\n";
+                echo "            Crawl URL: {$url['url']}" . ($url['js_code'] ? " (with js_code)" : "") . "\n";
             }
         }
         if (!empty($site['crawl_frequency'])) {
@@ -326,19 +362,18 @@ foreach ($new_websites as $site) {
         }
         if ($location_id) {
             echo "            Location: {$site['location']} (ID: $location_id)\n";
-        } elseif (!empty($site['location'])) {
-            echo "            Location: {$site['location']} (NOT FOUND)\n";
         }
         if ($parent_website_id) {
             echo "            Parent organizer: {$site['parent']} (ID: $parent_website_id)\n";
-        } elseif (!empty($site['parent'])) {
-            echo "            Parent organizer: {$site['parent']} (NOT FOUND)\n";
         }
         if (!empty($tags)) {
             echo "            Tags: " . implode(', ', $tags) . "\n";
         }
         $added++;
     } else {
+        // One transaction per website, and its lines are printed only once it is saved.
+        ob_start();
+        $pdo->beginTransaction();
         try {
             $new_id = insert_website_pdo($pdo, $site, $parent_website_id);
 
@@ -354,7 +389,7 @@ foreach ($new_websites as $site) {
             if (!empty($urls)) {
                 add_website_urls_pdo($pdo, $new_id, $urls);
                 foreach ($urls as $url) {
-                    echo "       Crawl URL: {$url}\n";
+                    echo "       Crawl URL: {$url['url']}" . ($url['js_code'] ? " (with js_code)" : "") . "\n";
                 }
             }
 
@@ -370,9 +405,14 @@ foreach ($new_websites as $site) {
                 echo "       Tags: " . implode(', ', $tags) . "\n";
             }
 
+            $pdo->commit();
+            ob_end_flush();
             $added++;
         } catch (Exception $e) {
-            echo "  ERROR adding {$site['name']}: " . $e->getMessage() . "\n";
+            $pdo->rollBack();
+            ob_end_clean();
+            echo "  ERROR: {$site['name']} not added: " . $e->getMessage() . "\n";
+            $failed++;
         }
     }
 }
@@ -381,6 +421,7 @@ echo "\n";
 echo "=== Summary ===\n";
 echo "Added: $added\n";
 echo "Skipped: $skipped\n";
+echo "Failed: $failed\n";
 
 if ($is_dry_run && $added > 0) {
     echo "\nRun without --dry-run to actually add these websites.\n";
@@ -389,3 +430,5 @@ if ($is_dry_run && $added > 0) {
 // Show current totals
 $stats = get_stats_pdo($pdo);
 echo "\nDatabase now has {$stats['total']} websites (max ID: {$stats['max_id']})\n";
+
+exit($failed > 0 ? 1 : 0);

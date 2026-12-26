@@ -1,0 +1,5 @@
+# This checkout sits under the local web server's document root, together with .env, the Android
+# signing key and an admin page without a login. Serve it to this machine only.
+# To test on a phone, add its address for as long as you need it: Require ip 192.168.1.23
+# Not deployed: build.js copies src/.htaccess to the site, never this file.
+Require local
