@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- WebView cache can be excluded from backup -->
+    <!-- Back nothing up: the page's own storage (root/app_webview) is preferences and a
+         cache of public events, and the privacy policy says it stays on the device. -->
+    <exclude domain="root" path="."/>
+    <exclude domain="file" path="."/>
     <exclude domain="sharedpref" path="."/>
     <exclude domain="database" path="."/>
     <exclude domain="external" path="."/>

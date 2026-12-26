@@ -97,6 +97,12 @@ struct FomoWebView: UIViewRepresentable {
         // links to Safari, which it did already.
         configuration.limitsNavigationsToAppBoundDomains = true
 
+        // WebKit supplies the front of the user agent (iPhone, or Macintosh on an iPad). A fixed
+        // iPhone string made a large iPad look like a crawler posing as a phone, so its error
+        // reports were filed as automated traffic (beacon_traffic() in src/api/beacon_lib.php).
+        configuration.applicationNameForUserAgent =
+            "Version/\(UIDevice.current.systemVersion) Mobile/15E148 Safari/604.1 FomoApp/1.0"
+
         // Performance optimizations
         configuration.suppressesIncrementalRendering = false  // Render as content loads
         configuration.allowsAirPlayForMediaPlayback = false   // Disable unused features
@@ -126,9 +132,6 @@ struct FomoWebView: UIViewRepresentable {
 
         // Reduce unnecessary redraws
         webView.scrollView.decelerationRate = .normal
-
-        // Set mobile viewport
-        webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1 FomoApp/1.0"
 
         // Listen for reload notifications
         NotificationCenter.default.addObserver(
@@ -241,6 +244,19 @@ struct FomoWebView: UIViewRepresentable {
                     self.parent.error = error
                 }
             }
+        }
+
+        // iOS ends the page's process to reclaim memory, which leaves a blank view. Load the page
+        // again, unless that just failed to help.
+        private var lastProcessRestart = Date.distantPast
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if Date().timeIntervalSince(lastProcessRestart) < 30 {
+                parent.error = WKError(.webContentProcessTerminated)
+                return
+            }
+            lastProcessRestart = Date()
+            webView.reload()
         }
 
         func webView(

@@ -5,9 +5,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -34,6 +37,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     FomoWebViewScreen(
                         initialUrl = intent.data?.takeIf(::isFomoUrl)?.toString() ?: BuildConfig.BASE_URL,
-                        onWebViewCreated = { webView = it },
+                        onWebViewChanged = { webView = it },
                         onBackPressedDispatcher = onBackPressedDispatcher
                     )
                 }
@@ -94,7 +99,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FomoWebViewScreen(
     initialUrl: String,
-    onWebViewCreated: (WebView) -> Unit,
+    onWebViewChanged: (WebView?) -> Unit,
     onBackPressedDispatcher: androidx.activity.OnBackPressedDispatcher
 ) {
     var showAssistant by remember { mutableStateOf(false) }
@@ -103,28 +108,56 @@ fun FomoWebViewScreen(
     var errorMessage by remember { mutableStateOf("") }
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
 
+    // Android can end the page's process, for example to reclaim memory. Its WebView is then
+    // unusable, so a new one opens the same address, unless that just failed to help.
+    var pageUrl by remember { mutableStateOf(initialUrl) }
+    var rendererRestarts by remember { mutableIntStateOf(0) }
+    var lastRestartAt by remember { mutableStateOf<Long?>(null) }
+    var rendererGone by remember { mutableStateOf(false) }
+    fun restartRenderer() {
+        lastRestartAt = SystemClock.elapsedRealtime()
+        rendererRestarts++
+        rendererGone = false
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // WebView with SwipeRefresh
-        FomoWebView(
-            url = initialUrl,
-            onWebViewCreated = { webView ->
-                webViewInstance = webView
-                onWebViewCreated(webView)
-            },
-            onPageStarted = {
-                isLoading = true
-                hasError = false
-            },
-            onPageFinished = {
-                isLoading = false
-            },
-            onError = { error ->
-                isLoading = false
-                hasError = true
-                errorMessage = error
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (!rendererGone) key(rendererRestarts) {
+            FomoWebView(
+                url = pageUrl,
+                onWebViewCreated = { webView ->
+                    webViewInstance = webView
+                    onWebViewChanged(webView)
+                },
+                onPageStarted = {
+                    isLoading = true
+                    hasError = false
+                },
+                onPageFinished = {
+                    isLoading = false
+                },
+                onError = { error ->
+                    isLoading = false
+                    hasError = true
+                    errorMessage = error
+                },
+                onRendererGone = { lastUrl ->
+                    webViewInstance = null
+                    onWebViewChanged(null)
+                    pageUrl = lastUrl
+                    rendererGone = true
+                    val lastRestart = lastRestartAt
+                    if (lastRestart != null && SystemClock.elapsedRealtime() - lastRestart < 30_000) {
+                        isLoading = false
+                        hasError = true
+                        errorMessage = "The map stopped unexpectedly."
+                    } else {
+                        restartRenderer()
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (!isLoading && !hasError) Button(
             onClick = { showAssistant = true },
@@ -186,7 +219,7 @@ fun FomoWebViewScreen(
                     Button(onClick = {
                         hasError = false
                         isLoading = true
-                        webViewInstance?.reload()
+                        if (rendererGone) restartRenderer() else webViewInstance?.reload()
                     }) {
                         Text("Try Again")
                     }
@@ -204,6 +237,7 @@ fun FomoWebView(
     onPageStarted: () -> Unit,
     onPageFinished: () -> Unit,
     onError: (String) -> Unit,
+    onRendererGone: (lastUrl: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -237,6 +271,22 @@ fun FomoWebView(
                     }
 
                     webViewClient = object : WebViewClient() {
+                        private var lastUrl = url
+
+                        // Also called when the page changes its own address (filters, map position)
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            if (url != null && isFomoUrl(Uri.parse(url))) lastUrl = url
+                        }
+
+                        // Without this, Android closes the whole app with the page
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            (view.parent as? ViewGroup)?.removeView(view)
+                            view.destroy()
+                            onRendererGone(lastUrl)
+                            return true
+                        }
+
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             onPageStarted()
