@@ -7,11 +7,11 @@ Uses Crawl4AI to crawl event websites and store content in the database.
 import asyncio
 import contextlib
 import contextvars
+import dataclasses
 import functools
 import html as html_lib
 import inspect
 import itertools
-import json
 import re
 import time
 import urllib.parse
@@ -58,7 +58,13 @@ BOT_CHALLENGE_MARKERS = (
     # markdown — well past MIN_CRAWL_CONTENT_SIZE, so it would otherwise land as a
     # healthy 0-event crawl and archive the site's live listings.
     'confirm that you are not a robot',
-    'this site is exceeding recaptcha enterprise free quota',
+    # NOT "this site is exceeding reCAPTCHA Enterprise free quota": that is the
+    # reCAPTCHA badge's billing notice, printed under any newsletter form that
+    # embeds the widget, not a challenge. Detail pages render with
+    # ignore_links=True, so it matched plain on every Patchogue Theatre (w1381)
+    # event page (~3.5-4.5K chars after chrome stripping) and discarded 11 real
+    # pages per run (2026-12-08). A real image challenge also prints the line
+    # below, which is what catches it (ARC Stages w2557, 2026-09-19).
     'select all images with',
     'slide right to secure your access',
     # hCaptcha "unblock request" wall (captcha-public/images/ss_captcha.png):
@@ -386,6 +392,55 @@ def _unpublished_month_urls(future_month_urls, succeeded, not_found):
     return {url for url in set(not_found) if url in future_month_urls and url not in succeeded}
 
 
+# --- A today-only date row after the day's last listing (BL126 c) -------------
+#
+# Showtime grids are crawled as one row per day: `?date={{date}}`,
+# `?date={{date+1}}` ... `{{date+38}}`. Late in the evening the `{{date}}` page
+# has nothing left to show, and the platform does not always say so (AMC
+# renders an empty grid with no "no showtimes" sentence), so the row's js
+# reports an incomplete capture, every retry fails the same way, and the one
+# row failed each 39-row crawl: 7 AMC theatres, run1211 at 23:45. After
+# TODAY_ROW_GRACE_HOUR a failed row whose every date token is today's date is
+# "the day is over" rather than a failed fetch - provided another date row of
+# the same crawl fetched. Before that hour, and for any row that also reaches
+# past today (a `start={{date}}&end={{date+90}}` feed), a failure still fails
+# the crawl as incomplete.
+TODAY_ROW_GRACE_HOUR = 21
+
+
+def _clock_now():
+    """Wall clock for the today-row grace (patched in tests)."""
+    return datetime.now()
+
+
+def _date_token_offsets(raw_url):
+    return [int(m.group(1) or 0) for regex in (_DATE_OFFSET_RE, _MDY_OFFSET_RE)
+            for m in regex.finditer(raw_url or '')]
+
+
+def _is_today_only_template(raw_url):
+    """True when the row's date tokens all resolve to today (`{{date}}`, `{{mdy}}`)."""
+    offsets = _date_token_offsets(raw_url)
+    return bool(offsets) and all(offset == 0 for offset in offsets)
+
+
+def _day_over_today_urls(today_rows, date_row_urls, succeeded):
+    """Failed today-only rows fetched after TODAY_ROW_GRACE_HOUR.
+
+    `today_rows` maps each resolved today-only URL to the time it was resolved
+    (so a crawl that crosses midnight judges the row by the evening it belongs
+    to), `date_row_urls` is every resolved date-template URL of the crawl and
+    `succeeded` the URLs that fetched.
+    """
+    skipped = set()
+    for url, resolved_at in today_rows.items():
+        if url in succeeded or resolved_at.hour < TODAY_ROW_GRACE_HOUR:
+            continue
+        if any(other in succeeded for other in date_row_urls if other != url):
+            skipped.add(url)
+    return skipped
+
+
 # --- js_code that knows its own capture is incomplete -------------------------
 #
 # A pager js_code loads page 1 normally, then fetches later pages in-page (sync
@@ -613,8 +668,14 @@ def _order_crawl_urls(urls):
 
 
 def _fresh_run_config(config):
-    """crawl4ai mutates config.url; never share that state across detail workers."""
-    return config.clone() if isinstance(config, CrawlerRunConfig) else config
+    """crawl4ai mutates config.url; never share that state across fetches.
+
+    `config` may be a factory: a deep-crawl strategy keeps its page count
+    between runs and clone() shares it, so listing configs are built anew.
+    """
+    if isinstance(config, CrawlerRunConfig):
+        return config.clone()
+    return config() if callable(config) else config
 
 
 def resolve_url_templates(url):
@@ -630,8 +691,8 @@ def resolve_url_templates(url):
         {{month_num+N}} / {{month_year+N}}
                             - zero-padded number / year of the month N months
                               ahead (e.g. the eCatholic aggregateStream month
-                              feed for a third month: `/events` already covers
-                              this month and next; BL115 2026-11-27)
+                              feeds for months +1 and +2: `/events` does not
+                              reliably reach next month; BL115, run1206)
         {{date}}          - today's date in ISO format (YYYY-MM-DD)
         {{date+N}}          - today + N days, ISO format (e.g. {{date+7}})
         {{date-N}}          - today - N days, ISO format
@@ -793,6 +854,50 @@ def note_crawl_progress():
 def last_crawl_progress():
     """time.monotonic() of the last browser fetch that returned (0.0 = none)."""
     return _last_crawl_progress
+
+
+# How long a browser batch may go without progress before the watchdog aborts it.
+STALL_TIMEOUT = 300
+WATCHDOG_POLL_SECONDS = 30
+
+
+class CrawlStalled(Exception):
+    """A browser batch was aborted by its stall watchdog."""
+
+
+async def gather_with_watchdog(coros, idle_seconds, on_stall, stall_limit=lambda: STALL_TIMEOUT):
+    """Gather `coros` (exceptions returned, not raised), aborting a wedged batch.
+
+    A single wedged page can hang Playwright's shared browser below the asyncio
+    layer, where the callers' own wait_for cannot cancel it: every queued fetch
+    then hangs too and gather() never returns. When `idle_seconds()` passes
+    `stall_limit()`, the batch is cancelled and `on_stall(idle)` runs. It must
+    kill the browser (processor._kill_crawl_browsers), or the wedged awaits
+    never raise. Raises CrawlStalled once every task has ended.
+    """
+    gather_task = asyncio.gather(*coros, return_exceptions=True)
+    stalled = False
+
+    async def watch():
+        nonlocal stalled
+        while not gather_task.done():
+            await asyncio.sleep(WATCHDOG_POLL_SECONDS)
+            idle = idle_seconds()
+            if idle > stall_limit() and not gather_task.done():
+                stalled = True
+                gather_task.cancel()
+                on_stall(idle)
+                return
+
+    watchdog_task = asyncio.create_task(watch())
+    try:
+        return await gather_task
+    except asyncio.CancelledError:
+        if stalled:
+            raise CrawlStalled('no progress; browser killed') from None
+        raise
+    finally:
+        watchdog_task.cancel()
 
 
 def _plugin_key(fetcher):
@@ -994,6 +1099,509 @@ async def site_browser_context(web_crawler, site_key):
         await _close_site_contexts(manager, key)
 
 
+def _row_url(row):
+    """The URL of a website_urls row (dict with js_code) or a bare string."""
+    return row['url'] if isinstance(row, dict) else row
+
+
+def _fail_crawl(cursor, connection, crawl_result_id, website, message):
+    """Record a failed crawl; returns None, crawl_website's "no result".
+
+    last_crawled_at moves with every failure, or the site would stay due and
+    take a --limit slot in every run. (A cancelled crawl does stay due: see
+    _mark_crawl_cancelled.)
+    """
+    db.update_crawl_result_failed(cursor, connection, crawl_result_id, message)
+    db.update_website_last_crawled(cursor, connection, website['id'])
+
+
+async def _crawl_with_plugin(profile, website, urls, cursor, connection, crawl_result_id):
+    """Fetch a website whose URLs all belong to one custom source plugin."""
+    name = website['name']
+    label = profile.display_label
+    try:
+        # A fetcher may opt into receiving the website's URL list by naming
+        # a `urls` parameter — generic multi-host plugins (libcal/libnet)
+        # need to know which instance to fetch. Zero-arg fetchers (pools,
+        # resy, ...) are called as before. Runs in a thread: see
+        # run_custom_fetcher for why it must not block the event loop.
+        md, n_events = await run_custom_fetcher(profile, urls)
+    except asyncio.CancelledError:
+        _mark_crawl_cancelled(cursor, connection, crawl_result_id, name)
+        raise
+    except Exception as exc:
+        print(f"  ! {name}: {label} fetch failed: {exc}")
+        return _fail_crawl(cursor, connection, crawl_result_id, website, f"{label}: {exc}")
+    if not md:
+        print(f"  ! {name}: {label} returned 0 events")
+        return _fail_crawl(cursor, connection, crawl_result_id, website, f"{label} returned 0 events")
+    md = mark_small_plugin_capture(md, n_events)
+    db.update_crawl_result_crawled(cursor, connection, crawl_result_id, md)
+    db.update_website_last_crawled(cursor, connection, website['id'])
+    print(f"  + {name}: {label} → {n_events} events, {len(md)} bytes")
+    return crawl_result_id
+
+
+@dataclasses.dataclass
+class _UrlFetch:
+    """What one URL came back as. A deep crawl returns several pages."""
+    content: str = ''
+    # First page's raw document, kept only to tell a JSON API response apart
+    # from an HTML shell when crawl4ai's structural detector cries block (see
+    # _is_structural_json_false_positive).
+    html: str = ''
+    content_type: str | None = None
+    pages: int = 0
+    empty_origin_pages: int = 0
+    failed_pages: int = 0
+    # Did ANY page of this URL come back as a real fetch? A WAF block still
+    # yields a result object with a renderable body, so content length alone
+    # cannot answer this (see _is_blocked_error).
+    succeeded: bool = False
+    # HTTP error codes this URL's results carried, one per result.
+    error_statuses: list = dataclasses.field(default_factory=list)
+    error: str | None = None
+
+
+def _read_url_results(results):
+    """Collect one URL's crawl4ai results into a _UrlFetch."""
+    fetch = _UrlFetch()
+    for result in results:
+        fetch.pages += 1
+        if _is_empty_origin_response(result):
+            fetch.empty_origin_pages += 1
+            fetch.failed_pages += 1
+            print(f"      Page {fetch.pages}: origin served an empty HTTP 200 response")
+            continue
+        status = _http_error_status(result)
+        if status:
+            fetch.error_statuses.append(status)
+        if result and result.success and not status:
+            fetch.succeeded = True
+        else:
+            fetch.failed_pages += 1
+            fetch.error = (getattr(result, 'error_message', None)
+                           or (f'HTTP {status}' if status else 'No successful result'))
+        # Debug: show what we received
+        html_len = len(result.html) if result and result.html else 0
+        if html_len and not fetch.html:
+            fetch.html = result.html
+            fetch.content_type = _response_content_type(result)
+        has_error = bool(result.error_message) if result else False
+        print(f"      Page {fetch.pages}: html={html_len}, success={result.success if result else False}, error={result.error_message if has_error else 'none'}")
+
+        # Debug: warn if HTML has no body (crawl4ai bug on some sites)
+        if result and result.html and html_len > 1000:
+            raw_len = len(result.markdown.raw_markdown) if result.markdown and result.markdown.raw_markdown else 0
+            has_body = '<body' in result.html.lower()
+            if not has_body:
+                print(f"      WARNING: HTML missing body tag (html={html_len}, raw_md={raw_len}) - possible crawl4ai bug")
+
+        if result and result.markdown:
+            # Use fit_markdown if available, otherwise fall back to raw_markdown
+            fit_len = len(result.markdown.fit_markdown) if result.markdown.fit_markdown else 0
+            raw_len = len(result.markdown.raw_markdown) if result.markdown.raw_markdown else 0
+            content = result.markdown.fit_markdown
+            if not content or len(content) < 500:
+                # fit_markdown too small, use raw_markdown
+                content = result.markdown.raw_markdown
+            if content:
+                fetch.content += content + "\n\n"
+            if not content or _is_bot_challenge(content) or _is_soft_404(content):
+                fetch.failed_pages += 1
+            print(f"      Page {fetch.pages}: fit={fit_len}, raw={raw_len}, using={len(content) if content else 0}")
+        else:
+            fetch.failed_pages += 1
+    return fetch
+
+
+class _SiteCrawl:
+    """One website's browser crawl: its settings and what its URLs returned.
+
+    `fetch_all` runs inside the site's crawl_timeout, `retry_challenged` after
+    it, then `problem` says whether the capture may be stored.
+    """
+
+    def __init__(self, crawler, website, urls):
+        self.crawler = crawler
+        self.website = website
+        self.urls = urls
+        self.has_custom_urls = any(site_profiles.custom_fetch_profile([_row_url(u)]) for u in urls)
+
+        # Site-wide fallback script: only the selector/num_clicks click loop.
+        # Custom scripts live on `website_urls.js_code` (per URL, below). The
+        # old site-level `websites.js_code` fallback was never selected by
+        # db._WEBSITES_DUE_SELECT, so it never ran; it was removed on
+        # 2026-11-20 (BL10), the column was dropped the same day, and a
+        # `js_code` key on a caller's website dict is ignored.
+        self.click_js = ""
+        selector = website.get('selector')
+        # No fallback on purpose: `websites.num_clicks` has no column
+        # default, so NULL is the stored state of every site whose selector
+        # was configured without a click count (w729, w947 as of
+        # 2026-09-21), and those sites crawl on the no-click path today.
+        # Clicking a selector that isn't a control throws inside the page
+        # script, so the count stays explicit — set the column to opt in.
+        num_clicks = website.get('num_clicks')
+        if selector and num_clicks:
+            self.click_js = f"for (let i = 0; i < {num_clicks}; i++) {{await new Promise(resolve => setTimeout(resolve, 1000)); document.querySelector('{selector}').click();}}"
+
+        # Per-website crawl settings (with defaults)
+        self.delay_seconds = website.get('delay_before_return_html') or 5
+        self.scan_full_page = website.get('scan_full_page')
+        if self.scan_full_page is None:
+            self.scan_full_page = True
+        # MySQL DECIMAL arrives as decimal.Decimal; crawl4ai serializes the scan
+        # config to JSON for the page script, so a Decimal breaks scan_full_page
+        # ('Object of type Decimal is not JSON serializable', seen on w4/w386/w389).
+        self.scroll_delay = float(website.get('scroll_delay') or 0.2)
+        self.timeout = website.get('crawl_timeout') or DEFAULT_CRAWL_TIMEOUT
+        self.page_timeout_ms = max(60000, self.timeout * 1000)  # At least 60s, scale with crawl_timeout
+        # Markdown generator with optional content filter
+        self.md_generator = _build_md_generator(website.get('content_filter_threshold'), ignore_links=False)
+
+        # Accepted pages, "<url>\n<body>" each. `accept` is the only writer, so
+        # a crawl where no URL succeeded always has none: no block page and no
+        # row of URL headers can pass for content (AMC Empire 25, w4110,
+        # 2026-09-05: 23/23 URLs 403, stored as `processed` with 2,300 chars).
+        self.markdown = ""
+        # How many URLs we actually tried, and how many came back as a real fetch.
+        self.attempted = 0
+        self.succeeded = 0
+        self.last_error = None
+        # URLs that came back as a bot-challenge interstitial, retried after the
+        # timed crawl loop so the backoff doesn't count against crawl_timeout.
+        self.challenged = []
+        self.unresolved_challenges = 0
+        # URLs whose page is permanently gone (soft 404 served as HTTP 200).
+        # Never retried — they are dropped and reported in the failure message.
+        self.soft_404_urls = []
+        self.empty_origin_urls = []
+        # URL -> reason, for URLs whose js_code reported an incomplete capture
+        # (JSCODE_INCOMPLETE_SENTINEL). Retried like a challenge; cleared on recovery.
+        self.incomplete_reasons = {}
+        # URLs skipped unfetched because their host's block circuit is open.
+        # Hosts this website has already spent its one probe fetch on.
+        self.circuit_skipped_urls = []
+        self.probed_hosts = set()
+        # Every resolved URL of this crawl, the ones that fetched, and the ones
+        # that came back as a clear not-found (HTTP 404/410 or soft 404). Used
+        # to tell a paginated listing that shrank from a failed page (BL75).
+        self.resolved_urls = []
+        self.succeeded_urls = set()
+        self.not_found_urls = []
+        # Resolved URLs of rows whose template looks ahead a month (BL117).
+        self.future_month_urls = set()
+        # Resolved date-template rows, and the today-only ones with the time
+        # they were resolved (BL126 c).
+        self.date_row_urls = set()
+        self.today_rows = {}
+
+    def make_config(self, js):
+        """A crawl config for one fetch: crawl4ai mutates it during navigation."""
+        # Deep crawling is configured by keywords. One strategy per fetch: it
+        # never resets its page counter, so a shared one returned nothing for
+        # later URLs once the first reached max_pages.
+        keywords = self.website.get('keywords')
+        if keywords:
+            strategy = BestFirstCrawlingStrategy(
+                max_depth=1,
+                include_external=True,
+                filter_chain=FilterChain([URLPatternFilter(
+                    patterns=[f"*{k.strip()}*" for k in keywords.split(', ')])]),
+                max_pages=self.website.get('max_pages', MAX_PAGES_DEFAULT)
+            )
+        else:
+            strategy = BestFirstCrawlingStrategy(max_depth=0)
+        # Note: Don't exclude 'form' as some sites wrap content in forms (e.g., Park Slope Parents calendar)
+        # Note: Don't exclude 'header' as some sites use <header> inside articles for event titles (e.g., Prospect Park)
+        return CrawlerRunConfig(
+            word_count_threshold=5,
+            excluded_tags=[],
+            process_iframes=True,
+            cache_mode=CacheMode.BYPASS,  # Don't use cache for fresh content
+            js_code=js,
+            remove_overlay_elements=self.website.get('remove_overlay_elements', False),
+            delay_before_return_html=self.delay_seconds,
+            scan_full_page=self.scan_full_page,
+            scroll_delay=self.scroll_delay,
+            page_timeout=self.page_timeout_ms,
+            wait_until='domcontentloaded',  # Use domcontentloaded instead of networkidle for faster/more reliable JS navigation
+            ignore_body_visibility=True,  # Don't skip invisible body elements
+            deep_crawl_strategy=strategy,
+            markdown_generator=self.md_generator,
+        )
+
+    def accept(self, url, content):
+        """Count one URL as fetched and add its content. An empty JSON feed that
+        rendered to nothing is a fetch without content."""
+        if content:
+            self.markdown += url + "\n" + content
+        self.succeeded += 1
+        self.succeeded_urls.add(url)
+
+    async def refetch(self, url, make_config, **kwargs):
+        return await _refetch_past_challenge(
+            url, make_config, self.website.get('user_agent'),
+            headed=bool(self.website.get('headed')),
+            use_stealth=bool(self.website.get('use_stealth')),
+            **kwargs)
+
+    async def fetch_all(self):
+        """Fetch every URL once, in order."""
+        for row in self.urls:
+            await self.fetch_url(row)
+
+    async def fetch_url(self, row):
+        """Fetch one URL and file it: accepted, queued for retry, or failed."""
+        raw_url = _row_url(row)
+        url = resolve_url_templates(raw_url)
+        self.resolved_urls.append(url)
+        if _is_future_month_template(raw_url):
+            self.future_month_urls.add(url)
+        if _date_token_offsets(raw_url):
+            self.date_row_urls.add(url)
+            if _is_today_only_template(raw_url):
+                self.today_rows[url] = _clock_now()
+
+        # Mixed websites may combine an API calendar with ordinary
+        # browser pages. Honor the custom path per URL as well as the
+        # whole-website shortcut (_crawl_with_plugin). A custom fetch failure
+        # aborts the capture instead of publishing an incomplete inventory.
+        custom = site_profiles.custom_fetch_profile([url])
+        if custom is not None:
+            self.attempted += 1
+            content, count = await run_custom_fetcher(custom, [url])
+            if not content:
+                raise ValueError(f'{custom.display_label} returned no capture for {url}')
+            self.accept(url, content + '\n\n')
+            print(f'    - {custom.display_label}: {count} records from {url}')
+            return
+
+        # Append platform-specific in-page js (e.g. Meetup listing URL
+        # disambiguation) to whatever js_code is already configured for this
+        # URL/website. See site_profiles.
+        url_js = row.get('js_code') if isinstance(row, dict) else None
+        make_config = functools.partial(
+            self.make_config, _combine_js(url_js or self.click_js, site_profiles.inject_js_for(url)))
+
+        host = _host_of(url)
+        if _host_circuit_open(url):
+            if host in self.probed_hosts:
+                print(f"    - Skipping {url}: {host} circuit open "
+                      f"({_host_block_strikes.get(host, 0)} consecutive blocks this run)")
+                self.circuit_skipped_urls.append(url)
+                return
+            print(f"    - {host} circuit open - probing with one fetch")
+        self.probed_hosts.add(host)
+
+        print(f"    - Processing {url}")
+        self.attempted += 1
+        results = await self.crawler.arun(url=url, config=make_config())
+        note_crawl_progress()
+        fetch = _read_url_results(results)
+        print(f"    - Crawled {fetch.pages} page(s), {len(fetch.content)} chars total")
+        await self._file_fetch(url, make_config, fetch)
+
+    async def _file_fetch(self, url, make_config, fetch):
+        if fetch.pages and fetch.empty_origin_pages == fetch.pages:
+            self.empty_origin_urls.append(url)
+            if self.has_custom_urls:
+                raise ValueError(f'Origin served empty page in mixed calendar: {url}')
+            return
+        if (not fetch.succeeded and not fetch.error_statuses and fetch.pages == 1
+                and _is_structural_json_false_positive(
+                    fetch.error, fetch.html, fetch.content_type, fetch.content)):
+            # An empty (or otherwise element-free) JSON feed, not a WAF.
+            print(f"    - JSON API response flagged structurally by crawl4ai "
+                  f"({len(fetch.html)} bytes) - accepting the fetch")
+            fetch.succeeded = True
+            fetch.failed_pages = 0
+            fetch.error = None
+        if fetch.failed_pages:
+            fetch.succeeded = False
+        if not fetch.succeeded and _is_blocked_error(fetch.error):
+            await self._file_blocked(url, make_config, fetch.error)
+            return
+        if fetch.succeeded:
+            _record_host_success(url)
+        if _is_bot_challenge(fetch.content):
+            print(f"    - Challenge/error interstitial ({len(fetch.content)} chars) - queued for retry")
+            self.challenged.append((url, make_config))
+            return
+        incomplete = _jscode_incomplete_reason(fetch.content)
+        if incomplete:
+            print(f"    - js_code reported an incomplete capture ({incomplete[:100]}) - queued for retry")
+            self.incomplete_reasons[url] = incomplete
+            self.challenged.append((url, make_config))
+            return
+        if _is_soft_404(fetch.content):
+            # Permanent, so no retry: storing it would look like a
+            # healthy 0-event crawl and let the merger archive on it.
+            print(f"    - Soft 404 ({len(fetch.content)} chars) - page no longer exists, discarding")
+            self.soft_404_urls.append(url)
+            if all(code in END_OF_LISTING_STATUSES for code in fetch.error_statuses):
+                self.not_found_urls.append(url)
+            return
+        if self.has_custom_urls and not fetch.content.strip():
+            raise ValueError(f'Empty browser capture in mixed calendar: {url}')
+        if fetch.succeeded:
+            self.accept(url, fetch.content)
+        elif fetch.error:
+            self.last_error = fetch.error
+            if (fetch.pages and len(fetch.error_statuses) == fetch.pages
+                    and all(code in END_OF_LISTING_STATUSES for code in fetch.error_statuses)):
+                self.not_found_urls.append(url)
+
+    async def _file_blocked(self, url, make_config, error):
+        """A WAF refused the URL: queue a retry, or probe once if its host's
+        circuit is (now) open.
+
+        The block page's markdown is discarded: appending it is what let a fully
+        blocked crawl look healthy. With the circuit open the probe runs right
+        here: a transient challenge clears and closes the breaker; a hot block
+        fails and the URL counts as skipped.
+        """
+        _record_host_block(url)
+        if not _host_circuit_open(url):
+            print(f"    - Fetch blocked by origin ({str(error)[:70]}) - queued for retry")
+            self.challenged.append((url, make_config))
+            return
+        host = _host_of(url)
+        print(f"    - Fetch blocked by origin ({str(error)[:70]}) - circuit open, probing once")
+        recovered = await self.refetch(url, make_config, attempts=PROBE_RETRY_ATTEMPTS,
+                                       backoff=PROBE_RETRY_BACKOFF)
+        if recovered:
+            _record_host_success(url)
+            print(f"    - Probe cleared: {host} circuit closed")
+            self.accept(url, recovered)
+            return
+        _record_host_block(url)
+        print(f"    - Probe still blocked: skipping the rest of {host} for this site")
+        self.circuit_skipped_urls.append(url)
+
+    async def retry_challenged(self):
+        """Retry any URL that hit a bot challenge. Runs outside the crawl_timeout
+        window so the backoff sleeps don't truncate the crawl."""
+        for url, make_config in self.challenged:
+            if _host_circuit_open(url):
+                # The host tripped after this URL was queued; a retry is the
+                # same refused fetch twice more.
+                print(f"    - Not retrying {url}: host circuit open")
+                self.circuit_skipped_urls.append(url)
+                continue
+            print(f"    - Retrying challenged URL: {url}")
+            recovered = await self.refetch(url, make_config)
+            if recovered:
+                self.accept(url, recovered)
+                self.incomplete_reasons.pop(url, None)
+            else:
+                self.unresolved_challenges += 1
+
+    def timeout_problem(self):
+        # A fragment is not a complete inventory, even when it is large.
+        return (f"Crawl timed out after {self.timeout} seconds"
+                f'; incomplete crawl: fetched {self.succeeded} of {len(self.urls)} URLs'
+                f' ({self.attempted} attempted, {len(self.circuit_skipped_urls)} circuit-skipped)')
+
+    def problem(self):
+        """Why this capture must be stored as failed, or None if it is complete."""
+        incomplete_note = ''
+        if self.incomplete_reasons:
+            first_url, first_reason = next(iter(self.incomplete_reasons.items()))
+            incomplete_note = (f"js_code capture incomplete after retries ({len(self.incomplete_reasons)} URL(s)): "
+                               f"{first_reason} [{first_url}]")
+        if not self.markdown.strip():
+            return self._empty_problem(incomplete_note)
+
+        absent = self._expected_absences()
+        missing = len(self.urls) - self.succeeded - len(absent)
+        if missing:
+            return (f'Incomplete crawl: fetched {self.succeeded} of {len(self.urls)} URLs; '
+                    f'{missing} failed or skipped '
+                    f'({len(self.circuit_skipped_urls)} circuit-skipped, '
+                    f'{self.unresolved_challenges} unresolved challenges'
+                    + (f', {len(absent)} past the end of a paginated listing' if absent else '')
+                    + ')'
+                    + (f'; {incomplete_note}' if incomplete_note else ''))
+
+        # Check for minimum content size to catch failed crawls early
+        # (e.g., JS-rendered pages that only returned the URL)
+        content_size = len(self.markdown)
+        if content_size < MIN_CRAWL_CONTENT_SIZE:
+            # A JSON feed that legitimately returned no events is short but not
+            # broken — store it as the successful 0-event crawl it is.
+            if _is_json_api_payload(self.markdown):
+                print(f"    - Small ({content_size} bytes) but a well-formed JSON API response - accepting as an empty feed")
+            else:
+                error_msg = f"Crawled content too small ({content_size} bytes < {MIN_CRAWL_CONTENT_SIZE} minimum) - likely failed to load page content"
+                print(f"    - {error_msg}")
+                return error_msg
+        return None
+
+    def _empty_problem(self, incomplete_note):
+        """The most actionable diagnosis for a crawl that captured nothing.
+
+        A genuine empty crawl is distinguished from an unbeaten bot challenge:
+        storing the challenge page as content would look like a successful
+        crawl with 0 events and feed the merger's archival logic.
+        """
+        if self.soft_404_urls:
+            # This one is permanent and means the source needs a new URL or
+            # needs disabling.
+            return (
+                f"Soft 404 - page no longer exists ({len(self.soft_404_urls)} URL(s)): "
+                + ", ".join(self.soft_404_urls[:3])
+            )
+        if self.empty_origin_urls:
+            return (f"Origin served empty page (HTTP 200, Content-Length: 0; "
+                    f"{len(self.empty_origin_urls)} URL(s)): " + ', '.join(self.empty_origin_urls[:3]))
+        if self.circuit_skipped_urls:
+            skipped_host = _host_of(self.circuit_skipped_urls[0])
+            return (
+                f"Blocked by origin: {skipped_host} circuit open "
+                f"({_host_block_strikes.get(skipped_host, 0)} consecutive blocks this run); "
+                f"{len(self.circuit_skipped_urls)} URL(s) skipped unfetched"
+            )
+        if incomplete_note:
+            other_challenges = self.unresolved_challenges - len(self.incomplete_reasons)
+            if other_challenges > 0:
+                incomplete_note += f"; {other_challenges} other URL(s) still bot-challenged"
+            return incomplete_note
+        if self.unresolved_challenges:
+            return (
+                f"Bot challenge / origin error page not cleared after retries ({self.unresolved_challenges} URL(s))"
+            )
+        if self.attempted and not self.succeeded:
+            # The failed fetches rendered to nothing at all: name the failure
+            # rather than the symptom.
+            error_msg = f"All {self.attempted} URL(s) failed to fetch"
+            if self.last_error:
+                error_msg += f" (last error: {str(self.last_error)[:120]})"
+            return error_msg
+        return "No content retrieved"
+
+    def _expected_absences(self):
+        """Unfetched URLs that are not failures of the crawl."""
+        # A trailing pagination row that 404s after its earlier pages fetched
+        # is the end of a listing that shrank, not a missing page (BL75).
+        end_of_listing = _end_of_listing_urls(self.resolved_urls, self.succeeded_urls, self.not_found_urls)
+        for skipped in sorted(end_of_listing):
+            print(f"    - End of listing: {skipped} is not found after its earlier "
+                  f"pages fetched - skipped, not counted as a failure")
+        unpublished = _unpublished_month_urls(self.future_month_urls, self.succeeded_urls,
+                                              self.not_found_urls) - end_of_listing
+        for skipped in sorted(unpublished):
+            print(f"    - Not published yet: {skipped} (future-month template) is not "
+                  f"found - skipped, not counted as a failure")
+        absent = end_of_listing | unpublished
+        day_over = _day_over_today_urls(self.today_rows, self.date_row_urls, self.succeeded_urls) - absent
+        for skipped in sorted(day_over):
+            print(f"    - Day over: {skipped} (today-only date row) did not capture after "
+                  f"{TODAY_ROW_GRACE_HOUR}:00 - skipped, not counted as a failure")
+        return absent | day_over
+
+
 async def crawl_website(crawler, website, cursor, connection, crawl_run_id):
     """Crawl one website inside its own browser context (site_browser_context)."""
     async with site_browser_context(crawler, f"w{website.get('id')}"):
@@ -1023,515 +1631,45 @@ async def _crawl_website_in_context(crawler, website, cursor, connection, crawl_
         print(f"  Skipping {name}: no URLs configured")
         return None
 
-    def _url_of(u):
-        return u['url'] if isinstance(u, dict) else u
-
     # Drop URLs handled out-of-band.
-    crawlable = [u for u in urls if not site_profiles.is_skip_url(_url_of(u))]
+    crawlable = [u for u in urls if not site_profiles.is_skip_url(_row_url(u))]
     if not crawlable:
-        reason = site_profiles.all_skip([_url_of(u) for u in urls]) or "all URLs skipped"
+        reason = site_profiles.all_skip([_row_url(u) for u in urls]) or "all URLs skipped"
         print(f"  Skipping {name}: {reason}")
         return None
     urls = _order_crawl_urls(crawlable)
 
     # Some platforms short-circuit crawl4ai entirely and fetch via a custom Python path.
     # If every URL resolves to one such fetcher, run it instead of the browser crawl.
-    custom_profile = site_profiles.custom_fetch_profile([_url_of(u) for u in urls])
-    has_custom_urls = any(site_profiles.custom_fetch_profile([_url_of(u)]) for u in urls)
-    if custom_profile is not None:
-        label = custom_profile.display_label
-        crawl_result_id = db.create_crawl_result(
-            cursor, connection, crawl_run_id, website['id'], create_safe_filename(name, '.md')
-        )
-        try:
-            # A fetcher may opt into receiving the website's URL list by naming
-            # a `urls` parameter — generic multi-host plugins (libcal/libnet)
-            # need to know which instance to fetch. Zero-arg fetchers (pools,
-            # resy, ...) are called as before. Runs in a thread: see
-            # run_custom_fetcher for why it must not block the event loop.
-            md, n_events = await run_custom_fetcher(custom_profile, [_url_of(u) for u in urls])
-        except asyncio.CancelledError:
-            _mark_crawl_cancelled(cursor, connection, crawl_result_id, name)
-            raise
-        except Exception as exc:
-            print(f"  ! {name}: {label} fetch failed: {exc}")
-            db.update_crawl_result_failed(cursor, connection, crawl_result_id, f"{label}: {exc}")
-            return None
-        if not md:
-            print(f"  ! {name}: {label} returned 0 events")
-            db.update_crawl_result_failed(cursor, connection, crawl_result_id, f"{label} returned 0 events")
-            return None
-        md = mark_small_plugin_capture(md, n_events)
-        db.update_crawl_result_crawled(cursor, connection, crawl_result_id, md)
-        db.update_website_last_crawled(cursor, connection, website['id'])
-        print(f"  + {name}: {label} → {n_events} events, {len(md)} bytes")
-        return crawl_result_id
-
-    # Create safe filename from website name
-    safe_filename = create_safe_filename(name, '.md')
-
-    # Create crawl result record
+    custom_profile = site_profiles.custom_fetch_profile([_row_url(u) for u in urls])
     crawl_result_id = db.create_crawl_result(
-        cursor, connection, crawl_run_id, website['id'], safe_filename
+        cursor, connection, crawl_run_id, website['id'], create_safe_filename(name, '.md')
     )
+    if custom_profile is not None:
+        return await _crawl_with_plugin(custom_profile, website, [_row_url(u) for u in urls],
+                                        cursor, connection, crawl_result_id)
 
     try:
-        # Site-wide fallback script: only the selector/num_clicks click loop.
-        # Custom scripts live on `website_urls.js_code` (per URL, below). The
-        # old site-level `websites.js_code` fallback was never selected by
-        # db._WEBSITES_DUE_SELECT, so it never ran; it was removed on
-        # 2026-11-20 (BL10), the column was dropped the same day, and a
-        # `js_code` key on a caller's website dict is ignored.
-        js_code = ""
-        selector = website.get('selector')
-        # No fallback on purpose: `websites.num_clicks` has no column
-        # default, so NULL is the stored state of every site whose selector
-        # was configured without a click count (w729, w947 as of
-        # 2026-09-21), and those sites crawl on the no-click path today.
-        # Clicking a selector that isn't a control throws inside the page
-        # script, so the count stays explicit — set the column to opt in.
-        num_clicks = website.get('num_clicks')
-        if selector and num_clicks:
-            js_code = f"for (let i = 0; i < {num_clicks}; i++) {{await new Promise(resolve => setTimeout(resolve, 1000)); document.querySelector('{selector}').click();}}"
-
-        # Configure deep crawling strategy based on keywords
-        keywords = website.get('keywords')
-        if keywords:
-            filters = [f"*{k.strip()}*" for k in keywords.split(', ')]
-            max_pages = website.get('max_pages', MAX_PAGES_DEFAULT)
-            url_filter = URLPatternFilter(patterns=filters)
-            deep_crawl_strategy = BestFirstCrawlingStrategy(
-                max_depth=1,
-                include_external=True,
-                filter_chain=FilterChain([url_filter]),
-                max_pages=max_pages
-            )
-        else:
-            deep_crawl_strategy = BestFirstCrawlingStrategy(max_depth=0)
-
-        # Get per-website crawl settings (with defaults)
-        delay_seconds = website.get('delay_before_return_html') or 5
-        filter_threshold = website.get('content_filter_threshold')
-        scan_full_page = website.get('scan_full_page')
-        if scan_full_page is None:
-            scan_full_page = True
-        remove_overlays = website.get('remove_overlay_elements', False)
-        # MySQL DECIMAL arrives as decimal.Decimal; crawl4ai serializes the scan
-        # config to JSON for the page script, so a Decimal breaks scan_full_page
-        # ('Object of type Decimal is not JSON serializable', seen on w4/w386/w389).
-        scroll_delay = float(website.get('scroll_delay') or 0.2)
-        crawl_timeout = website.get('crawl_timeout') or DEFAULT_CRAWL_TIMEOUT
-        page_timeout_ms = max(60000, crawl_timeout * 1000)  # At least 60s, scale with crawl_timeout
-
-        # Configure markdown generator with optional content filter
-        md_generator = _build_md_generator(filter_threshold, ignore_links=False)
-
-        # Configure crawler
-        # Note: Don't exclude 'form' as some sites wrap content in forms (e.g., Park Slope Parents calendar)
-        # Note: Don't exclude 'header' as some sites use <header> inside articles for event titles (e.g., Prospect Park)
-        def _make_config(js):
-            return CrawlerRunConfig(
-                word_count_threshold=5,
-                excluded_tags=[],
-                process_iframes=True,
-                cache_mode=CacheMode.BYPASS,  # Don't use cache for fresh content
-                js_code=js,
-                remove_overlay_elements=remove_overlays,
-                delay_before_return_html=delay_seconds,
-                scan_full_page=scan_full_page,
-                scroll_delay=scroll_delay,
-                page_timeout=page_timeout_ms,
-                wait_until='domcontentloaded',  # Use domcontentloaded instead of networkidle for faster/more reliable JS navigation
-                ignore_body_visibility=True,  # Don't skip invisible body elements
-                deep_crawl_strategy=deep_crawl_strategy,
-                markdown_generator=md_generator,
-            )
-
-        print(f"  Crawling {name} (timeout: {crawl_timeout}s)...")
-        combined_markdown = ""
-        # URLs that came back as a bot-challenge interstitial, retried after the
-        # timed crawl loop so the backoff doesn't count against crawl_timeout.
-        challenged_urls = []
-        # URLs whose page is permanently gone (soft 404 served as HTTP 200).
-        # Never retried — they are dropped and reported in the failure message.
-        soft_404_urls = []
-        empty_origin_urls = []
-        # URL -> reason, for URLs whose js_code reported an incomplete capture
-        # (JSCODE_INCOMPLETE_SENTINEL). Retried like a challenge; cleared on recovery.
-        incomplete_reasons = {}
-        # How many URLs we actually tried, and how many came back as a real
-        # fetch. A crawl where every URL failed must not be storable as healthy.
-        attempted_urls = 0
-        succeeded_urls = 0
-        last_url_error = None
-        # URLs skipped unfetched because their host's block circuit is open.
-        # Hosts this website has already spent its one probe fetch on.
-        circuit_skipped_urls = []
-        probed_hosts = set()
-        # Every resolved URL of this crawl, the ones that fetched, and the ones
-        # that came back as a clear not-found (HTTP 404/410 or soft 404). Used
-        # to tell a paginated listing that shrank from a failed page (BL75).
-        crawl_url_list = []
-        succeeded_url_set = set()
-        not_found_urls = []
-        # Resolved URLs of rows whose template looks ahead a month (BL117).
-        future_month_urls = set()
-
-        async def crawl_urls():
-            """Inner function to crawl all URLs, can be wrapped with timeout."""
-            nonlocal combined_markdown, attempted_urls, succeeded_urls, last_url_error
-            for url_data in urls:
-                # Handle both dict format (with js_code) and string format (legacy)
-                if isinstance(url_data, dict):
-                    url = resolve_url_templates(url_data['url'])
-                    url_js_code = url_data.get('js_code')
-                else:
-                    url = resolve_url_templates(url_data)
-                    url_js_code = None
-                crawl_url_list.append(url)
-                raw_url = url_data['url'] if isinstance(url_data, dict) else url_data
-                if _is_future_month_template(raw_url):
-                    future_month_urls.add(url)
-
-                # Mixed websites may combine an API calendar with ordinary
-                # browser pages. Honor the custom path per URL as well as the
-                # whole-website shortcut above. A custom fetch failure aborts
-                # the capture instead of publishing an incomplete inventory.
-                custom = site_profiles.custom_fetch_profile([url])
-                if custom is not None:
-                    attempted_urls += 1
-                    content, count = await run_custom_fetcher(custom, [url])
-                    if not content:
-                        raise ValueError(f'{custom.display_label} returned no capture for {url}')
-                    combined_markdown += url + '\n' + content + '\n\n'
-                    succeeded_urls += 1
-                    succeeded_url_set.add(url)
-                    print(f'    - {custom.display_label}: {count} records from {url}')
-                    continue
-
-                # Append platform-specific in-page js (e.g. Meetup listing URL
-                # disambiguation) to whatever js_code is already configured for this
-                # URL/website. See site_profiles.
-                host_js = site_profiles.inject_js_for(url)
-                effective_js = _combine_js(url_js_code or js_code, host_js)
-
-                # One config per request: crawl4ai mutates it during navigation.
-                url_config = _make_config(effective_js)
-
-                host = _host_of(url)
-                if _host_circuit_open(url):
-                    if host in probed_hosts:
-                        print(f"    - Skipping {url}: {host} circuit open "
-                              f"({_host_block_strikes.get(host, 0)} consecutive blocks this run)")
-                        circuit_skipped_urls.append(url)
-                        continue
-                    print(f"    - {host} circuit open - probing with one fetch")
-                probed_hosts.add(host)
-
-                print(f"    - Processing {url}")
-                url_content = ""
-                # First page's raw document, kept only to tell a JSON API
-                # response apart from an HTML shell when crawl4ai's structural
-                # detector cries block (see _is_structural_json_false_positive).
-                url_html = ""
-                url_content_type = None
-                page_count = 0
-                empty_origin_pages = 0
-                # Did ANY page of this URL come back as a real fetch? A WAF block
-                # still yields a result object with a renderable body, so content
-                # length alone cannot answer this (see _is_blocked_error).
-                url_succeeded = False
-                failed_pages = 0
-                http_failed = False
-                # HTTP error codes this URL's results carried, one per result.
-                error_statuses = []
-                url_error = None
-                attempted_urls += 1
-
-                url_results = await crawler.arun(url=url, config=url_config)
-                note_crawl_progress()
-                for result in url_results:
-                    page_count += 1
-                    if _is_empty_origin_response(result):
-                        empty_origin_pages += 1
-                        failed_pages += 1
-                        print(f"      Page {page_count}: origin served an empty HTTP 200 response")
-                        continue
-                    status = _http_error_status(result)
-                    http_failed = http_failed or bool(status)
-                    if status:
-                        error_statuses.append(status)
-                    if result and result.success and not status:
-                        url_succeeded = True
-                    else:
-                        failed_pages += 1
-                        url_error = (getattr(result, 'error_message', None)
-                                     or (f'HTTP {status}' if status else 'No successful result'))
-                    # Debug: show what we received
-                    html_len = len(result.html) if result and result.html else 0
-                    if html_len and not url_html:
-                        url_html = result.html
-                        url_content_type = _response_content_type(result)
-                    has_error = bool(result.error_message) if result else False
-                    print(f"      Page {page_count}: html={html_len}, success={result.success if result else False}, error={result.error_message if has_error else 'none'}")
-
-                    # Debug: warn if HTML has no body (crawl4ai bug on some sites)
-                    if result and result.html and html_len > 1000:
-                        raw_len = len(result.markdown.raw_markdown) if result.markdown and result.markdown.raw_markdown else 0
-                        has_body = '<body' in result.html.lower()
-                        if not has_body:
-                            print(f"      WARNING: HTML missing body tag (html={html_len}, raw_md={raw_len}) - possible crawl4ai bug")
-
-                    if result and result.markdown:
-                        # Use fit_markdown if available, otherwise fall back to raw_markdown
-                        fit_len = len(result.markdown.fit_markdown) if result.markdown.fit_markdown else 0
-                        raw_len = len(result.markdown.raw_markdown) if result.markdown.raw_markdown else 0
-                        content = result.markdown.fit_markdown
-                        if not content or len(content) < 500:
-                            # fit_markdown too small, use raw_markdown
-                            content = result.markdown.raw_markdown
-                        if content:
-                            url_content += content + "\n\n"
-                        if not content or _is_bot_challenge(content) or _is_soft_404(content):
-                            failed_pages += 1
-                        print(f"      Page {page_count}: fit={fit_len}, raw={raw_len}, using={len(content) if content else 0}")
-                    else:
-                        failed_pages += 1
-
-                print(f"    - Crawled {page_count} page(s), {len(url_content)} chars total")
-                if page_count and empty_origin_pages == page_count:
-                    empty_origin_urls.append(url)
-                    if has_custom_urls:
-                        raise ValueError(f'Origin served empty page in mixed calendar: {url}')
-                    continue
-                if (not url_succeeded and not http_failed and page_count == 1
-                        and _is_structural_json_false_positive(
-                        url_error, url_html, url_content_type, url_content)):
-                    # An empty (or otherwise element-free) JSON feed, not a WAF.
-                    print(f"    - JSON API response flagged structurally by crawl4ai "
-                          f"({len(url_html)} bytes) - accepting the fetch")
-                    url_succeeded = True
-                    failed_pages = 0
-                    url_error = None
-                if failed_pages:
-                    url_succeeded = False
-                if not url_succeeded and _is_blocked_error(url_error):
-                    # Discard the block page's markdown: appending it is what let
-                    # a fully-blocked crawl look healthy. Retry with backoff below
-                    # - unless the host's circuit is (now) open. Then probe ONCE,
-                    # right here: a transient challenge clears and closes the
-                    # breaker; a hot block fails and the URL counts as skipped.
-                    _record_host_block(url)
-                    if _host_circuit_open(url):
-                        print(f"    - Fetch blocked by origin ({str(url_error)[:70]}) - circuit open, probing once")
-                        recovered = await _refetch_past_challenge(
-                            url, url_config, website.get('user_agent'),
-                            attempts=PROBE_RETRY_ATTEMPTS, backoff=PROBE_RETRY_BACKOFF,
-                            headed=bool(website.get('headed')),
-                            use_stealth=bool(website.get('use_stealth')),
-                        )
-                        if recovered:
-                            _record_host_success(url)
-                            print(f"    - Probe cleared: {host} circuit closed")
-                            succeeded_urls += 1
-                            succeeded_url_set.add(url)
-                            combined_markdown += url + "\n" + recovered
-                            continue
-                        _record_host_block(url)
-                        print(f"    - Probe still blocked: skipping the rest of {host} for this site")
-                        circuit_skipped_urls.append(url)
-                        continue
-                    print(f"    - Fetch blocked by origin ({str(url_error)[:70]}) - queued for retry")
-                    challenged_urls.append((url, url_config))
-                    continue
-                if url_succeeded:
-                    _record_host_success(url)
-                if _is_bot_challenge(url_content):
-                    print(f"    - Challenge/error interstitial ({len(url_content)} chars) - queued for retry")
-                    challenged_urls.append((url, url_config))
-                    continue
-                incomplete = _jscode_incomplete_reason(url_content)
-                if incomplete:
-                    print(f"    - js_code reported an incomplete capture ({incomplete[:100]}) - queued for retry")
-                    incomplete_reasons[url] = incomplete
-                    challenged_urls.append((url, url_config))
-                    continue
-                if _is_soft_404(url_content):
-                    # Permanent, so no retry: storing it would look like a
-                    # healthy 0-event crawl and let the merger archive on it.
-                    print(f"    - Soft 404 ({len(url_content)} chars) - page no longer exists, discarding")
-                    soft_404_urls.append(url)
-                    if all(code in END_OF_LISTING_STATUSES for code in error_statuses):
-                        not_found_urls.append(url)
-                    continue
-                if has_custom_urls and not url_content.strip():
-                    raise ValueError(f'Empty browser capture in mixed calendar: {url}')
-                if url_succeeded:
-                    succeeded_urls += 1
-                    succeeded_url_set.add(url)
-                elif url_error:
-                    last_url_error = url_error
-                    if (page_count and len(error_statuses) == page_count
-                            and all(code in END_OF_LISTING_STATUSES for code in error_statuses)):
-                        not_found_urls.append(url)
-                if url_succeeded and url_content:
-                    combined_markdown += url + "\n" + url_content
-
-        # Execute crawl with timeout
+        site = _SiteCrawl(crawler, website, urls)
+        print(f"  Crawling {name} (timeout: {site.timeout}s)...")
         try:
-            await asyncio.wait_for(crawl_urls(), timeout=crawl_timeout)
+            await asyncio.wait_for(site.fetch_all(), timeout=site.timeout)
         except asyncio.TimeoutError:
-            error_msg = f"Crawl timed out after {crawl_timeout} seconds"
-            print(f"    - {error_msg}")
-            # A fragment is not a complete inventory, even when it is large.
-            error_msg += (f'; incomplete crawl: fetched {succeeded_urls} of {len(urls)} URLs'
-                          f' ({attempted_urls} attempted, {len(circuit_skipped_urls)} circuit-skipped)')
-            db.update_crawl_result_failed(cursor, connection, crawl_result_id, error_msg)
-            db.update_website_last_crawled(cursor, connection, website['id'])
-            return None
-
-        # Retry any URL that hit a bot challenge. Runs outside the crawl_timeout
-        # window above so the backoff sleeps don't truncate the crawl.
-        unresolved_challenges = 0
-        for challenged_url, challenged_config in challenged_urls:
-            if _host_circuit_open(challenged_url):
-                # The host tripped after this URL was queued; a retry is the
-                # same refused fetch twice more.
-                print(f"    - Not retrying {challenged_url}: host circuit open")
-                circuit_skipped_urls.append(challenged_url)
-                continue
-            print(f"    - Retrying challenged URL: {challenged_url}")
-            recovered = await _refetch_past_challenge(
-                challenged_url, challenged_config, website.get('user_agent'),
-                headed=bool(website.get('headed')),
-                use_stealth=bool(website.get('use_stealth')),
-            )
-            if recovered:
-                combined_markdown += challenged_url + "\n" + recovered
-                succeeded_urls += 1
-                succeeded_url_set.add(challenged_url)
-                incomplete_reasons.pop(challenged_url, None)
-            else:
-                unresolved_challenges += 1
-        incomplete_note = ''
-        if incomplete_reasons:
-            first_url, first_reason = next(iter(incomplete_reasons.items()))
-            incomplete_note = (f"js_code capture incomplete after retries ({len(incomplete_reasons)} URL(s)): "
-                               f"{first_reason} [{first_url}]")
-
-        if not combined_markdown.strip():
-            # Distinguish a genuine empty crawl from an unbeaten bot challenge:
-            # storing the challenge page as content would look like a successful
-            # crawl with 0 events and feed the merger's archival logic.
-            if soft_404_urls:
-                # The most actionable diagnosis wins: this one is permanent and
-                # means the source needs a new URL or needs disabling.
-                error_msg = (
-                    f"Soft 404 - page no longer exists ({len(soft_404_urls)} URL(s)): "
-                    + ", ".join(soft_404_urls[:3])
-                )
-            elif empty_origin_urls:
-                error_msg = (f"Origin served empty page (HTTP 200, Content-Length: 0; "
-                             f"{len(empty_origin_urls)} URL(s)): " + ', '.join(empty_origin_urls[:3]))
-            elif circuit_skipped_urls:
-                skipped_host = _host_of(circuit_skipped_urls[0])
-                error_msg = (
-                    f"Blocked by origin: {skipped_host} circuit open "
-                    f"({_host_block_strikes.get(skipped_host, 0)} consecutive blocks this run); "
-                    f"{len(circuit_skipped_urls)} URL(s) skipped unfetched"
-                )
-            elif incomplete_note:
-                error_msg = incomplete_note
-                other_challenges = unresolved_challenges - len(incomplete_reasons)
-                if other_challenges > 0:
-                    error_msg += f"; {other_challenges} other URL(s) still bot-challenged"
-            elif unresolved_challenges:
-                error_msg = (
-                    f"Bot challenge / origin error page not cleared after retries ({unresolved_challenges} URL(s))"
-                )
-            elif attempted_urls and not succeeded_urls:
-                # Same diagnosis as the all-failed backstop below, reached here
-                # because the failed fetches rendered to nothing at all: name
-                # the failure rather than the symptom.
-                error_msg = f"All {attempted_urls} URL(s) failed to fetch"
-                if last_url_error:
-                    error_msg += f" (last error: {str(last_url_error)[:120]})"
-            else:
-                error_msg = "No content retrieved"
-            db.update_crawl_result_failed(
-                cursor, connection, crawl_result_id, error_msg
-            )
-            # Still update last_crawled_at to prevent immediate retry
-            db.update_website_last_crawled(cursor, connection, website['id'])
-            return None
-
-        # Every URL failed, yet something accumulated in combined_markdown. That
-        # something is not content: it is the per-URL header lines (and whatever
-        # a block/error page rendered to), and at ~100 chars per URL a site with
-        # enough URLs clears MIN_CRAWL_CONTENT_SIZE and lands as `processed` with
-        # 0 events — indistinguishable from a healthy site with nothing on. The
-        # merger then has a 0-event "successful" crawl to archive against.
-        # Observed on AMC Empire 25 (w4110) 2026-09-05: 23/23 URLs 403, stored as
-        # processed with 2,300 chars. The blocked-URL branch above now discards
-        # those bodies, so this is the backstop for every other all-fail shape.
-        if attempted_urls and not succeeded_urls:
-            error_msg = f"All {attempted_urls} URL(s) failed to fetch"
-            if last_url_error:
-                error_msg += f" (last error: {str(last_url_error)[:120]})"
-            print(f"    - {error_msg}")
-            db.update_crawl_result_failed(cursor, connection, crawl_result_id, error_msg)
-            db.update_website_last_crawled(cursor, connection, website['id'])
-            return None
-
-        # A trailing pagination row that 404s after its earlier pages fetched
-        # is the end of a listing that shrank, not a missing page (BL75).
-        end_of_listing = _end_of_listing_urls(crawl_url_list, succeeded_url_set, not_found_urls)
-        for skipped in sorted(end_of_listing):
-            print(f"    - End of listing: {skipped} is not found after its earlier "
-                  f"pages fetched - skipped, not counted as a failure")
-        unpublished = _unpublished_month_urls(future_month_urls, succeeded_url_set,
-                                              not_found_urls) - end_of_listing
-        for skipped in sorted(unpublished):
-            print(f"    - Not published yet: {skipped} (future-month template) is not "
-                  f"found - skipped, not counted as a failure")
-        end_of_listing = end_of_listing | unpublished
-        if succeeded_urls + len(end_of_listing) != len(urls):
-            db.update_crawl_result_failed(
-                cursor, connection, crawl_result_id,
-                f'Incomplete crawl: fetched {succeeded_urls} of {len(urls)} URLs; '
-                f'{len(urls) - succeeded_urls - len(end_of_listing)} failed or skipped '
-                f'({len(circuit_skipped_urls)} circuit-skipped, '
-                f'{unresolved_challenges} unresolved challenges'
-                + (f', {len(end_of_listing)} past the end of a paginated listing'
-                   if end_of_listing else '')
-                + ')'
-                + (f'; {incomplete_note}' if incomplete_note else ''))
-            db.update_website_last_crawled(cursor, connection, website['id'])
-            return None
-
-        # Check for minimum content size to catch failed crawls early
-        # (e.g., JS-rendered pages that only returned the URL)
-        content_size = len(combined_markdown)
-        if content_size < MIN_CRAWL_CONTENT_SIZE:
-            # A JSON feed that legitimately returned no events is short but not
-            # broken — store it as the successful 0-event crawl it is.
-            if _is_json_api_payload(combined_markdown):
-                print(f"    - Small ({content_size} bytes) but a well-formed JSON API response - accepting as an empty feed")
-            else:
-                error_msg = f"Crawled content too small ({content_size} bytes < {MIN_CRAWL_CONTENT_SIZE} minimum) - likely failed to load page content"
-                print(f"    - {error_msg}")
-                db.update_crawl_result_failed(cursor, connection, crawl_result_id, error_msg)
-                db.update_website_last_crawled(cursor, connection, website['id'])
-                return None
+            print(f"    - Crawl timed out after {site.timeout} seconds")
+            return _fail_crawl(cursor, connection, crawl_result_id, website, site.timeout_problem())
+        await site.retry_challenged()
+        problem = site.problem()
+        if problem:
+            return _fail_crawl(cursor, connection, crawl_result_id, website, problem)
 
         # Let platform plugins inspect the stored payload (e.g. a capped feed).
-        site_profiles.check_crawl_payload(combined_markdown, name)
+        site_profiles.check_crawl_payload(site.markdown, name)
 
         # Store crawled content in database
-        db.update_crawl_result_crawled(cursor, connection, crawl_result_id, combined_markdown)
+        db.update_crawl_result_crawled(cursor, connection, crawl_result_id, site.markdown)
         db.update_website_last_crawled(cursor, connection, website['id'])
 
-        print(f"    - Stored {len(combined_markdown)} characters of content")
+        print(f"    - Stored {len(site.markdown)} characters of content")
         return crawl_result_id
 
     except asyncio.CancelledError:
@@ -1540,10 +1678,7 @@ async def _crawl_website_in_context(crawler, website, cursor, connection, crawl_
     except Exception as e:
         error_msg = str(e)
         print(f"    - Error crawling {name}: {error_msg}")
-        db.update_crawl_result_failed(cursor, connection, crawl_result_id, error_msg)
-        # Still update last_crawled_at to prevent immediate retry
-        db.update_website_last_crawled(cursor, connection, website['id'])
-        return None
+        return _fail_crawl(cursor, connection, crawl_result_id, website, error_msg)
 
 
 def get_browser_config(javascript_enabled=True, text_mode=True, light_mode=True, use_stealth=False, headed=False, user_agent=None):

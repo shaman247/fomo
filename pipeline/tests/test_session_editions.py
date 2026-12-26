@@ -210,6 +210,8 @@ def run_edition_merge(sources, events):
         for name in ('archive_dead_source_events', 'prune_superseded_dates',
                      'prune_superseded_times', 'archive_sourceless_events'):
             getattr(database, name).return_value = (0, [])
+        # The stored schedule is not modelled: the indexes keep their seeded dates.
+        stack.enter_context(patch.object(merger.MergeIndex, 'refresh_occurrences'))
         stack.enter_context(patch.object(merger, '_merge_occurrences_into_event', return_value=None))
         stack.enter_context(patch.object(merger, '_merge_grouped_event_urls'))
         stack.enter_context(patch.object(merger, 'compute_voted_tags', return_value=[]))

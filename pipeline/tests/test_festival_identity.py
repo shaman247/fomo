@@ -1,6 +1,7 @@
 """A broad festival span cannot be donated to one explicitly numbered night."""
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 
@@ -99,11 +100,11 @@ class FestivalMatcherTests(unittest.TestCase):
             name=name, valid_occurrences=incoming, cursor=cursor,
             ce_url_key='shotgun.live/en/festivals/cityofgods2026', website_id=244,
             crawl_event_slots={(r[0], r[1] or '') for r in incoming}, ce_id=1456594,
-            event_slots=slots, crawl_result_roster=[], listing_url_keys=set(),
-            url_key_name_counts={}, merge_event_url_keys={},
-            capture_claims={}, crawl_result_id=None,
+            index=SimpleNamespace(slots=slots, ranges={}, url_name_counts={}, url_keys={}),
+            crawl_result_roster=[], listing_url_keys=set(),
+            captures=SimpleNamespace(claims={}), crawl_result_id=None,
             _publisher_permalinks=lambda event_id: set(),
-            crawl_event_ranges=[], event_date_ranges={},
+            crawl_event_ranges=[],
             _series_member_veto=lambda existing: None))
         harness = _MatcherHarness(name, schedules, location_id=410, slots=slots)
         original = harness._common_freevars

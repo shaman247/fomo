@@ -163,6 +163,8 @@ def run_merge(*, events, ce_occurrences, raw, dismissed=(), event_urls=(), suppr
         database.prune_superseded_dates.return_value = (0, [])
         database.prune_superseded_times.return_value = (0, [])
         database.archive_sourceless_events.return_value = (0, [])
+        # The stored schedule is not modelled: the indexes keep their seeded dates.
+        stack.enter_context(patch.object(merger.MergeIndex, 'refresh_occurrences'))
         occ_merge = stack.enter_context(patch.object(
             merger, '_merge_occurrences_into_event', return_value=None))
         url_merge = stack.enter_context(patch.object(merger, '_merge_grouped_event_urls'))

@@ -1131,6 +1131,20 @@ class TestSublocationRedundantWithAddress(unittest.TestCase):
         self.assertFalse(sublocation_redundant_with_address(
             "41 River Terrace", "6 River Ter., New York, NY 10282, USA"))
 
+    def test_junior_abbreviation_matches_spelled_out(self):
+        # loc 3584 Harlem Nights Bar (run1208 address scan) — Google writes
+        # "Adam Clayton Powell Jr Blvd", the simpletix listing writes "Adam
+        # Clayton Powell Junior Boulevard". Same address.
+        self.assertTrue(sublocation_redundant_with_address(
+            "2361 Adam Clayton Powell Junior Boulevard, New York, NY 10030",
+            "2361 Adam Clayton Powell Jr Blvd, New York, NY 10030, USA"))
+        self.assertTrue(sublocation_redundant_with_address(
+            "2361 Adam Clayton Powell Jr. Blvd", "2361 Adam Clayton Powell Junior Boulevard"))
+        # A different house number on the same boulevard is still a mismatch.
+        self.assertFalse(sublocation_redundant_with_address(
+            "2300 Adam Clayton Powell Junior Boulevard",
+            "2361 Adam Clayton Powell Jr Blvd, New York, NY 10030, USA"))
+
     def test_house_number_inside_building_range(self):
         # loc 2078 — DB "53-83 Water St" is one building; a listing citing
         # "55 Water Street" is the same address, not a sub-venue.
@@ -4148,3 +4162,106 @@ class TestMixedVenueFusionIsVenueShapeAware(unittest.TestCase):
                               self._row('Flatiron District', None, '2026-09-17')],
                              refs={9001: ['Tribeca', None, None]})
         self.assertEqual(len(events), 2)
+
+
+class TestWebsiteDefaultTags(unittest.TestCase):
+    """website_tags reach every record of their site, whatever text it was read from."""
+
+    _TAG_CONTEXT = ({}, {'freecomedy': {'Free'}}, set(), [])
+    _COURSE = {'name': 'Smart Driver Course', 'description': 'Classroom course. Fee: $25.'}
+
+    def _tags(self, hashtags, extra=('Library', 'Free'), **row):
+        return processor.process_tags(
+            dict(row, hashtags=hashtags), {}, extra_tags=list(extra),
+            ancestor_map=self._TAG_CONTEXT[1], root_tags=set(), disambiguation_rules={})['tags']
+
+    def _process(self, crawled_content):
+        """Tags process_events inserts for one event of website 42."""
+        import json
+        from datetime import date, timedelta
+        from unittest import mock
+        event = dict(name='Chess Club', description='Weekly games for all levels.',
+                     location='Main Library', hashtags=['Chess'], emoji='♟️',
+                     url='https://example.org/e/1',
+                     occurrences=[dict(start_date='2026-10-01', start_time='2pm')])
+        cursor = mock.Mock(lastrowid=1, rowcount=0)
+        cursor.fetchone.return_value = None
+        cursor.fetchall.return_value = []
+        today = date(2026, 9, 26)
+        with patch.object(processor.db, 'get_extracted_content',
+                          return_value=(json.dumps({'events': [event]}), 42)), \
+                patch.object(processor.db, 'get_crawled_content', return_value=crawled_content), \
+                patch.object(processor.db, 'update_crawl_result_processed'), \
+                patch.object(processor.db, 'insert_crawl_event_occurrences'), \
+                patch.object(processor, 'get_location_id', return_value={'id': 123}), \
+                patch.object(processor, 'get_active_date_window',
+                             return_value=(today, today + timedelta(days=90))):
+            count = processor.process_events(
+                cursor, mock.Mock(), 456, 'Main Library', '20260926', locations_map={},
+                websites_map={42: ['Library', 'Free'], 43: ['Museum']},
+                tag_context=self._TAG_CONTEXT)
+        self.assertEqual(count, 1)
+        return [tag for call in cursor.executemany.call_args_list
+                if 'INSERT INTO crawl_event_tags' in call.args[0] for _, tag in call.args[1]]
+
+    def _detail(self, data, listing_description='', event_name='Chess Club'):
+        """Tags a detail crawl writes in place of the listing's."""
+        class Cursor(_RecordingCursor):
+            def executemany(self, sql, rows):
+                self.statements.append((sql, rows))
+
+            def fetchone(self):
+                if self.statements[-1][0].startswith('SELECT description FROM crawl_events'):
+                    return (listing_description,)
+                return super().fetchone()
+
+        cursor = Cursor()
+        apply_crawled_details(cursor, _NoopConnection(), 123, dict(data, emoji=''),
+                              self._TAG_CONTEXT, event_name=event_name,
+                              default_tags=['Library', 'Free'])
+        return [tag for sql, rows in cursor.statements
+                if 'INSERT INTO crawl_event_tags' in sql for _, tag in rows]
+
+    def test_map_is_keyed_by_website(self):
+        from unittest.mock import Mock
+        cursor = Mock()
+        cursor.fetchall.return_value = [(7, 'Library'), (7, 'Free'), (9, 'Museum')]
+        self.assertEqual(processor.build_websites_map(cursor),
+                         {7: ['Library', 'Free'], 9: ['Museum']})
+
+    def test_defaults_do_not_depend_on_a_url_line_in_the_crawl(self):
+        for content in ('# Events\n\nChess Club', 'https://example.org/other?page=2\n\nChess Club', ''):
+            tags = self._process(content)
+            self.assertEqual(tags[:3], ['Library', 'Free', 'Chess'], repr(content))
+            self.assertNotIn('Museum', tags)
+
+    def test_defaults_survive_a_detail_crawl(self):
+        tags = self._detail({'description': 'Weekly games.', 'hashtags': ['Chess']})
+        self.assertEqual(tags[:3], ['Library', 'Free', 'Chess'])
+
+    def test_priced_course_loses_the_default_free_only(self):
+        self.assertEqual(self._tags(['Driving'], **self._COURSE), ['Library', 'Driving', 'Other'])
+        # What the extractor read from the page stays, directly or through a child tag.
+        self.assertIn('Free', self._tags(['Driving', 'Free'], **self._COURSE))
+        self.assertIn('Free', self._tags(['FreeComedy'], **self._COURSE))
+
+    def test_detail_crawl_checks_both_descriptions_for_a_price(self):
+        self.assertNotIn('Free', self._detail({'description': 'Fee: $25.', 'hashtags': ['Driving']}))
+        listing = 'Materials fee applies.'
+        for data in ({'hashtags': ['Craft']}, {'description': 'Make a wreath.', 'hashtags': ['Craft']}):
+            tags = self._detail(data, listing_description=listing)
+            self.assertIn('Library', tags)
+            self.assertNotIn('Free', tags)
+            self.assertIn('Free', self._detail(dict(data, hashtags=['Craft', 'Free']),
+                                               listing_description=listing))
+
+    def test_price_wording(self):
+        for text in ('Win a $20 gift card giveaway', 'Tickets $12.50', 'Friends of the Library Book Sale',
+                     'Suggested donation at the door', 'Free with museum admission',
+                     'Two-drink minimum', 'AARP Safe Driving', 'A non-refundable fee is due'):
+            self.assertNotIn('Free', self._tags(['Talk'], name='Talk', description=text), text)
+            self.assertNotIn('Free', self._tags(['Talk'], name=text), text)
+        for text in ('', 'All materials provided.', 'How a $600 million stadium was built',
+                     'The $97,000 question', 'Free tickets at the desk', 'No registration required',
+                     'Learn to budget and avoid bank fees'):
+            self.assertIn('Free', self._tags(['Talk'], name='Talk', description=text), text)

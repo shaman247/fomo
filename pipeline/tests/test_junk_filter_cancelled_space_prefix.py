@@ -42,6 +42,12 @@ class TestCancelledSpacePrefix(unittest.TestCase):
         desc = 'CANCELLED NEW DATE AND TIME. Join guest speaker Victoria Dahms.'
         self.assertTrue(is_obvious_non_event(name, desc))
 
+    def test_bracketed_prefix_drops(self):
+        # Pioneer Works calendar 2026-12-07: "[Cancelled] Son Lux".
+        self.assertTrue(is_obvious_non_event('[Cancelled] Son Lux', 'x'))
+        self.assertTrue(is_obvious_non_event('[Cancelled] Press Play 2026', None))
+        self.assertTrue(is_obvious_non_event('(Canceled) Toddler Time', ''))
+
     def test_en_dash_delimiter_drops(self):
         self.assertTrue(is_obvious_non_event('Cancelled – Cannabis Licensing', ''))
         self.assertTrue(is_obvious_non_event('CANCELLED – Italo Calvino and AI: Words and Jazz', 'x'))

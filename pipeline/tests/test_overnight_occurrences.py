@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from overnight_occurrences import coalesce_overnight_occurrences
-from merger import _merge_occurrences_into_event, _refresh_occurrence_indexes
+from merger import MergeIndex, _merge_occurrences_into_event
 
 DAY = date(2026, 10, 24)
 NULL = (DAY, '8pm', None, '1am')
@@ -105,14 +105,15 @@ class EquivalenceTests(unittest.TestCase):
         self.assertEqual(coalesce_overnight_occurrences([old], [new]), ([old], [new], []))
 
     def test_index_refresh_uses_dates_ranges_and_in_place_slots(self):
-        dates, ranges, slots = {1: {'stale'}}, {1: [('stale', 'stale')]}, {1: {('stale', '8pm')}}
-        url_slots = slots[1]
+        index = MergeIndex(None, DAY, DAY + timedelta(days=90))
+        index.dates, index.ranges, index.slots = {1: {'stale'}}, {1: [('stale', 'stale')]}, {1: {('stale', '8pm')}}
+        url_slots = index.slots[1]
         rows = [EXPLICIT, (DAY - timedelta(days=10), '8pm', None, '1am'),
                 (DAY + timedelta(days=1), '9pm', None, '')]
-        _refresh_occurrence_indexes(1, rows, dates, ranges, slots, DAY, DAY + timedelta(days=90))
-        self.assertEqual(dates[1], {'2026-10-24', '2026-10-25'})
-        self.assertEqual(ranges[1], [(DAY, DAY + timedelta(days=1))])
-        self.assertIs(url_slots, slots[1])
+        index.refresh_occurrences(1, rows)
+        self.assertEqual(index.dates[1], {'2026-10-24', '2026-10-25'})
+        self.assertEqual(index.ranges[1], [(DAY, DAY + timedelta(days=1))])
+        self.assertIs(url_slots, index.slots[1])
         self.assertEqual(url_slots, {('2026-10-24', '8pm'), ('2026-10-25', '9pm')})
 
 
@@ -203,10 +204,10 @@ class TemporaryDatabaseTests(unittest.TestCase):
         returned = _merge_occurrences_into_event(self.q, 1, [NULL])
         self.assertEqual(returned, [EXPLICIT])
         self.assertEqual(self.rows(), [EXPLICIT])
-        dates, ranges, slots = {}, {}, {1: set()}
-        _refresh_occurrence_indexes(1, returned, dates, ranges, slots, DAY, DAY + timedelta(days=90))
-        self.assertEqual(ranges[1], [(DAY, DAY + timedelta(days=1))])
-        self.assertEqual(slots[1], {('2026-10-24', '8pm')})
+        index = MergeIndex(None, DAY, DAY + timedelta(days=90))
+        index.refresh_occurrences(1, returned)
+        self.assertEqual(index.ranges[1], [(DAY, DAY + timedelta(days=1))])
+        self.assertEqual(index.slots[1], {('2026-10-24', '8pm')})
 
     def test_unknown_end_clock_is_not_removed(self):
         unknown = (DAY, '8pm', None, '')

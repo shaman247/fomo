@@ -39,6 +39,8 @@ class TestAgentDetailResume(unittest.TestCase):
         self.stack.enter_context(patch.object(
             processor.db, 'get_website_crawl_settings', return_value=self.settings))
         self.stack.enter_context(patch.object(processor, 'load_tag_context', return_value=()))
+        self.stack.enter_context(patch.object(
+            processor, 'build_websites_map', return_value={7: ['Library'], 8: ['Museum']}))
         self.stack.enter_context(patch.object(processor, 'build_locations_map', return_value={}))
         self.stack.enter_context(patch.object(processor.crawler, 'build_event_crawl_config'))
         self.stack.enter_context(patch.object(
@@ -115,6 +117,8 @@ class TestAgentDetailResume(unittest.TestCase):
         self.browser_config.assert_not_called()
         self.assertEqual(self.extract.await_count, 2)
         self.assertEqual(self.apply.call_count, 2)
+        for call in self.apply.call_args_list:
+            self.assertEqual(call.kwargs['default_tags'], ['Library'])
         self.assertEqual(self.lock_calls, 1)
         self.assertEqual(set(self.cursor.execute.call_args.args[1]), {11, 12})
         self.assertEqual(self.connection.commit.call_count, 3)  # Two read refreshes and one write.
@@ -129,6 +133,27 @@ class TestAgentDetailResume(unittest.TestCase):
         self.connection.commit.assert_called_once()  # Read snapshot refresh only.
         self.apply.assert_not_called()
         self.assertEqual(self.lock_calls, 0)
+
+    def test_a_stalled_batch_kills_the_browser_and_keeps_what_was_fetched(self):
+        async def fetch(crawl, url, *args, **kwargs):
+            if url.endswith('/second'):
+                await asyncio.Event().wait()  # Only the watchdog ends this fetch.
+            return 'Full page content'
+
+        self.extract.return_value = {'description': 'A useful description', 'hashtags': []}
+        with patch.object(processor.crawler, 'crawl_event_url', new=fetch), \
+                patch.object(processor.crawler, 'STALL_TIMEOUT', 0.05), \
+                patch.object(processor.crawler, 'WATCHDOG_POLL_SECONDS', 0.02), \
+                patch.object(processor, '_kill_crawl_browsers') as kill, \
+                self.assertRaisesRegex(RuntimeError, 'stalled; resume this run'):
+            asyncio.run(asyncio.wait_for(processor.crawl_event_details(
+                self.cursor, self.connection, self.candidates,
+                extraction_dir=self.directory), 5))
+        kill.assert_called_once()
+        self.apply.assert_not_called()
+        self.cursor.execute.assert_not_called()  # No retry is consumed.
+        saved = list((Path(self.directory) / 'detail_sources').glob('*.json'))
+        self.assertEqual(len(saved), 1)
 
     def test_cached_response_cannot_overwrite_a_changed_live_event(self):
         self.extract.side_effect = [self.pending(), self.pending()]

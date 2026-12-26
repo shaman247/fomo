@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from delivery import canonical_location_label
+from delivery import canonical_location_label, is_online_only
 from source_metadata import plan_source_metadata_refresh
 
 
@@ -20,6 +20,21 @@ class DeliveryLabelTests(unittest.TestCase):
         self.assertEqual(canonical_location_label('Zoom Room Dog Training', 'Zoom Room'), 'Zoom Room')
         self.assertEqual(canonical_location_label('Online (Zoom)', None), 'Online (Zoom)')
         self.assertEqual(canonical_location_label(None, 'Branch A'), 'Branch A')
+
+    def test_online_only_is_said_and_nothing_hints_at_a_place(self):
+        for name, labels, text in (('Make a Digital Story, online', ['BRIC', None], ''),
+                                   ('Zumba', ['Online', ''], ''),
+                                   ('Book Buzz', ['South Beach Library', 'Online'], 'Tune in.'),
+                                   ('Tree of Solutions', ['Virtual/Online Workshop', None], ''),
+                                   ('Book Club', ['Library', None], 'Held on Zoom, not in person.')):
+            self.assertTrue(is_online_only(name, labels, text), name)
+        for name, labels, text in (('Meditation', ['Online & In-Person', None], ''),
+                                   ('Book Club (Hybrid)', ['Library', None], 'On Zoom.'),
+                                   ('Panel', ['The Grolier Club', None], 'Livestream available.'),
+                                   ('Jeremy Denk, piano', ['92NY', None], 'Tickets from $25; also streaming online.'),
+                                   ('Politics and Prophets', ['Synagogue', None], 'Offered at 87th Street and online.'),
+                                   ('Cliff Hanger', ['Caveat', None], 'A sketch comedy show.')):
+            self.assertFalse(is_online_only(name, labels, text), name)
 
     def setUp(self):
         self.old = dict(id=20, website_id=10, location_id=5, location_name='School',

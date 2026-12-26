@@ -26,7 +26,12 @@ def read(cur, sql, params=()):
 
 
 def remap_edges(edges, mapping):
-    result = {(mapping.get(a, a), mapping.get(b, b)) for a, b in edges}
+    # A survivor's own parents were reviewed; the retired name's say nothing about it.
+    # (2026-12-25: "Nye Party" had handed Nightlife to New Years Eve.) Only a
+    # survivor without parents takes over the retired name's.
+    reviewed = {b for _, b in edges if b not in mapping}
+    result = {(mapping.get(a, a), mapping.get(b, b)) for a, b in edges
+              if b not in mapping or mapping[b] not in reviewed}
     result = {(a, b) for a, b in result if a != b}
     children = {}
     for a, b in result:

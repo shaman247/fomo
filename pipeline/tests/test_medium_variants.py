@@ -57,6 +57,11 @@ class ResolveTests(unittest.TestCase):
         tags, _ = resolve(['Horror'], 'Theater Show')
         self.assertEqual(sorted(tags), ['Horror / Theater', 'Theater'])
 
+    def test_storytime_counts_as_literature_like_reading(self):
+        for event_type in ('Reading', 'Storytime'):
+            tags, _ = resolve(['Horror / Film', 'Film'], event_type)
+            self.assertEqual(sorted(tags), ['Horror / Literature', 'Literature'])
+
     def test_media_type_without_variant_gets_bare_keyword(self):
         tags, _ = resolve(['Biography / Literature', 'Literature'], 'Theater Show')
         self.assertEqual(tags, ['Biography', 'Other'])

@@ -71,7 +71,7 @@ class CurrentSourceTagTests(unittest.TestCase):
         writer.execute.side_effect = lambda sql, args: setattr(
             writer.fetchone, 'return_value', (ids[args[0]],)
         ) if 'SELECT id FROM tags' in sql else None
-        with patch.object(db, 'sync_event_format_tags'):
+        with patch.object(db, '_with_format_tags', side_effect=lambda cur, event_id, ids, blocked: ids):
             db.upsert_event_tags(writer, 1, tags, replace=True)
         inserted = [c.args[1] for c in writer.execute.call_args_list
                     if 'INSERT IGNORE INTO event_tags' in c.args[0]]

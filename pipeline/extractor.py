@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Optional
-from urllib.parse import urlparse, urljoin
+from urllib.parse import unquote, urlparse, urljoin
 
 import httpx
 from dotenv import load_dotenv
@@ -35,6 +35,7 @@ import llm_providers
 import agent_extraction
 from agent_extraction import AgentExtractionPending, AgentExtractionInvalid
 import site_profiles
+import tag_facets
 import crawler
 from occurrence_times import standardize_time as _standardize_time
 from crawl_body import parse_json_body
@@ -136,11 +137,15 @@ class EventOccurrence(BaseModel):
 # lists a series' dates but is tagged for its next session ("Teen Movie",
 # Oct 29 and Dec 3, tagged Halloween for October's film) put one date's theme
 # on every date. The session with its own theme is a DISTINCT EDITION.
+# The city's browse topics, so a topic added to the config reaches the prompts. The
+# facets left out say who may come, what it costs or when, and have their own rules.
+TOPIC_CATEGORIES = ', '.join(
+    t for t in city_config.get_config().get('frontend', {}).get('filter_roots', {}).get('tag', [])
+    if t not in tag_facets.NON_TOPIC_ROOTS)
 HASHTAGS_FIELD_DESCRIPTION = (
     "Up to 7 CamelCase tags supported by what the source says or shows about THIS "
-    "event (title, own text, flyer). Include a category (Music, Nightlife, Comedy, "
-    "Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, "
-    "Outdoor, Sports, Games) when that evidence supports one, Free if free, Virtual "
+    f"event (title, own text, flyer). Include a category ({TOPIC_CATEGORIES}) "
+    "when that evidence supports one, Free if free, Virtual "
     "if online, plus granular tags. On a multi-date event each tag must hold for "
     "every date; one date's theme is not a tag. Family is programming made for children or "
     "families; 'all ages' or 'beginners welcome' alone is AllAges/BeginnerFriendly, "
@@ -299,26 +304,17 @@ ENRICHMENT_BATCH_SIZE = 30
 # fix — so we stop paying for calls and let that small group degrade.
 ENRICHMENT_MIN_BATCH = 4
 
-# Default maximum number of enrichment batches for large pages
-# Limits API cost by capping how many events get enriched
-# Can be overridden per-website via the max_batches column
+# Default of the legacy enrichment cap (websites.max_batches overrides it).
+# Agent extraction enriches every distinct event, so the value limits nothing.
 DEFAULT_MAX_BATCHES = 3
-
-# When a chunked extraction yields more events than the website's max_batches
-# allows, the sync path auto-raises websites.max_batches (ceil(N/30)+1, the same
-# formula triage applied by hand) instead of silently dropping events — but never
-# above this ceiling, so a runaway page can't burn unbounded enrichment quota.
-# Websites deliberately throttled BELOW the default are never auto-bumped.
-AUTO_MAX_BATCHES_CEILING = 40
 
 # Timeout per chunk (seconds) - increased for large pages that can't be chunked
 CHUNK_TIMEOUT = 300
 
-# Absolute ceiling on raw extracted records in one chunked run. The max_batches
-# budget counts DISTINCT NAMES (what enrichment charges for), which leaves the
-# raw record count unbounded in principle — a daily-recurring event can emit one
-# record per date. This is the runaway guard, set far above anything observed
-# (worst real case ~3.5 records per distinct name), so it should never bind.
+# Absolute ceiling on raw extracted records in one chunked run. Nothing else
+# bounds the raw record count: a daily-recurring event can emit one record per
+# date. This is the runaway guard, set far above anything observed (worst real
+# case ~3.5 records per distinct name), so it should never bind.
 CHUNK_RECORD_CEILING = int(os.environ.get("CHUNK_RECORD_CEILING", "5000"))
 
 # Timeout for a single-event detail-page extraction (seconds). Deliberately
@@ -489,6 +485,13 @@ class PreparedExtraction:
 # Vision Processing Functions
 # =============================================================================
 
+# Names of page furniture in an image's path. "logo" and "button" are matched
+# inside words (`schoolLogo.png`, `sponsorlogo.jpg`); "icon" has to end one,
+# because galleries write "acryliconcanvas" and a reading can be a "lexicon".
+_CHROME_IMAGE_RE = re.compile(
+    r'(?i:logo|button)|(?<!(?i:lex))(?<!(?i:sil))(?<!(?i:acryl))(?i:icons?)(?![a-z])')
+
+
 def extract_image_urls(content, base_url=None):
     """
     Extract image URLs from markdown content.
@@ -515,8 +518,9 @@ def extract_image_urls(content, base_url=None):
         parsed = urlparse(url)
         if parsed.scheme in ('http', 'https') and parsed.path in ('', '/') and not parsed.query:
             continue
-        # Skip tiny images (likely icons/buttons)
-        if 'icon' in url.lower() or 'button' in url.lower() or 'logo' in url.lower():
+        # Skip tiny images (likely icons/buttons). The host is not evidence: a
+        # flyer served by a "Logos Bookstore" is not a logo.
+        if _CHROME_IMAGE_RE.search(unquote(parsed.path + '?' + parsed.query)):
             continue
         # Skip ad-tech cookie-sync / tracking beacons. Third-party ad scripts
         # (Songkick, Prebid publishers) render them as <img> tags, so they land
@@ -888,7 +892,7 @@ For EACH event you find in EITHER source, extract:
   - end_time: End time if shown
 - description: Brief description based on the text and image. If neither gives detail beyond the event name, use "No description available." Do NOT fabricate.
 - url: The event's own link if the text gives one, else null
-- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (<<TOPICS>>) when that evidence supports one. Community means civic, neighborhood, volunteer or mutual-aid programming, not any event that brings people together. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 Rules:
 - {SCHEDULE_EXCEPTIONS_RULE}
@@ -898,7 +902,7 @@ Rules:
 - Only include events that appear to be upcoming (after the current date supplied in the prompt)
 - For art exhibitions, the start_date is opening day and end_date is closing day
 - If neither a readable date nor a qualifying explicit weekly schedule is present, skip that event
-- Gallery hours (like "Wed-Sat 1-6pm") are NOT start/end times - those are for visitors'''
+- Gallery hours (like "Wed-Sat 1-6pm") are NOT start/end times - those are for visitors'''.replace('<<TOPICS>>', TOPIC_CATEGORIES)
 
 
 def get_vision_instructions():
@@ -1126,6 +1130,38 @@ def _leadin_walk_start(lines, start):
         start = j
 
 
+def _markers_close_records(lines, last):
+    """True when the `EVENT DETAIL URL:` line at `lines[last]` is the LAST line of
+    its record, not the first.
+
+    A js_code may print the marker above its card (Viewcy) or below it (GrowNYC
+    w386: heading, hours, dates, coordinates, marker). Cutting at a marker-last
+    page's marker carried the marker into the next chunk without its record:
+    the 82nd Street Greenmarket lost its URL (cr-152057, BL126 f). Inside a run
+    of records the two layouts look alike (a marker, then a title); they differ
+    at the start of the text, where a marker-last record opens on its title
+    BEFORE the first marker. So: the title shape is the heading that follows the
+    first marker, and markers close their records when a heading of that shape
+    precedes the first marker. Fewer than two markers decide nothing.
+    """
+    if not _DETAIL_RECORD_LINE_RE.match(lines[last]):
+        return False
+    markers = [i for i in range(last + 1) if _DETAIL_RECORD_LINE_RE.match(lines[i])]
+    if len(markers) < 2:
+        return False
+    first = markers[0]
+    title = next((line for line in lines[first + 1:markers[1]] if line.strip()), None)
+    if title is None or not _is_heading_line(title):
+        return False
+
+    def level(line):
+        match = _HEADING_LEVEL_RE.match(line)
+        return len(match.group(1)) if match else None
+
+    shape = level(title)
+    return any(_is_heading_line(line) and level(line) == shape for line in lines[:first])
+
+
 def _split_trailing_record(text, cap, card=None):
     """Peel the trailing PARTIAL RECORD off `text`.
 
@@ -1159,6 +1195,17 @@ def _split_trailing_record(text, cap, card=None):
             last = idx
     if last is None:
         return text, ''
+    if _markers_close_records(lines, last):
+        # The marker ends its record: the partial record is what follows it.
+        start = last + 1
+        while start < len(lines) and not lines[start].strip():
+            start += 1
+        if start >= len(lines):
+            return text, ''
+        carried = '\n'.join(lines[start:])
+        if len(carried) > cap:
+            return _split_trailing_heading(text)
+        return '\n'.join(lines[:start]), carried
 
     # Extend back over consecutive headings so a section banner travels with the
     # record it introduces (`## Wednesday` + `### [Show](url)`).
@@ -1641,7 +1688,9 @@ _BC_TIME = rf'\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm|a\.m\.|p\.m\.){_BC_TZ}'
 _BC_TIME_RANGE = rf'{_BC_TIME}(?:\s*[-–—]\s*{_BC_TIME})?'
 # A run of days in one month: `November 28–29`, `November 27, 28, 29` (Union
 # County w3528 prints a card's dates that way above its type and title).
-_BC_DAY_RUN = rf'{_BC_DAY}(?:\s*[-–—]\s*{_BC_DAY}(?!\d)|(?:,\s*{_BC_DAY}(?!\d))+)?'
+# Count Basie w5992 joins two days with `&` (`APRIL 7 & 8 • 7:30PM`, BL126 f).
+_BC_DAY_RUN = (rf'{_BC_DAY}(?:\s*[-–—]\s*{_BC_DAY}(?!\d)'
+               rf'|(?:\s*(?:,|&|and)\s*{_BC_DAY}(?!\d))+)?')
 _BOUNDARY_DATE_RE = re.compile(
     rf'(?:{_BC_WEEKDAY}[,\s]+)?'
     rf'(?:{_BC_MONTH}\s*{_BC_DAY_RUN}(?:,?\s*\d{{4}})?'
@@ -1667,11 +1716,16 @@ _BC_TARGET = r'\((?:[^)\\]|\\.)*\)'
 
 
 def _boundary_text(line):
-    """A line's visible text: images dropped, links reduced to labels, markup gone."""
+    """A line's visible text: images dropped, links reduced to labels, markup gone.
+
+    A bullet separator is markup too: Count Basie w5992 prints each card's date
+    above its title as `SUN • FEB 28 • 2PM`, which read as no date, so the page
+    learned no card shape and a cut fell between a date and its title (BL126 f).
+    """
     s = re.sub(rf'!\[[^\]]*\]{_BC_TARGET}', ' ', line)
     s = re.sub(rf'\[([^\]]*)\]{_BC_TARGET}', r'\1', s)
     s = re.sub(r'^[ \t]*(?:[*+\-]|\d+\.)[ \t]+', '', s)
-    s = re.sub(r'[|*_#>`]', ' ', s)
+    s = re.sub(r'[|*_#>`•]', ' ', s)
     return ' '.join(s.split())
 
 
@@ -2198,8 +2252,14 @@ _JSON_DATE_VALUE_RE = re.compile(
     r'"([A-Za-z_]*(?:start|end|begin|date|time|when)[A-Za-z_]*)"\s*:\s*"?'
     r'(?:(1\d{12}|1\d{9})(?![\d.])|((?:19|20)\d{2})-(\d{2})-(\d{2})T\d{2}:\d{2})',
     re.IGNORECASE)
+# Ticket-sale and announcement stamps ("onsaleDate", "presaleStart",
+# "offsaleDate", "announceDate") say when tickets move, not when the event
+# happens: every TicketWeb record of Brownstone Jazz w1149 carries an onsale
+# date of the day the series was loaded, so all 9 chunks of cr-152017 (shows
+# to May 2027) read as dated 2026-11-05 and none could prune (BL126 d).
 _JSON_BOOKKEEPING_KEY_RE = re.compile(
-    r'creat|updat|modif|publish|added|expir|delet|zone|last|sync|fetch|cache|token',
+    r'creat|updat|modif|publish|added|expir|delet|zone|last|sync|fetch|cache|token'
+    r'|sale|announce',
     re.IGNORECASE)
 
 
@@ -2480,11 +2540,32 @@ _RUN_END_BEFORE_RE = re.compile(
 _REPLACED_DATE_BEFORE_RE = re.compile(
     r'\b(?:rescheduled|postponed|moved|changed)\s+from\s*$', re.IGNORECASE)
 _RANGE_AFTER_RE = re.compile(r'\s*(?:[-–—]|to\b|through\b|thru\b|until\b)', re.IGNORECASE)
+# A plain-text ISO datetime ("**start: 2026-12-26T22:00:00.000Z**") is a full
+# date. `_ISO_DATE_RE` needs a word boundary after the day, which "26T22" lacks,
+# so a Posh capture (cr-152056) dated only this way showed the window test no
+# date at all and none of its far-future chunks could prune (BL126 d).
+# Scheduling-key JSON values are also read by _json_dates; counting a date
+# twice only moves FAR_FUTURE_MIN_DATES, never the earliest date.
+_ISO_DATETIME_DATE_RE = re.compile(r'(?<![\w-])(20\d{2})-(\d{2})-(\d{2})T\d{2}:\d{2}')
+# "27 × 36 1/2\"": the fraction of a mixed number is not a year-less date. The
+# same artwork caption on every MoMA tour card (cr-152171) read as Jan 2, inside
+# the horizon, and kept 14 chunks of Mar–Jun 2027 programs (BL126 d).
+_MIXED_NUMBER_BEFORE_RE = re.compile(r'\d[ \t\u00a0-]$')
+
+
+# Image alt text survives as `![alt]` so _window_dates can tell a photo credit
+# from the page's own text: MoMA (cr-152171) captions every tour card's photo
+# "... The Museum of Modern Art, New York, July 5, 2026", and that past date
+# read as a run that may still be going, keeping a chunk of Apr-May 2027
+# programs (BL126 d). Only PAST dates inside alt text are ignored.
+_WINDOW_IMAGE_RE = re.compile(r'!\[([^\]\n]*)\]\([^)\s]*\)')
+_WINDOW_IMAGE_ALT_RE = re.compile(r'!\[[^\]\n]*\]')
 
 
 def _window_text(chunk):
     """`chunk` without the date noise described at _WINDOW_URL_RE."""
-    text = _WINDOW_URL_RE.sub(' ', chunk)
+    text = _WINDOW_IMAGE_RE.sub(lambda m: '![' + m.group(1) + ']', chunk)
+    text = _WINDOW_URL_RE.sub(' ', text)
     text = _WINDOW_WP_POST_DATE_RE.sub(' ', text)
     return _WINDOW_JSON_PAIR_RE.sub(
         lambda m: ' ' if _JSON_BOOKKEEPING_KEY_RE.search(m.group(1)) else m.group(0), text)
@@ -2493,13 +2574,15 @@ def _window_text(chunk):
 def _full_date_matches(text):
     """[(date, start, end)] for every fully-qualified date in `text`."""
     out = []
+    iso_patterns = ((_ISO_DATE_RE, (1, 2, 3)), (_NUMERIC_DATE_RE, (3, 1, 2)),
+                    (_ISO_DATETIME_DATE_RE, (1, 2, 3)))
     for m in _MONTH_DAY_YEAR_RE.finditer(text):
         try:
             out.append((date(int(m.group(3)), _MONTH_ABBREVS[m.group(1).lower()[:3]],
                              int(m.group(2))), m.start(), m.end()))
         except (ValueError, KeyError):
             continue
-    for rx, order in ((_ISO_DATE_RE, (1, 2, 3)), (_NUMERIC_DATE_RE, (3, 1, 2))):
+    for rx, order in iso_patterns:
         for m in rx.finditer(text):
             try:
                 out.append((date(int(m.group(order[0])), int(m.group(order[1])),
@@ -2544,11 +2627,15 @@ def _window_dates(text, today, horizon):
     stale = today - timedelta(days=WINDOW_STALE_DATE_DAYS)
     dates = []
 
+    alt_spans = [m.span() for m in _WINDOW_IMAGE_ALT_RE.finditer(text)]
+
     def add(d, start):
         if d >= today and _is_run_end(text, start):
             return False
         if d < stale:
             return True
+        if d < today and any(s <= start < e for s, e in alt_spans):
+            return True  # a photo credit, see _WINDOW_IMAGE_RE
         if _REPLACED_DATE_BEFORE_RE.search(text, max(0, start - 30), start):
             return True
         dates.append(d)
@@ -2569,6 +2656,8 @@ def _window_dates(text, today, horizon):
             sl = _YEARLESS_SLASH_RE.match(token)
             if not sl:
                 return None  # a 2-digit-year slash date or a pre-2000 ISO date
+            if _MIXED_NUMBER_BEFORE_RE.search(text, max(0, start - 2), start):
+                continue  # "36 1/2": a fraction, see _MIXED_NUMBER_BEFORE_RE
             month, day = int(sl.group(1)), int(sl.group(2))
         wd = _WEEKDAY_BEFORE_RE.search(text, max(0, start - 12), start)
         if wd:
@@ -3010,7 +3099,7 @@ def _looks_like_boilerplate_fabrication(desc):
 
 ENRICHMENT_PROMPT_TEMPLATE = '''For each event at {venue_name}, provide:
 - description: 1-3 sentence description built from words and sentences that actually appear in the event's own Context block. If there is no Context block, or it only has the name, date/time, venue, and links — with no descriptive prose — return EXACTLY "No description available." Do NOT paraphrase the event name. Do NOT write generic filler like "is a local community event" or "visit the official website for more details". Do NOT use background knowledge about the artist, venue, or topic. Each event's description must come from THAT event's Context block, not a neighbor's.
-- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags, each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (<<TOPICS>>) when that evidence supports one. Community means civic, neighborhood, volunteer or mutual-aid programming, not any event that brings people together. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 
 {SCHEDULE_EXCEPTIONS_RULE}
@@ -3023,7 +3112,7 @@ Examples:
 Events to enrich:
 {events_section}
 {rid_section}
-Return a JSON object with an "enrichments" array, containing exactly one object per requested event name.'''
+Return a JSON object with an "enrichments" array, containing exactly one object per requested event name.'''.replace('<<TOPICS>>', TOPIC_CATEGORIES)
 
 
 def get_enrichment_prompt(event_names, venue_name, request_id="", content_snippets=None):
@@ -3384,7 +3473,7 @@ Based on the website content below, extract all upcoming events. For each event,
   RECEPTION vs RUN: A timed opening/closing reception, opening night, or preview is a DISTINCT single-day event — NOT an occurrence of the exhibition it celebrates. When a page describes both a dated, timed reception AND a broader exhibition run (e.g. "Opening reception June 4, 6–8pm" for a show "on view June 4 – July 10"), emit TWO separate events: (1) the reception, with ONE single-day occurrence (its date + time), and (2) the exhibition, with ONE run occurrence (start_date = opening, end_date = closing). Never attach the exhibition's full run as a second occurrence of the reception event, and never put the reception's time on the exhibition run. Separately scheduled gallery tours and curator/artist talks (including Coffee with a Curator) are also separate events. Retain each program's published label in its name and use its own format tag (Tour or Talk); do not give it only the exhibition's title and Exhibition tag.
 - description: 1-3 sentence description based ONLY on what is stated in the source content. If the listing only has a name/date/time with no further details, use "No description available." Do NOT make up or infer descriptions.
 - url: Specific event URL if available
-- hashtags: Up to 7 CamelCase tags (e.g., ["Comedy", "StandUp", "Free"]), each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (Music, Nightlife, Comedy, Art, Theater, Dance, Film, Literature, Community, Family, Wellness, Education, Outdoor, Sports, Games) when that evidence supports one. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). {tag_avoidance} The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
+- hashtags: Up to 7 CamelCase tags (e.g., ["Comedy", "StandUp", "Free"]), each supported by what the source says or shows about THIS event (its title, its own text, or its flyer). Include a category (<<TOPICS>>) when that evidence supports one. Community means civic, neighborhood, volunteer or mutual-aid programming, not any event that brings people together. Family means programming made for children or families (kids' classes, storytime, a family day); "all ages" or "beginners welcome" alone is AllAges or BeginnerFriendly, not Family. Add Free if free, Virtual if online. Then granular tags. When the event lists several dates, each tag must hold for every one of them: a theme, holiday, film or book that belongs to a single date is not a tag of the series (that date is its own edition). {tag_avoidance} The venue's name, description or usual programming is NOT evidence about this event: a bare title such as "SomethingTogether" at a live-music bar could be a reading, a party or a concert. If nothing about the event itself indicates what kind of event it is, return [] rather than guessing.
 - emoji: A single emoji representing the event, or "" when nothing about the event itself indicates what kind of event it is (the venue's emoji is used instead)
 
 {note_section}{rid_section}
@@ -3404,7 +3493,7 @@ Rules:
 
 Website content:
 
-{page_content}'''
+{page_content}'''.replace('<<TOPICS>>', TOPIC_CATEGORIES)
 
 
 REFERENCE_PROMPT_TEMPLATE = """
@@ -3737,17 +3826,6 @@ async def prepare_extraction(cursor, crawl_result_id, website_name, notes="",
         print(f"    - Dropped {excluded} record(s) ({excluded_chars} chars) matching "
               f"excluded_title_patterns before chunking")
 
-    # Hard limit on content size to prevent runaway extraction. Structured API
-    # sources raise it via their SiteProfile — truncating a payload we built
-    # ourselves silently drops real events rather than trimming an archive.
-    # Plain websites raise (or lower) it via websites.max_content_chars, which
-    # wins over the plugin default; both are per-site decisions made after
-    # checking what actually sits past the cut.
-    max_chars = settings.max_content_chars
-    if len(content_to_process) > max_chars:
-        print(f"    - Content exceeds legacy cap ({len(content_to_process)} chars); "
-              "retaining complete source for agent extraction")
-
     # Decide extraction approach and build prompts
     if (use_vision and not extract_image_urls(content_to_process, base_url or url)
             and site_profiles.images_optional_for(profile_urls or [base_url])):
@@ -3979,8 +4057,7 @@ async def _generate_extraction_response(prep, cursor, connection):
     """Request agent work for one extraction attempt and return validated JSON.
 
     Shared by the first attempt and the variance-guard retry in
-    execute_extraction_sync. cursor/connection are only used by the chunked
-    path's max_batches auto-bump.
+    execute_extraction_sync.
     """
     if prep.extraction_type == 'vision':
         # Store prompt and images separately in the durable local packet.
@@ -4564,48 +4641,6 @@ async def _execute_chunked_sync(prep, cursor=None, connection=None):
     return _combine_chunked_results(all_simple_events, all_enrichments)
 
 
-def _maybe_auto_bump_max_batches(cursor, connection, prep, batches_needed):
-    """Persistently raise websites.max_batches when a site outgrows its cap.
-
-    Returns the new cap, or None when no bump applies. Rules:
-    - never touch a site deliberately throttled BELOW the default (a low cap is
-      an explicit decision to limit a noisy source);
-    - new cap = batches_needed + 1 (one batch of headroom — the same formula
-      triage previously applied by hand), clamped to AUTO_MAX_BATCHES_CEILING;
-    - only ever bumps upward.
-
-    Chunk extraction stops early once the current cap's event budget is reached,
-    so a single bump may not cover the site's full listing — the next run starts
-    with the raised cap and converges over a few runs.
-
-    `batches_needed` is derived from DISTINCT event names, so a bump now means
-    the site genuinely grew rather than that a model changed how it groups dates
-    into records (see _execute_chunked_sync).
-    """
-    if not prep.website_id:
-        return None
-    current = prep.max_batches or DEFAULT_MAX_BATCHES
-    if current < DEFAULT_MAX_BATCHES:
-        return None
-    new_cap = min(batches_needed + 1, AUTO_MAX_BATCHES_CEILING)
-    if new_cap <= current:
-        return None
-    try:
-        cursor.execute(
-            "UPDATE websites SET max_batches = %s WHERE id = %s",
-            (new_cap, prep.website_id)
-        )
-        connection.commit()
-    except (AgentExtractionPending, AgentExtractionInvalid):
-        raise
-    except Exception as e:
-        print(f"    - max_batches auto-bump failed ({e}); keeping cap {current}")
-        return None
-    print(f"    - AUTO-BUMP: [{prep.website_name}] max_batches {current} -> {new_cap} "
-          f"(this run needed {batches_needed}); persisted to websites table.")
-    return new_cap
-
-
 def _combine_chunked_results(simple_events, enrichments):
     """Combine simple events with enrichment data into final JSON."""
     full_events = []
@@ -4658,18 +4693,3 @@ async def extract_events(cursor, connection, crawl_result_id, website_name, note
             cursor, connection, crawl_result_id, f"Extraction failed: {error_msg}"
         )
         return False
-
-
-def is_available():
-    """Local agent extraction is available without API credentials."""
-    return True
-
-
-# Legacy entry points fail explicitly instead of creating remote batch jobs.
-async def run_batch_extraction(*args, **kwargs):
-    raise RuntimeError("Remote batch extraction has been removed. Run pipeline/main.py "
-                       "with --work-dir, complete local agent packets, and --resume.")
-
-
-async def submit_and_poll_batch(*args, **kwargs):
-    return await run_batch_extraction(*args, **kwargs)

@@ -37,6 +37,7 @@ from urllib.parse import urlparse
 from db import create_connection
 from reviewed_event_identity import record_merge
 from merger import normalize_name_for_dedup, are_names_similar, is_false_positive, _merge_occurrences_into_event
+from edit_logger import EditLogger  # database/, which importing merger puts on the path
 
 
 def find_duplicates(cursor):
@@ -67,6 +68,12 @@ def find_duplicates(cursor):
         ORDER BY e1.id
     """)
     return cursor.fetchall()
+
+
+def get_generic_location_ids(cursor):
+    """Return the ids of neighborhood, borough and park pins, which are not one venue."""
+    cursor.execute("SELECT id FROM locations WHERE generic_location = 1")
+    return {row[0] for row in cursor.fetchall()}
 
 
 def find_shared_url_pairs(cursor):
@@ -359,12 +366,16 @@ def get_dismissed_pairs(cursor):
 
 
 def classify_pairs(pairs, shared_url_pair_ids, same_time_pair_ids,
-                   dismissed_pairs=None):
+                   dismissed_pairs=None, generic_location_ids=frozenset()):
     """Classify pairs into confidence tiers.
 
     Returns: (exact_dupes, shared_url_dupes, cross_source_time_dupes,
               same_source_time_dupes, similar_dupes)
-        exact_dupes: Identical normalized names — safe to auto-suppress
+        exact_dupes: Identical normalized names — safe to auto-suppress. On a generic
+            pin (generic_location_ids) the shared location proves nothing: two bars'
+            "Open Mic Night" can both sit on their borough's pin. There the pair must
+            also share an event URL, or come from one website at one date+start_time;
+            otherwise it falls through to the review tiers below
         shared_url_dupes: Different names but shared event URL — needs review
         cross_source_time_dupes: Different websites, same date+start_time — high signal
         same_source_time_dupes: Same website, same date+start_time — usually multi-room
@@ -396,7 +407,9 @@ def classify_pairs(pairs, shared_url_pair_ids, same_time_pair_ids,
             'ws1': ws1, 'ws2': ws2,
         }
 
-        if norm1 == norm2:
+        same_place = loc_id not in generic_location_ids or (id1, id2) in shared_url_pair_ids or (
+            ws1 == ws2 and (id1, id2) in same_time_pair_ids)
+        if norm1 == norm2 and same_place:
             exact_dupes.append(entry)
         elif (id1, id2) in shared_url_pair_ids:
             shared_url_dupes.append(entry)
@@ -405,7 +418,7 @@ def classify_pairs(pairs, shared_url_pair_ids, same_time_pair_ids,
                 cross_source_time_dupes.append(entry)
             else:
                 same_source_time_dupes.append(entry)
-        elif are_names_similar(name1, name2):
+        elif norm1 == norm2 or are_names_similar(name1, name2):
             similar_dupes.append(entry)
 
     return (exact_dupes, shared_url_dupes, cross_source_time_dupes,
@@ -514,14 +527,17 @@ def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True, allow_multi_branc
     """, (delete_id,))
     _merge_occurrences_into_event(cursor, keep_id, cursor.fetchall())
     cursor.execute("""
-        INSERT INTO event_urls (event_id, url)
-        SELECT %s, eu_src.url FROM event_urls eu_src
+        INSERT INTO event_urls (event_id, url, sort_order)
+        SELECT %s, eu_src.url, eu_src.sort_order + (
+            SELECT COALESCE(MAX(eu_keep.sort_order) + 1, 0)
+            FROM event_urls eu_keep WHERE eu_keep.event_id = %s)
+        FROM event_urls eu_src
         WHERE eu_src.event_id = %s
           AND NOT EXISTS (
             SELECT 1 FROM event_urls eu_dst
             WHERE eu_dst.event_id = %s AND eu_dst.url = eu_src.url
           )
-    """, (keep_id, delete_id, keep_id))
+    """, (keep_id, keep_id, delete_id, keep_id))
     if merge_tags:
         cursor.execute("""
             INSERT IGNORE INTO event_tags (event_id, tag_id)
@@ -557,6 +573,10 @@ def merge_pair(cursor, keep_id, delete_id, *, merge_tags=True, allow_multi_branc
     # from a real event that some automated pass hid by mistake. On 2026-07-18 that ambiguity had
     # accumulated to 923 suppressed+unreviewed events with FUTURE dates, which took a full audit to
     # resolve (76 turned out to be wrongly hidden). Merging away a duplicate IS a review decision.
+    cursor.execute("SELECT suppressed, reviewed FROM events WHERE id = %s", (delete_id,))
+    for suppressed, reviewed in cursor.fetchall():
+        EditLogger(cursor, None, editor_info=f'merge_pair into {keep_id}').log_updates(
+            'events', delete_id, {'suppressed': suppressed, 'reviewed': reviewed}, {'suppressed': 1, 'reviewed': 1})
     cursor.execute("UPDATE events SET suppressed = 1, reviewed = 1 WHERE id = %s", (delete_id,))
     cursor.execute("""
         DELETE o1 FROM event_occurrences o1
@@ -638,7 +658,7 @@ def main():
 
     (exact_dupes, shared_url_dupes, cross_source_time_dupes,
      same_source_time_dupes, similar_dupes) = classify_pairs(
-        pairs, shared_url_pair_ids, same_time_pair_ids, dismissed_pairs
+        pairs, shared_url_pair_ids, same_time_pair_ids, dismissed_pairs, get_generic_location_ids(cursor)
     )
 
     print_pairs(exact_dupes, "EXACT NAME DUPLICATES (safe to auto-suppress)")
@@ -664,6 +684,11 @@ def main():
     print(f"Cross-location shared-URL pairs (weaker): {len(cross_location_weak)} pairs (use --review to see)")
     print(f"Same-source same date+time pairs: {len(same_source_time_dupes)} pairs (use --review to see)")
     print(f"Similar name pairs: {len(similar_dupes)} pairs (use --review to see)")
+    if not args.review:
+        # Same-name pairs the exact tier declined; without this line nothing would say they exist.
+        generic_pairs = [e for e in similar_dupes
+                         if normalize_name_for_dedup(e['name1']) == normalize_name_for_dedup(e['name2'])]
+        print_pairs(generic_pairs, "SAME NAME ON A GENERIC PIN (may be different venues, review needed)")
 
     if exact_dupes:
         to_suppress = collect_suppress_ids(exact_dupes)
@@ -678,8 +703,11 @@ def main():
                 # merged or changed these events while the report was printing.
                 conn.rollback()
                 fresh_pairs = find_duplicates(cursor)
+                # The shared-URL and same-time sets are the report's: the slow
+                # same-time query isn't worth repeating while others wait.
                 fresh_exact, *_ = classify_pairs(
-                    fresh_pairs, set(), set(), get_dismissed_pairs(cursor))
+                    fresh_pairs, shared_url_pair_ids, same_time_pair_ids,
+                    get_dismissed_pairs(cursor), get_generic_location_ids(cursor))
                 merged = merge_exact_duplicates(cursor, fresh_exact)
                 conn.commit()
             print(f"\nMerged and suppressed {merged} events.")

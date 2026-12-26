@@ -76,6 +76,27 @@ class NumberedLevelTests(unittest.TestCase):
         self.assertEqual(merger._explicit_numbered_level('Improv Level One'), 1)
         self.assertFalse(merger._numbered_levels_differ('Improv Level Two', 'Improv Level 2'))
 
+    def test_a_number_after_a_skill_word_is_a_level(self):
+        # 2026-12-26: "Beginner IV Yiddish" sat on the "Beginner I Yiddish" row.
+        for left, right in [('[FALL2026] Beginner III Yiddish (Sunday Afternoon)',
+                             '[FALL2026] Beginner IV Yiddish (Sunday)'),
+                            ('[FALL2026] Beginner IV Yiddish (Thursday)', '[FALL2026] Beginner I Yiddish (Thursday)'),
+                            ('Intermediate 1 Partner Work', 'Intermediate 2 Partner Work'),
+                            ('Korean for Beginners I', 'Korean for Beginners II'),
+                            ('Advanced Two Tap', 'Advanced III Tap')]:
+            with self.subTest(left=left, right=right):
+                self.assertTrue(merger._numbered_levels_differ(left, right))
+                self.assertFalse(merger.are_names_similar(left, right))
+        self.assertFalse(merger._numbered_levels_differ('Beginner II Yiddish', 'Beginner 2 Yiddish'))
+        self.assertEqual(merger._explicit_numbered_level('Beginner Salsa Level 2'), 2)
+
+    def test_other_numbers_after_a_skill_word_are_no_level(self):
+        for title in ['Beginner 6 Week Course', 'Beginners One-on-One Computer Help', 'Beginner 6 pm',
+                      'Intermediate 6pm', 'Beginner 1/2 Pole', 'Intermediate 1 & 2', 'Beginner 3D Printing',
+                      'Elementary 2-Topoi', 'Beginner 10:30', 'Advanced v-neck Knitting', 'Beginner Yoga']:
+            with self.subTest(title=title):
+                self.assertIsNone(merger._explicit_numbered_level(title))
+
     def test_spelled_out_combined_and_open_levels_stay_ambiguous(self):
         for label in ['Level One & Two', 'Level One and Two', 'Level One to Three',
                       'Level One / 2', 'Level One & Level Two', 'Level One and up',

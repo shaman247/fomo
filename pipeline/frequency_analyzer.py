@@ -264,28 +264,28 @@ def _is_span_source(span_profile):
 
 
 def _load_content_staleness(cursor, website_ids, window, recent=30):
-    """website_id -> number of consecutive recent crawls whose content size
-    equals the most recent crawl's (counting back from the newest, up to the
-    last `recent` crawls). Same size strongly correlates with identical
-    content — the page hasn't changed, so those crawls were pure waste."""
+    """website_id -> number of consecutive recent crawls whose content is
+    identical to the most recent crawl's (counting back from the newest, up to
+    the last `recent` crawls): the page hasn't changed, so those crawls were
+    pure waste. A crawl with no stored hash (before May 2026) ends the run."""
     cursor.execute(f"""
-        SELECT website_id, LENGTH(crawled_content) as content_size
+        SELECT website_id, content_hash
         FROM crawl_results
         WHERE website_id IN ({_in_clause(website_ids)})
           AND status = 'processed'
           AND crawled_at >= DATE_SUB(NOW(), INTERVAL %s DAY)
         ORDER BY website_id, id DESC
     """, (*website_ids, window))
-    sizes_by_site = {}
-    for wid, size in cursor.fetchall():
-        sizes = sizes_by_site.setdefault(wid, [])
-        if len(sizes) < recent:
-            sizes.append(size)
+    hashes_by_site = {}
+    for wid, content_hash in cursor.fetchall():
+        hashes = hashes_by_site.setdefault(wid, [])
+        if len(hashes) < recent:
+            hashes.append(content_hash)
     out = {}
-    for wid, sizes in sizes_by_site.items():
+    for wid, hashes in hashes_by_site.items():
         consecutive_same = 0
-        for i in range(1, len(sizes)):
-            if sizes[i] == sizes[0]:
+        for content_hash in hashes[1:]:
+            if content_hash is not None and content_hash == hashes[0]:
                 consecutive_same += 1
             else:
                 break
@@ -406,7 +406,7 @@ def _compute_stability(new_event_data):
     """
     Check how many consecutive recent crawls found zero new events.
 
-    Uses the crawl list from _compute_new_event_rate (most recent first).
+    Uses the crawl list from _load_new_event_rates (most recent first).
     """
     consecutive_no_new = 0
     for crawl in new_event_data['crawls']:
@@ -418,52 +418,6 @@ def _compute_stability(new_event_data):
     return {
         'consecutive_no_new': consecutive_no_new,
     }
-
-
-def _compute_content_staleness(cursor, website_id):
-    """
-    Count consecutive recent crawls with identical content size.
-
-    Same content size strongly correlates with identical content — the page
-    hasn't changed between crawls, making subsequent crawls pure waste.
-
-    Returns the number of consecutive recent crawls with the same content size
-    (counting back from the most recent crawl).
-    """
-    cursor.execute("""
-        SELECT LENGTH(crawled_content) as content_size
-        FROM crawl_results
-        WHERE website_id = %s
-          AND status = 'processed'
-          AND crawled_at >= DATE_SUB(NOW(), INTERVAL %s DAY)
-        ORDER BY id DESC
-        LIMIT 30
-    """, (website_id, ANALYSIS_WINDOW_DAYS))
-
-    sizes = [row[0] for row in cursor.fetchall()]
-    if len(sizes) < 2:
-        return 0
-
-    consecutive_same = 0
-    for i in range(1, len(sizes)):
-        if sizes[i] == sizes[0]:
-            consecutive_same += 1
-        else:
-            break
-
-    return consecutive_same
-
-
-def _has_upcoming_events(cursor, website_id):
-    """Check if a website has active events starting in the next 14 days."""
-    cursor.execute("""
-        SELECT COUNT(*) FROM events e
-        JOIN event_occurrences eo ON e.id = eo.event_id
-        WHERE e.website_id = %s
-          AND e.archived = FALSE
-          AND eo.start_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 14 DAY)
-    """, (website_id,))
-    return cursor.fetchone()[0] > 0
 
 
 def _percentile(sorted_values, pct):

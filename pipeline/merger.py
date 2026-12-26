@@ -13,8 +13,10 @@ import json
 import re
 import sys
 import time
+import traceback
 import unicodedata
 import uuid
+from collections import Counter
 from datetime import date as date_type, datetime, timedelta
 from math import ceil, cos, radians
 from pathlib import Path
@@ -38,7 +40,7 @@ from remaining_name_identity import (remaining_name_identity_mismatch,
                                      trailing_roman_ordinal_mismatch)
 from festival_member_identity import (explicit_festival_member_mismatch,
                                       festival_sibling_program_mismatch)
-from event_name_guards import conversation_subject_mismatch, game_program_variant_mismatch, library_program_variant_mismatch, named_sub_event_mismatch, participatory_program_variant_mismatch
+from event_name_guards import conversation_subject_mismatch, game_program_variant_mismatch, language_variant_mismatch, library_program_variant_mismatch, named_sub_event_mismatch, participatory_program_variant_mismatch
 from session_details import editions_conflict, refresh_source_session_details
 from symbol_levels import symbol_level_mismatch
 from source_metadata import refresh_source_metadata, tag_vote_survives
@@ -138,7 +140,8 @@ def _screening_language_modes(name):
     modes = set()
     allowed = _FORMAT_TAGS | {'english', 'japanese', 'version'}
     for group in re.finditer(r'\(([^()]*)\)|\[([^\[\]]*)\]', name or ''):
-        tokens = set(re.findall(r'[a-z0-9]+', (group[1] or group[2]).lower()))
+        # An empty "()" leaves group[1] == '' and group[2] None: treat it as empty.
+        tokens = set(re.findall(r'[a-z0-9]+', (group[1] or group[2] or '').lower()))
         if not tokens or not tokens <= allowed:
             continue
         if tokens & {'dub', 'dubs', 'dubbed'}:
@@ -510,6 +513,12 @@ def _subtitle_content_words(text):
     "TechConnect In-Person: Open Lab") and the old rule counted them.
     """
     return set(w for w in get_significant_words(text) if len(w) >= 3)
+
+
+def _drop_shared_words(words1, words2, weightless):
+    """Both word sets without the `weightless` words they share."""
+    shared = words1 & words2 & weightless if weightless else None
+    return (words1 - shared, words2 - shared) if shared else (words1, words2)
 
 
 def _drop_shared_weak_tokens(words1, words2):
@@ -1096,6 +1105,18 @@ def _level_variant_mismatch(norm1, norm2):
     return not (levels1 <= levels2 or levels2 <= levels1)
 
 
+# "Beginner III", "Intermediate 1", "Advanced Two": a number right after a skill
+# word is a level as well (2026-12-26). All 12 events that held two of these held
+# different courses, each with its own page (YIVO's Yiddish courses: "Beginner
+# IV" on the "Beginner I" row). A Roman numeral must be uppercase, a count is not
+# a level ("Beginner 6 Week Course") and neither is "Beginners One-on-One".
+_SKILL_NUMBER_RE = re.compile(
+    r'\b(?:beginners?|beginning|elementary|intermediate|advanced)\s+'
+    r'((?-i:[IVX]{1,4})|[1-9]|' + '|'.join(_SPELLED_NUMBERS) + r")(?![\w:’'-]|\.\d"
+    r'|\s*(?:weeks?|wks?|days?|sessions?|class(?:es)?|months?|hours?|hrs?|parts?|years?|yrs?|[ap]m|x|people)\b)',
+    re.I)
+
+
 @functools.lru_cache(maxsize=131072)
 def _explicit_numbered_level(name):
     """One singular numeric level, without interpreting combined/range labels.
@@ -1109,10 +1130,14 @@ def _explicit_numbered_level(name):
     Half-levels are rungs of their own: Piel Canela's (w6086) "Salsa On2 Level
     3.5" and "Level 2.5" fused into "Level 1" (BL25, 2026-11-17), so "N.5" is a
     level distinct from N and N+1. Any other decimal stays unparsed.
+    A title without the word "level" may number its skill word instead
+    (`_SKILL_NUMBER_RE`).
     """
     words = '|'.join(_SPELLED_NUMBERS)
     matches = list(re.finditer(r'\blevel\s*(\d{1,2}(?:\.5)?|[ivx]{1,5}|' + words + r')(?!\w|\.\d)',
                                name or '', re.I))
+    if not matches and not re.search(r'\blevels?\b', name or '', re.I):
+        matches = list(_SKILL_NUMBER_RE.finditer(name or ''))
     if len(matches) != 1 or re.search(r'\blevels\b', name or '', re.I):
         return None
     match = matches[0]
@@ -1986,6 +2011,7 @@ def is_false_positive(name1, name2):
             or explicit_festival_member_mismatch(name1, name2)
             or festival_sibling_program_mismatch(name1, name2)
             or conversation_subject_mismatch(name1, name2)
+            or language_variant_mismatch(name1, name2)
             # Levels graded by a repeated symbol ("Mat Pilates 🔥" / "🔥🔥",
             # BL102): every normalizer drops the emoji.
             or symbol_level_mismatch(name1, name2)):
@@ -2116,7 +2142,7 @@ def _head_only_as_venue_tail(short_split, long_name):
         program_words & get_significant_words(short_split[1], stem=True))
 
 
-def are_names_similar(name1, name2):
+def are_names_similar(name1, name2, weightless=frozenset()):
     """
     Check if two event names are similar enough to be considered duplicates.
 
@@ -2129,6 +2155,9 @@ def are_names_similar(name1, name2):
     6. Stemmed word matching to handle variations like residency/residence
 
     Also checks for false positives (events that look similar but are distinct).
+
+    `weightless` words count neither for nor against the pair in the ratio tiers
+    when both names have them (see weak_name_match_reason).
     """
     # First check for false positives that should never match
     if is_false_positive(name1, name2):
@@ -2269,6 +2298,7 @@ def are_names_similar(name1, name2):
 
         # Jaccard similarity >= 70%
         ratio1, ratio2 = _drop_shared_weak_tokens(words1, words2)
+        ratio1, ratio2 = _drop_shared_words(ratio1, ratio2, weightless)
         intersection = ratio1 & ratio2
         union = ratio1 | ratio2
         if union and len(intersection) / len(union) >= 0.7:
@@ -2286,6 +2316,7 @@ def are_names_similar(name1, name2):
         # tokens; a name that is nothing but numbers and cohort labels the other
         # side also has carries no evidence at all.
         stemmed1, stemmed2 = _drop_shared_weak_tokens(stemmed1, stemmed2)
+        stemmed1, stemmed2 = _drop_shared_words(stemmed1, stemmed2, weightless)
         if not (stemmed1 and stemmed2):
             return False
         intersection = stemmed1 & stemmed2
@@ -2301,6 +2332,108 @@ def are_names_similar(name1, name2):
                 return True
 
     return False
+
+
+
+# ── Name matches that need a second witness (2026-12-26) ─────────────────────
+# Both names were already compared at one venue, so words that are the venue's
+# own say nothing about the event. "South Park at Bryant Park's Winter Fest!"
+# (a meetup) shares three of its four words with "Winter Village in Bryant
+# Park"; two of the three are the park. It joined 341136 on 2026-12-14, gave it
+# a wrong main link and put its own afternoon on a season-long market. The name
+# of a holiday does the same on that day ("New Year's Day Sideshow" on the
+# "Polar Bear Club New Year's Day Plunge"). And two titles that differ by the
+# audience, the part of the day or the word "volunteer" are usually two sessions
+# of one program ("Study Pals" / "Study Pals (Teen)", "Bingo Buddies" / "Bingo
+# Buddies Volunteers", "… (Morning)" / "… (Evening)").
+#
+# Such a name match is not refused, it needs a second witness: a shared slot
+# (same date, same clock) or the same event page. An untimed side is no
+# witness: 341136 was untimed every day.
+#
+# Measured on every stored link (50,187 distinct pairs of event, source title and
+# venue, 42,771 of them similar), reading witnesses only from the event's OTHER
+# sources: 1,126 joined titles rest on one of these. 674 have a witness and stay
+# (mostly one event under two titles: trivia nights, tree displays, library
+# sessions), 445 have none. Of the 63 without one crawled since 11-28, about 60
+# were two events, read by hand. A lost correct match makes a duplicate that
+# /dedupe-events finds; a wrong one puts dates and links on the wrong event.
+#
+# Measured and left out: season words ("Fall Fest" / "Fall Festival" is one
+# event), a title with an opponent beside one without (track meets list their
+# host as "vs"), and an exception for one-off pairs with one untimed side (14 of
+# 421).
+_HOLIDAY_NAME_RE = re.compile(
+    r"\bnew\s+year'?s?'?\s+(?:eve|day)\b|\bnye\b|\bchristmas(?:\s+(?:eve|day))?\b|\bhalloween\b"
+    r"|\bthanksgiving(?:\s+(?:eve|day))?\b|\b(?:memorial|labor|independence|valentine'?s?|"
+    r"mother'?s|father'?s)\s+day\b")
+_AUDIENCE_RES = tuple((label, re.compile(pattern)) for label, pattern in (
+    ('kids', r'\b(?:kids?|child(?:ren)?s?)\b'),
+    ('tweens', r'\btweens?\b'),
+    ('teens', r'\b(?:teens?|teenagers?)\b'),
+    ('middle school', r'\bmiddle school(?:ers?)?\b'),
+    ('high school', r'\bhigh school(?:ers?)?\b'),
+    ('adults', r'\badults?\b')))
+# A title that adds one of these to the other's is another session. "Kids" and
+# "adults" are too often only spelled out by one publisher.
+_NARROW_AUDIENCES = frozenset(('tweens', 'teens', 'middle school', 'high school'))
+_DAY_PART_RES = tuple((label, re.compile(pattern)) for label, pattern in (
+    ('morning', r'\bmornings?\b'),
+    ('afternoon', r'\bafternoons?\b'),
+    ('evening', r'\b(?:evenings?|nights?)\b')))
+_APOSTROPHES_RE = re.compile('[\u2018\u2019\u02bc`]')
+_CALENDAR_WORDS = frozenset(_WEEKDAY_NAMES) | frozenset(d + 's' for d in _WEEKDAY_NAMES)
+
+
+def venue_name_words(*venue_names):
+    """Significant words of a venue's names, with their stems."""
+    words = set()
+    for venue_name in venue_names:
+        words.update(_significant_tokens(venue_name or ''))
+    return frozenset(words | {stem_word(w) for w in words})
+
+
+def _labels(patterns, text):
+    return {label for label, pattern in patterns if pattern.search(text)}
+
+
+def weak_name_match_reason(name1, name2, venue_words=frozenset()):
+    """Why two similar, unequal names need a second witness, else None.
+
+    `venue_words` are the words of the venue both are at (venue_name_words).
+    See the block comment above. The caller has checked `are_names_similar`.
+    """
+    norm1, norm2 = normalize_name_for_dedup(name1 or ''), normalize_name_for_dedup(name2 or '')
+    if not norm1 or not norm2 or norm1 == norm2:
+        return None
+    if bool(_VOLUNTEER_WORD_RE.search(norm1)) != bool(_VOLUNTEER_WORD_RE.search(norm2)):
+        return 'volunteer'
+    audiences1, audiences2 = _labels(_AUDIENCE_RES, norm1), _labels(_AUDIENCE_RES, norm2)
+    if ((audiences1 and audiences2 and not audiences1 & audiences2)
+            or (audiences1 ^ audiences2) & _NARROW_AUDIENCES):
+        return 'audience'
+    parts1, parts2 = _labels(_DAY_PART_RES, norm1), _labels(_DAY_PART_RES, norm2)
+    if parts1 and parts2 and not parts1 & parts2:
+        return 'part of day'
+
+    words1, words2 = get_significant_words(name1), get_significant_words(name2)
+    if words1 & words2 & venue_words:
+        # One title is only the venue ("Inwood Greenmarket", "Bryant Park") and
+        # the other names something there.
+        rest1, rest2 = words1 - venue_words, words2 - venue_words
+        if bool(rest1) != bool(rest2):
+            if (rest1 or rest2) - _HEAD_EXTENSION_GENERIC - _CALENDAR_WORDS:
+                return 'venue words'
+            return None
+        if not are_names_similar(name1, name2, weightless=venue_words):
+            return 'venue words'
+    low1, low2 = (_APOSTROPHES_RE.sub("'", (n or '').lower()) for n in (name1, name2))
+    holidays = {m.group(0) for m in _HOLIDAY_NAME_RE.finditer(low1)}
+    holidays &= {m.group(0) for m in _HOLIDAY_NAME_RE.finditer(low2)}
+    if holidays and not are_names_similar(
+            name1, name2, weightless=venue_words | venue_name_words(*holidays)):
+        return 'holiday words'
+    return None
 
 
 def _match_dateless_crawl_event(name, location_id, lat, lng, location_name,
@@ -4587,6 +4720,9 @@ def same_capture_names_related(name_a, name_b, head='', *, program_affixes=True)
     # separate listings however much of the title they share (2026-11-08).
     if _skill_tiers_differ(name_a, name_b):
         return False
+    # A program's English and Mandarin sessions.
+    if language_variant_mismatch(name_a, name_b):
+        return False
     # One studio's oil / watercolor / acrylic classes (BL25 (e)).
     if _painting_media_differ(name_a, name_b, norm_a, norm_b):
         return False
@@ -5914,6 +6050,127 @@ def _demote_other_primary_urls(cursor, event_id, keep_id=None):
     return len(stale)
 
 
+def _site_link_rank(is_event_site, is_venue_site):
+    """How much say a site has over an event's primary link: 3 the event's own
+    site at its own venue, 2 another site of the venue, 1 the event's site
+    elsewhere (`events.website_id` is only the first site that listed it), 0 anyone
+    else. An aggregator is never an event's own site.
+    """
+    return 2 * bool(is_venue_site) + bool(is_event_site)
+
+
+def _primary_link_rank(cursor, event_id, url):
+    """(best _site_link_rank, {website ids}) of the sites that list `url` for
+    this event NOW, i.e. in their latest crawl of that surface (Picnob or site).
+
+    A page its own site no longer lists has no say: it is an old date's page or
+    a dead one, and must not hold the link against a guide that is current.
+    Nor has a site's overview page (one it is crawled from, or gives for several
+    titles): the guide's page is about this event.
+    """
+    cursor.execute("""
+        SELECT DISTINCT cr.website_id, ce.url,
+               cr.website_id = e.website_id AND w.source_type <> 'aggregator',
+               EXISTS (SELECT 1 FROM website_locations wl
+                       WHERE wl.website_id = cr.website_id AND wl.location_id = e.location_id)
+        FROM events e
+        JOIN event_sources es ON es.event_id = e.id
+        JOIN crawl_events ce ON ce.id = es.crawl_event_id
+        JOIN crawl_results cr ON cr.id = ce.crawl_result_id
+        JOIN websites w ON w.id = cr.website_id
+        WHERE e.id = %s AND ce.url IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM crawl_results newer
+              WHERE newer.website_id = cr.website_id AND newer.id > cr.id
+                AND newer.status = 'processed'
+                AND (newer.filename LIKE 'picnob%') = (cr.filename LIKE 'picnob%'))
+          AND NOT EXISTS (
+              SELECT 1 FROM website_urls wu WHERE wu.website_id = cr.website_id
+                AND TRIM(TRAILING '/' FROM wu.url) = TRIM(TRAILING '/' FROM ce.url))
+          AND (SELECT COUNT(DISTINCT other.name) FROM crawl_events other
+               WHERE other.crawl_result_id = ce.crawl_result_id AND other.url = ce.url) <= %s
+    """, (event_id, URL_IDENTITY_MAX_DISTINCT_NAMES))
+    rank, sites = 0, set()
+    for site_id, source_url, is_event_site, is_venue_site in cursor.fetchall():
+        if site_profiles.canonicalize_url(source_url)[:2000] == url:
+            sites.add(site_id)
+            rank = max(rank, _site_link_rank(is_event_site, is_venue_site))
+    return rank, sites
+
+
+def _store_event_url(cursor, event_id, url, listing_urls, *, keeps_primary):
+    """Store a listing's link on an existing event; returns (stored, removed URLs).
+
+    An event page replaces the site's listing pages and becomes the primary
+    link (sort_order 0), unless `keeps_primary(incumbent)` says the current one
+    stays; then it goes last. A listing page is stored only on an event that
+    has no link at all.
+    """
+    cursor.execute(
+        "SELECT id FROM event_urls WHERE event_id = %s AND url = %s LIMIT 1",
+        (event_id, url)
+    )
+    already_present = cursor.fetchone()
+
+    if url.rstrip('/') in listing_urls:
+        if already_present:
+            return True, []
+        cursor.execute(
+            "SELECT 1 FROM event_urls WHERE event_id = %s LIMIT 1", (event_id,))
+        if cursor.fetchone():
+            return False, []
+        cursor.execute(
+            "INSERT INTO event_urls (event_id, url, sort_order) VALUES (%s, %s, 99)",
+            (event_id, url)
+        )
+        return True, []
+
+    cursor.execute(
+        "SELECT id, url, sort_order FROM event_urls WHERE event_id = %s ORDER BY sort_order, id",
+        (event_id,)
+    )
+    rows = cursor.fetchall()
+    listing_rows, incumbent = [], None
+    for row in rows:
+        if row[1].rstrip('/') in listing_urls:
+            listing_rows.append(row)
+        elif incumbent is None:
+            incumbent = row
+    if listing_rows:
+        placeholders = ','.join(['%s'] * len(listing_rows))
+        cursor.execute(
+            f"DELETE FROM event_urls WHERE id IN ({placeholders})",
+            [row[0] for row in listing_rows]
+        )
+    removed = [row[1] for row in listing_rows]
+
+    if (incumbent and not (already_present and incumbent[0] == already_present[0])
+            and keeps_primary(incumbent[1])):
+        if sum(row[2] == 0 for row in rows) > 1:
+            _demote_other_primary_urls(cursor, event_id, keep_id=incumbent[0])
+        if not already_present:
+            cursor.execute(
+                "INSERT INTO event_urls (event_id, url, sort_order) "
+                "SELECT %s, %s, COALESCE(MAX(sort_order), 0) + 1 FROM event_urls WHERE event_id = %s",
+                (event_id, url, event_id)
+            )
+    elif already_present and [row[0] for row in rows if row[2] == 0] == [already_present[0]]:
+        pass  # already the one primary link
+    elif already_present:
+        _demote_other_primary_urls(cursor, event_id, keep_id=already_present[0])
+        cursor.execute(
+            "UPDATE event_urls SET sort_order = 0 WHERE id = %s", (already_present[0],))
+    else:
+        # Only one row may hold sort_order=0 — the exporter breaks
+        # ties arbitrarily, so demote any incumbent primary first.
+        _demote_other_primary_urls(cursor, event_id)
+        cursor.execute(
+            "INSERT INTO event_urls (event_id, url, sort_order) VALUES (%s, %s, 0)",
+            (event_id, url)
+        )
+    return True, removed
+
+
 # A meridiem-less 1-11 o'clock ('6:50', '7', '7:00'). occurrence_times.standardize_time
 # deliberately leaves these alone — a bare '7:00' is as plausibly 7am as 7pm, and
 # guessing PM is the documented trap. But the same showtime routinely arrives twice
@@ -6158,21 +6415,6 @@ def filter_single_occasion_occurrences(event_name, incoming_name, occurrences,
         occurrences = kept
 
     return occurrences, report
-
-
-def _refresh_occurrence_indexes(event_id, rows, event_dates, event_date_ranges,
-                                event_slots, current_date, future_limit_date):
-    """Refresh matching indexes after a stored schedule representation changes."""
-    represented = [o for o in rows
-                   if (o[0] and current_date <= o[0] <= future_limit_date)
-                   or (o[2] and o[2] >= current_date)]
-    event_dates[event_id] = {str(o[0]) for o in represented if o[0]}
-    event_date_ranges[event_id] = [
-        (o[0], o[2]) for o in represented if o[0] and o[2]]
-    # URL candidates reference this set: retain its identity.
-    slots = event_slots.setdefault(event_id, set())
-    slots.clear()
-    slots.update((str(o[0]), o[1] or '') for o in represented if o[0])
 
 
 def _source_explicit_false_dates(cursor, crawl_event_id, cache):
@@ -6691,8 +6933,8 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
     Original crawl evidence is retained.
 
     new_occurrences is an iterable of (start_date, start_time, end_date, end_time, ...).
-    When overnight equivalence changes the represented schedule, return the
-    retained stored rows for the caller's date/range/slot indexes; otherwise None.
+    Returns the event's rows as stored now, (start_date, start_time, end_date,
+    end_time), for the caller's date/range/slot indexes.
     """
     cursor.execute(
         "SELECT start_date, start_time, end_date, end_time, COALESCE(MAX(sort_order), -1) "
@@ -6702,24 +6944,20 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
     )
     existing_rows = cursor.fetchall()
     new_occurrences = list(new_occurrences)
-    original_count = len(existing_rows) + len(new_occurrences)
     existing_rows, new_occurrences = reconcile_overnights(
         cursor, event_id, existing_rows, new_occurrences)
-    overnight_changed = len(existing_rows) + len(new_occurrences) != original_count
     if (crawl_event_id is not None
             and any(envelope(r) for r in existing_rows + new_occurrences)
             and any(r[1] and r[2] in (None, r[0]) for r in existing_rows + new_occurrences)):
         existing_rows, new_occurrences = reconcile_envelopes(
             cursor, event_id, crawl_event_id, existing_rows, new_occurrences)
     if crawl_event_id is not None:
-        existing_count = len(existing_rows)
         existing_rows, new_occurrences = _drop_covered_season_envelopes(
             cursor, event_id, crawl_event_id, existing_rows, new_occurrences)
         existing_rows, new_occurrences = _drop_tiled_publisher_envelopes(
             cursor, event_id, crawl_event_id, existing_rows, new_occurrences)
         existing_rows = _drop_superseded_source_spans(
             cursor, event_id, crawl_event_id, existing_rows, new_occurrences)
-        overnight_changed = overnight_changed or len(existing_rows) != existing_count
     # (sd, start_time, ed) -> end_time. Legacy data may have multiple rows per key
     # (pre-tightening); we keep the first non-empty end_time we see so the new
     # merger doesn't clobber a real value with a stale empty one.
@@ -6908,8 +7146,91 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
             "SELECT start_date, start_time, end_date, end_time FROM event_occurrences "
             "WHERE event_id = %s", (event_id,))
         return [tuple(r) for r in cursor.fetchall()]
-    if overnight_changed:
-        return [(sd, st, ed, et) for (sd, st, ed), et in existing_by_key.items()]
+    return [(sd, st, ed, et) for (sd, st, ed), et in existing_by_key.items()]
+
+
+def _unknown_venue_is_reviewed(cursor, event_id, name, website_id):
+    """True when somebody decided that this event's venue stays unknown: a
+    NULL-venue override for its title, a reviewed umbrella that spans venues, or
+    a reviewed source identity recorded without one."""
+    cursor.execute("SELECT event_name FROM event_venue_overrides "
+                   "WHERE enabled = 1 AND location_id IS NULL AND website_id = %s", (website_id,))
+    if venue_overrides.name_key(name) in {
+            venue_overrides.name_key(row[0]) for row in cursor.fetchall()}:
+        return True
+    cursor.execute("SELECT source_identities FROM event_merge_redirects WHERE survivor_id = %s",
+                   (event_id,))
+    if any(scope.get('policy') == reviewed_event_identity.UNMAPPED_POLICY
+           for (scopes,) in cursor.fetchall() for scope in json.loads(scopes)):
+        return True
+    cursor.execute("SELECT identity FROM event_source_identities WHERE event_id = %s", (event_id,))
+    return any(json.loads(identity).get('location_id') is None
+               for (identity,) in cursor.fetchall())
+
+
+def _inherit_from_duplicate(cursor, keep_id, remove_id, edit_logger=None):
+    """Give the kept row what only its newer duplicate knows, as if the matcher
+    had merged the duplicate's listing into it: a venue where it has none, the
+    duplicate's links, and a first real description or emoji.
+
+    The kept row is the older one, often made before the venue resolved, so
+    dropping these kept an event off the map however many crawls placed it
+    (audit 2026-12-23, DATA-1). Call after the duplicate's sources have moved
+    and before its dates do: a reviewed link exclusion holds only while the
+    event is unchanged. Returns the kept row's venue.
+    """
+    cursor.execute("SELECT id, name, website_id, location_id, location_name, sublocation, "
+                   "description, emoji, event_type FROM events WHERE id IN (%s, %s)",
+                   (keep_id, remove_id))
+    columns = [d[0] for d in cursor.description]
+    rows = {row[0]: dict(zip(columns, row)) for row in cursor.fetchall()}
+    keep, twin = rows[keep_id], rows[remove_id]
+
+    cursor.execute("SELECT url FROM event_urls WHERE event_id = %s ORDER BY sort_order, id",
+                   (remove_id,))
+    links = [url for (url,) in cursor.fetchall()
+             if canonical_url_identity.canonical_url_allowed(cursor, keep_id, url)]
+    listing_urls = source_url_listing_set(cursor, {}, keep['website_id'])
+    for url in links:
+        # The duplicate's first link is the newest word on the event's page.
+        def _keeps_primary(incumbent, url=url):
+            if url != links[0]:
+                return True
+            rank = _primary_link_rank(cursor, keep_id, incumbent)[0]
+            return rank > 0 and rank >= _primary_link_rank(cursor, keep_id, url)[0]
+        _store_event_url(cursor, keep_id, url, listing_urls, keeps_primary=_keeps_primary)
+
+    changes = {}
+    if (keep['location_id'] is None and twin['location_id'] is not None
+            and not _unknown_venue_is_reviewed(cursor, keep_id, keep['name'], keep['website_id'])):
+        changes['location_id'] = twin['location_id']
+    if (is_placeholder_location_label(keep['location_name'])
+            and not is_placeholder_location_label(twin['location_name'])
+            and changes.get('location_id', keep['location_id']) == twin['location_id']):
+        changes['location_name'] = twin['location_name']
+        if twin['sublocation']:
+            changes['sublocation'] = twin['sublocation']
+    if (twin['description'] or NO_DESCRIPTION) != NO_DESCRIPTION and (
+            keep['description'] or NO_DESCRIPTION) == NO_DESCRIPTION:
+        # Its emoji and Format were chosen from the title alone.
+        changes['description'] = twin['description']
+        changes['event_type'] = None
+        if twin['emoji']:
+            changes['emoji'] = twin['emoji']
+    elif twin['emoji'] and keep['emoji'] in (None, '', '📅'):
+        changes['emoji'] = twin['emoji']
+    changes = {field: value for field, value in changes.items() if value != keep[field]}
+    if changes:
+        cursor.execute(
+            f"UPDATE events SET {', '.join(f'{field} = %s' for field in changes)} WHERE id = %s",
+            (*changes.values(), keep_id))
+        if edit_logger:
+            edit_logger.log_updates('events', keep_id, keep, changes)
+        print(f"  Post-merge dedup: {keep_id} takes {', '.join(changes)} from its newer copy {remove_id}")
+
+    cursor.execute("UPDATE IGNORE event_source_identities SET event_id = %s WHERE event_id = %s",
+                   (keep_id, remove_id))
+    return changes.get('location_id', keep['location_id'])
 
 
 def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=None,
@@ -6925,7 +7246,9 @@ def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=
     library programs). Without the shared-occurrence gate, this safety net
     aggressively conflates those into a single row at the wrong venue.
 
-    Keeps the oldest event (lowest id) and merges newer duplicates into it.
+    Keeps the oldest event (lowest id) and merges newer duplicates into it. An
+    active duplicate also hands over what the kept row lacks (see
+    _inherit_from_duplicate); an archived one is stale and lends nothing.
 
     ARCHIVED events with future occurrences also join their group, but only as
     absorb candidates — never keepers. When a site re-lists an event after its
@@ -7095,6 +7418,10 @@ def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=
         # Remove leftover sources
         cursor.execute("DELETE FROM event_sources WHERE event_id = %s", (remove_id,))
 
+        if not event_archived.get(remove_id):
+            event_location[keep_id] = _inherit_from_duplicate(
+                cursor, keep_id, remove_id, edit_logger)
+
         # Merge any unique occurrences into the keeper.
         #
         # `INSERT IGNORE` looks like it deduplicates, but event_occurrences has
@@ -7104,8 +7431,7 @@ def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=
         # recurring same-name dedup therefore grew byte-identical rows that
         # differ only in sort_order — 442 redundant rows across 86 live events
         # by 2026-08-31, and 4,716 rows collapsed by an earlier cleanup that
-        # blamed NULL-vs-'' times and so never found this. NOT EXISTS is the
-        # idiom the event_urls transfer beside this one already uses.
+        # blamed NULL-vs-'' times and so never found this.
         #
         # NULL and '' times are logically the same absent time but differ under
         # `=`, so both sides are COALESCEd; end_date uses the NULL-safe `<=>`.
@@ -7152,7 +7478,8 @@ def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=
             record = cursor.fetchone()
             if record:
                 col_names = [d[0] for d in cursor.description]
-                edit_logger.log_delete('events', remove_id, dict(zip(col_names, record)))
+                edit_logger.log_delete('events', remove_id, {
+                    **dict(zip(col_names, record)), 'merged_into': keep_id})
 
         from event_icon_assignments import merge_assignments
         merge_assignments(cursor, keep_id, remove_id)
@@ -7288,7 +7615,7 @@ def _deduplicate_same_name_events(cursor, connection, current_date, edit_logger=
                     removed += 1
                     break
 
-    _retry_on_deadlock(connection.commit)
+    connection.commit()
     return removed
 
 
@@ -7602,47 +7929,245 @@ def drop_eligibility_only_family(cursor, event_id, tags, ancestor_map):
     return [t for t in tags if t != tf.FAMILY_TAG]
 
 
-def _index_existing_event(indexes, event_id, name, location_id, lat, lng,
-                          location_name, website_id, suppressed=False):
-    """Register one event in the four dedup lookup indexes.
+class MergeIndex:
+    """The events a merge can match a listing to, kept current as it writes.
 
-    `indexes` is `(by_location_id, by_coords, by_location_name, by_website)`.
-    Used both for the initial load of existing events and for each event the
-    merge creates, so a crawl_event later in the same batch can match it.
-
-    `suppressed` carries `events.suppressed` into every candidate entry so the
-    matcher can prefer a VISIBLE twin over a hidden one (a dedupe loser that is
-    still in the index). Events the merge creates are never suppressed, so that
-    call site keeps the default.
+    Holds every event with an occurrence in the matching window, plus those the
+    merge creates or gives dates. The schedule views (`dates`, `ranges`, `slots`)
+    cover current and future occurrences; the page views are keyed by
+    normalize_url_for_identity. Change them through the methods only: a later
+    listing that does not see what an earlier one stored forks the event (audit
+    2026-12-23, DATA-3 and DATA-4).
     """
-    by_location_id, by_coords, by_location, by_website = indexes
-    event_entry = {'id': event_id, 'name': name, 'website_id': website_id,
-                   'suppressed': bool(suppressed)}
 
-    # location_id is the primary matching method.
-    if location_id is not None:
-        by_location_id.setdefault(location_id, []).append(event_entry)
+    def __init__(self, cursor, current_date, future_limit_date):
+        self._cursor = cursor
+        self._current_date, self._future_limit_date = current_date, future_limit_date
+        self.in_window = set()  # events loaded: an occurrence in the matching window
+        self.suppressed = set()  # hidden rows among them, see _visible_url_twin
+        self.names = {}
+        self.website_ids = {}
+        self._location_ids = {}  # read on demand
+        self._website_event_names = {}  # website id -> (entries counted, {normalized names})
+        # Candidate entries: venue, coordinates, normalized venue label, website.
+        self.by_location_id, self.by_coords = {}, {}
+        self.by_location_name, self.by_website = {}, {}
+        self.dates = {}  # event id -> {'YYYY-MM-DD'}
+        self.ranges = {}  # event id -> [(start, end)]
+        self.slots = {}  # event id -> {('YYYY-MM-DD', start time)}
+        # The URL-identity index (see _match_by_url_identity): (website id, page)
+        # -> entries, the names behind each such page (the listing-page tell),
+        # page -> entries of every owner (_match_by_publisher_held_url), and
+        # event id -> its own pages (_sibling_listing_veto).
+        self.by_url, self.by_url_any = {}, {}
+        self._url_names, self.url_name_counts, self.url_count_free_counts = {}, {}, {}
+        self.url_keys = {}
+        self._gains = {}  # (crawl_result id, event id) -> (dates, ranges) its listings added
 
-    # Coordinates, for legacy compatibility.
-    if lat is not None and lng is not None:
-        by_coords.setdefault(_coord_key(lat, lng), []).append(event_entry)
+    def load(self, recent_cutoff):
+        """Read every event with an occurrence on or after `recent_cutoff`."""
+        cursor = self._cursor
+        cursor.execute("""
+            SELECT DISTINCT e.id, e.name, e.location_id, l.lat, l.lng, e.location_name,
+                   e.website_id, e.suppressed
+            FROM events e
+            JOIN event_occurrences eo ON e.id = eo.event_id
+            LEFT JOIN locations l ON e.location_id = l.id
+            WHERE eo.start_date >= %s
+               OR (eo.end_date IS NOT NULL AND eo.end_date >= %s)
+        """, (recent_cutoff, recent_cutoff))
+        for event_id, name, location_id, lat, lng, location_name, website_id, suppressed in cursor.fetchall():
+            self.in_window.add(event_id)
+            if suppressed:
+                self.suppressed.add(event_id)
+            self._add_candidate(event_id, name, location_id, lat, lng, location_name, website_id,
+                                suppressed=bool(suppressed))
+        print(f"  Loaded {len(self.in_window)} existing events with future occurrences")
+        for event_id in self.in_window:
+            self.dates[event_id], self.ranges[event_id], self.slots[event_id] = set(), [], set()
+        if not self.in_window:
+            return
+        placeholders = ','.join(['%s'] * len(self.in_window))
+        cursor.execute(f"""
+            SELECT event_id, start_date, start_time, end_date FROM event_occurrences
+            WHERE event_id IN ({placeholders})
+              AND (start_date >= %s AND start_date <= %s
+                   OR (end_date IS NOT NULL AND end_date >= %s))
+        """, (*self.in_window, self._current_date, self._future_limit_date, self._current_date))
+        for event_id, start_date, start_time, end_date in cursor.fetchall():
+            if start_date:
+                self.dates[event_id].add(str(start_date))
+                self.slots[event_id].add((str(start_date), start_time or ''))
+            if start_date and end_date:
+                self.ranges[event_id].append((start_date, end_date))
+        cursor.execute(f"""
+            SELECT eu.event_id, eu.url, e.name, e.website_id, e.location_id, e.suppressed
+            FROM event_urls eu
+            JOIN events e ON e.id = eu.event_id
+            WHERE eu.event_id IN ({placeholders})
+        """, tuple(self.in_window))
+        for event_id, url, name, website_id, location_id, suppressed in cursor.fetchall():
+            url_key = normalize_url_for_identity(url)
+            if website_id is None or not name or not url_key:
+                continue
+            self._url_names.setdefault((website_id, url_key), set()).add(normalize_name_for_dedup(name))
+            self.url_keys.setdefault(event_id, set()).add(url_key)
+            if self.slots.get(event_id):
+                self._add_page_entry(event_id, url_key, name, website_id, location_id, bool(suppressed))
+        self.url_name_counts = {k: len(v) for k, v in self._url_names.items()}
+        self.url_count_free_counts = url_count_free_name_counts(self._url_names)
 
-    # Normalized location_name (fallback matching). Carry location_id so the
-    # fallback can reject candidates whose location_id conflicts with the
-    # crawl_event's (AMC theaters all share the brand "AMC Theatres" as a
-    # location_name but are distinct venues with distinct location_ids).
-    if location_name:
-        loc_key = normalize_name_for_dedup(location_name)
-        if loc_key and len(loc_key) >= 3:
-            by_location.setdefault(loc_key, []).append(
-                {**event_entry, 'location_id': location_id})
+    def _add_candidate(self, event_id, name, location_id, lat, lng, location_name, website_id,
+                       suppressed=False):
+        """Register an event under its venue, coordinates, venue label and website.
+        `suppressed` lets the matcher prefer a visible twin over a hidden one."""
+        self.names[event_id] = name
+        self.website_ids[event_id] = website_id
+        event_entry = {'id': event_id, 'name': name, 'website_id': website_id,
+                       'suppressed': suppressed}
 
-    # website_id (last-resort fallback for location mismatches). Carry
-    # location_name so the fallback can avoid merging events at clearly
-    # different specific venues.
-    if website_id is not None:
-        by_website.setdefault(website_id, []).append(
-            {**event_entry, 'location_name': location_name})
+        # location_id is the primary matching method.
+        if location_id is not None:
+            self.by_location_id.setdefault(location_id, []).append(event_entry)
+
+        # Coordinates, for legacy compatibility.
+        if lat is not None and lng is not None:
+            self.by_coords.setdefault(_coord_key(lat, lng), []).append(event_entry)
+
+        # Normalized location_name (fallback matching). Carry location_id so the
+        # fallback can reject candidates whose location_id conflicts with the
+        # crawl_event's (AMC theaters all share the brand "AMC Theatres" as a
+        # location_name but are distinct venues with distinct location_ids).
+        if location_name:
+            loc_key = normalize_name_for_dedup(location_name)
+            if loc_key and len(loc_key) >= 3:
+                self.by_location_name.setdefault(loc_key, []).append(
+                    {**event_entry, 'location_id': location_id})
+
+        # website_id (last-resort fallback for location mismatches). Carry
+        # location_name so the fallback can avoid merging events at clearly
+        # different specific venues.
+        if website_id is not None:
+            self.by_website.setdefault(website_id, []).append(
+                {**event_entry, 'location_name': location_name})
+
+    def _add_page_entry(self, event_id, url_key, name, website_id, location_id, suppressed):
+        entry = {
+            'id': event_id,
+            'name': name,
+            'location_id': location_id,
+            'slots': self.slots[event_id],
+            'suppressed': suppressed,
+            'website_id': website_id,
+        }
+        self.by_url.setdefault((website_id, url_key), []).append(entry)
+        self.by_url_any.setdefault(url_key, []).append(entry)
+
+    def add_event(self, event_id, name, location_id, lat, lng, location_name, website_id,
+                  occurrences, url):
+        """Register an event this merge created, as it was stored, so a later
+        listing of the batch joins it (a listing and its detail page arrive
+        back to back)."""
+        self._location_ids[event_id] = location_id
+        self._set_schedule(event_id, occurrences)
+        self._add_candidate(event_id, name, location_id, lat, lng, location_name, website_id)
+        self.add_url(event_id, normalize_url_for_identity(url), location_id)
+
+    def refresh_occurrences(self, event_id, rows, capture=None):
+        """Take over the event's stored rows after the merge added or removed some.
+        `capture` is the crawl_result whose listing added them; see schedule_for."""
+        dates, ranges = self.dates.get(event_id, set()), self.ranges.get(event_id, [])
+        self._set_schedule(event_id, [
+            o for o in rows
+            if (o[0] and self._current_date <= o[0] <= self._future_limit_date)
+            or (o[2] and o[2] >= self._current_date)])
+        if capture is not None:
+            gained_dates, gained_ranges = self._gains.setdefault((capture, event_id), (set(), []))
+            gained_dates |= self.dates[event_id] - dates
+            gained_ranges += [r for r in self.ranges[event_id] if r not in ranges]
+
+    def schedule_for(self, capture, event_id):
+        """(dates, ranges) a listing of this capture may match the event on: all
+        but what the capture's own earlier listings added.
+
+        A page that lists a class for babies and one for toddlers, or a tour and
+        its virtual twin, means two events, and the first one's date is no
+        evidence that the second belongs to it.
+        """
+        gained_dates, gained_ranges = self._gains.get((capture, event_id), ((), ()))
+        return (self.dates.get(event_id, set()).difference(gained_dates),
+                [r for r in self.ranges.get(event_id, ()) if r not in gained_ranges])
+
+    def _set_schedule(self, event_id, rows):
+        self.dates[event_id] = {str(o[0]) for o in rows if o[0]}
+        self.ranges[event_id] = [(o[0], o[2]) for o in rows if o[0] and o[2]]
+        # Page entries reference this set: retain its identity.
+        slots = self.slots.setdefault(event_id, set())
+        slots.clear()
+        slots.update((str(o[0]), o[1] or '') for o in rows if o[0])
+
+    def add_url(self, event_id, url_key, location_id):
+        """Let later listings match on a link the event has now. Its other links
+        join too when its first live date only arrived in this merge."""
+        website_id = self.website_ids.get(event_id)
+        name = self.names.get(event_id)
+        if website_id is None or not name:
+            return
+        held = self.url_keys.setdefault(event_id, set())
+        if url_key and url_key not in held:
+            held.add(url_key)
+            index_key = (website_id, url_key)
+            names_at_key = self._url_names.setdefault(index_key, set())
+            names_at_key.add(normalize_name_for_dedup(name))
+            self.url_name_counts[index_key] = len(names_at_key)
+            self.url_count_free_counts[index_key] = len(
+                {leading_count_name_key(n)[0] or n for n in names_at_key})
+        if not self.slots.get(event_id):
+            return
+        for key in held:
+            if not any(e['id'] == event_id for e in self.by_url.get((website_id, key), ())):
+                self._add_page_entry(event_id, key, name, website_id, location_id,
+                                     event_id in self.suppressed)
+
+    def release_url(self, event_id, url_key):
+        """Forget a link the event no longer has."""
+        self.url_keys.get(event_id, set()).discard(url_key)
+        for index, key in ((self.by_url, (self.website_ids.get(event_id), url_key)),
+                           (self.by_url_any, url_key)):
+            if key in index:
+                index[key] = [e for e in index[key] if e['id'] != event_id]
+
+    def move_event(self, event_id, location_id, page=None):
+        """The event has another venue now; `page` is the (website id, page) it
+        moved by, whose entry follows."""
+        self._location_ids[event_id] = location_id
+        for entry in self.by_url.get(page, ()):
+            if entry['id'] == event_id:
+                entry['location_id'] = location_id
+
+    def location_of(self, event_id):
+        if event_id not in self._location_ids:
+            self._cursor.execute("SELECT location_id FROM events WHERE id = %s", (event_id,))
+            row = self._cursor.fetchone()
+            self._location_ids[event_id] = row[0] if row else None
+        return self._location_ids[event_id]
+
+    def name_of(self, event_id):
+        if event_id not in self.names:
+            self._cursor.execute("SELECT name FROM events WHERE id = %s", (event_id,))
+            row = self._cursor.fetchone()
+            self.names[event_id] = row[0] if row else ''
+        return self.names[event_id]
+
+    def website_event_names(self, website_id):
+        """Normalized names of the website's indexed events."""
+        entries = self.by_website.get(website_id, ())
+        cached = self._website_event_names.get(website_id)
+        if cached is None or cached[0] != len(entries):
+            cached = (len(entries), frozenset(
+                normalize_name_for_dedup(e['name']) for e in entries if e.get('name')))
+            self._website_event_names[website_id] = cached
+        return cached[1]
 
 
 def _merge_edit_logger(cursor, connection, context, **details):
@@ -7706,7 +8231,7 @@ def _sweep_expired_occasions(cursor, connection, ancestor_map, root_tags, today,
     try:  # Same pass for medium variants of typed events (see medium_variants).
         medium = medium_variants.sweep(cursor, ancestor_map, root_tags)[0]
         if medium:
-            _retry_on_deadlock(connection.commit)
+            connection.commit()
             print(f"  MEDIUM-VARIANT sweep re-resolved {len(medium)} event(s)")
     except mysql.connector.Error as e:
         connection.rollback()
@@ -7715,7 +8240,7 @@ def _sweep_expired_occasions(cursor, connection, ancestor_map, root_tags, today,
         changes = occasion_tags.sweep_expired(cursor, ancestor_map, root_tags, today,
                                               config_seasons=config_seasons)
         if changes:
-            _retry_on_deadlock(connection.commit)
+            connection.commit()
     except mysql.connector.Error as e:
         connection.rollback()
         print(f"  ⚠️ Occasion-tag sweep failed ({type(e).__name__}: {e}); continuing without it")
@@ -7727,6 +8252,22 @@ def _sweep_expired_occasions(cursor, connection, ancestor_map, root_tags, today,
                   f"-{', -'.join(removed)}" + (' +Other' if add_other else ''))
         if len(changes) > 20:
             print(f"    ... and {len(changes) - 20} more")
+    _sweep_type_topics(cursor, connection)
+
+
+def _sweep_type_topics(cursor, connection):
+    """A typed Concert, Comedy Show ... that a sweep left without a topic takes the
+    one its type names (db.sync_type_topics). A failure never blocks the merge."""
+    try:
+        result = db.sync_type_topics(cursor)
+        filled, stale_other = result[0], result[1]
+        if filled or stale_other:
+            connection.commit()
+            print(f"  TYPE-TOPIC {len(filled)} event(s) took their type's topic; "
+                  f"'Other' dropped beside a topic on {len(stale_other)}")
+    except mysql.connector.Error as e:
+        connection.rollback()
+        print(f"  ⚠️ Type-topic sweep failed ({type(e).__name__}: {e}); continuing without it")
 
 
 def _unsuppressed_warnings(cursor, upcoming_events):
@@ -8255,7 +8796,7 @@ def hide_covered_umbrellas(cursor, connection, website_ids, *, apply=True,
             edit_logger.log_update('events', umbrella['id'], 'suppressed', 0, 1)
             edit_logger.log_update('events', umbrella['id'], 'reviewed', 0, 1)
     if apply and any(a == 'hide' for _, a, _ in decisions):
-        _retry_on_deadlock(connection.commit)
+        connection.commit()
     return decisions
 
 
@@ -8288,6 +8829,39 @@ def _horizon_only_unmerged_results(cursor, future_limit_date, website_ids=None):
     return sorted(row[0] for row in cursor.fetchall())
 
 
+def _interrupted_archival_results(cursor, website_ids=None):
+    """{crawl_result id: website id} of the latest crawls whose links a merge
+    saved before it died, so archival never ran and `merged_at` is still NULL.
+
+    Nothing of theirs is left unlinked, so the pending query cannot find them.
+    A listing that is still unlinked though it had a date to come was held (an
+    identity review, a failure): so is its site's archival, also once that date
+    has passed and the pending query no longer returns it.
+    A superseded crawl is left alone: archival judges a site by its latest one.
+    """
+    query = """
+        SELECT cr.id, cr.website_id
+        FROM crawl_results cr
+        WHERE cr.status = 'processed'
+          AND cr.merged_at IS NULL
+          AND EXISTS (SELECT 1 FROM crawl_events ce
+                      JOIN event_sources es ON es.crawl_event_id = ce.id
+                      WHERE ce.crawl_result_id = cr.id)
+          AND NOT EXISTS (SELECT 1 FROM crawl_events ce
+                          LEFT JOIN event_sources es ON es.crawl_event_id = ce.id
+                          JOIN crawl_event_occurrences ceo ON ceo.crawl_event_id = ce.id
+                          WHERE ce.crawl_result_id = cr.id AND es.id IS NULL
+                            AND COALESCE(ceo.end_date, ceo.start_date) > DATE(cr.processed_at))
+          AND cr.id = (SELECT MAX(cr2.id) FROM crawl_results cr2
+                       WHERE cr2.website_id = cr.website_id
+                         AND cr2.status IN ('processed', 'extracted'))
+    """
+    if website_ids:
+        query += f" AND cr.website_id IN ({','.join(['%s'] * len(website_ids))})"
+    cursor.execute(query, tuple(website_ids or ()))
+    return dict(cursor.fetchall())
+
+
 def _stamp_merged_at(cursor, crawl_result_ids):
     """Set crawl_results.merged_at = NOW() for these ids, by primary key.
 
@@ -8306,6 +8880,22 @@ def _stamp_merged_at(cursor, crawl_result_ids):
             + ','.join(['%s'] * len(chunk)) + ")", chunk)
 
 
+# More listings than this failing in one merge is a defect in the code or the
+# database, not in a listing: stop instead of skipping them all.
+MAX_FAILED_LISTINGS = 5
+
+
+class _ListingFailed(Exception):
+    """One listing raised. Its own writes are rolled back and the ones before it
+    are committed, but the in-memory indexes still describe the failed state."""
+
+    def __init__(self, ce_row, new_events_count, merged_count):
+        super().__init__(f'crawl_event {ce_row[0]}')
+        self.ce_row = ce_row
+        self.new_events_count = new_events_count
+        self.merged_count = merged_count
+
+
 def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     """
     Merge new crawl_events into the final events table with deduplication.
@@ -8322,6 +8912,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
       have newer crawls that don't include the event.
     - Multi-source events are only archived when ALL sources stop listing them.
 
+    A listing that raises is logged and left unlinked for the next merge, with
+    its website's archival held; the pass then starts again from what is stored.
+
     Args:
         cursor: Database cursor
         connection: Database connection
@@ -8331,25 +8924,35 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     Returns:
         Tuple of (new_events_count, merged_count)
     """
-    current_date, future_limit_date = get_active_date_window()
-    # The caller's scope, kept apart from the archival website list built at the end.
-    merge_scope = list(website_ids) if website_ids else None
-
-    # ── Setup ──
-    # Initialize edit logger if available
     audit_context = {'merge_id': uuid.uuid4().hex}
     if crawl_run_id is not None:
         audit_context['crawl_run_id'] = crawl_run_id
-    edit_logger = _merge_edit_logger(cursor, connection, audit_context)
     print(f"  Merge audit ID: {audit_context['merge_id']}")
+    failed_listings = {}  # crawl_event id -> why it was skipped
+    new_events = merged = 0
+    while True:
+        try:
+            pass_new, pass_merged = _merge_pass(
+                cursor, connection, audit_context, website_ids, failed_listings, new_events)
+            break
+        except _ListingFailed as failure:
+            ce_id, name, *_ = failure.ce_row
+            error = failure.__cause__
+            failed_listings[ce_id] = f"{type(error).__name__}: {error}"
+            new_events += failure.new_events_count
+            merged += failure.merged_count
+            print(f"  ⚠️ LISTING-FAILED crawl_event {ce_id} '{(name or '')[:80]}' "
+                  f"(website {failure.ce_row[9]}): {failed_listings[ce_id]}")
+            traceback.print_exception(error, file=sys.stdout)
+    if failed_listings:
+        print(f"  ⚠️ {len(failed_listings)} listing(s) could not be merged and stay pending; "
+              f"archival is held for their websites: "
+              + '; '.join(f"crawl_event {i} ({why})" for i, why in failed_listings.items()))
+    return new_events + pass_new, merged + pass_merged
 
-    # ── Pre-load tag voting data ──
-    cursor.execute("SELECT name FROM tags WHERE type = 'tag' AND scope='event'")
-    curated_tag_set = {row[0] for row in cursor.fetchall()}
-    ancestor_map, root_tags = db.build_tag_ancestor_map(cursor)
-    occasion_seasons = occasion_tags.seasons()
 
-    # ── Load unprocessed crawl events ──
+def _load_pending_listings(cursor, website_ids, current_date, future_limit_date):
+    """The processed crawl_events no event is linked to yet, in merge order."""
     # Get crawl_events that haven't been linked to any final event yet.
     # Only fetch CEs that have at least one future occurrence — skips historical
     # backlog CEs with only past dates that can never match future events.
@@ -8423,8 +9026,250 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     merge_params = list(website_ids or []) + [
         current_date, current_date, future_limit_date, dateless_cutoff]
     cursor.execute(merge_query, merge_params)
+    return cursor.fetchall()
 
-    new_crawl_events = cursor.fetchall()
+
+class PendingCaptures:
+    """The crawls whose listings are pending: what each capture listed, and the
+    events its listings are on (`claims`, which grows as the merge links more)."""
+
+    def __init__(self, cursor, new_crawl_events):
+        self._cursor = cursor
+        self.rosters = {}  # crawl_result_id -> _CaptureRoster, read by _sibling_listing_veto
+        self.listings = {}  # crawl_result_id -> [(ce_id, name, norm_name, url_key)]
+        self.claims = {}  # (crawl_result_id, event_id) -> [(ce_id, name, url_key)]
+        self.listing_venues = {}  # ce_id -> location_id (BL94 reservation venue)
+        # crawl_result_id -> {url_key: {location_id}}, for the BL72 venue-move
+        # tier: a URL one capture lists at two venues is a shared program page,
+        # never a record that moved.
+        self.url_venues = {}
+        self.occurrences, self.tags, self.raw_data = {}, {}, {}  # by pending ce_id
+        self._sibling_slots = {}
+        result_ids = tuple({row[12] for row in new_crawl_events if row[12] is not None})
+        if result_ids:
+            self._load_rosters(result_ids)
+            self._load_listings(result_ids)
+        for row in new_crawl_events:
+            if row[12] is not None and row[7] is not None and row[8]:
+                self.url_venues.setdefault(row[12], {}).setdefault(
+                    normalize_url_for_identity(row[8]), set()).add(row[7])
+        ce_ids = [row[0] for row in new_crawl_events]
+        for i in range(0, len(ce_ids), 1000):
+            self._load_details(tuple(ce_ids[i:i + 1000]))
+
+    def _load_rosters(self, result_ids):
+        placeholders = ','.join(['%s'] * len(result_ids))
+        self._cursor.execute(
+            f"SELECT crawl_result_id, id, name FROM crawl_events "
+            f"WHERE crawl_result_id IN ({placeholders})", result_ids)
+        for result_id, sibling_id, sibling_name in self._cursor.fetchall():
+            if sibling_name:
+                self.rosters.setdefault(result_id, _CaptureRoster()).append((sibling_id, sibling_name))
+        self._cursor.execute(f'''SELECT DISTINCT ce.crawl_result_id,ce.id,ce.name,ce.url
+            FROM crawl_events ce JOIN crawl_event_tags cet ON cet.crawl_event_id=ce.id
+            WHERE ce.crawl_result_id IN ({placeholders}) AND cet.tag='Film' ''', result_ids)
+        for result_id, sibling_id, sibling_name, sibling_url in self._cursor.fetchall():
+            if sibling_name and sibling_url:
+                self.rosters.setdefault(result_id, _CaptureRoster()).films[sibling_id] = (
+                    normalize_name_for_dedup(sibling_name), normalize_url_for_identity(sibling_url))
+
+    def _load_listings(self, result_ids):
+        """The same-capture partition (see _same_capture_conflict)."""
+        placeholders = ','.join(['%s'] * len(result_ids))
+        self._cursor.execute(
+            f"SELECT ce.crawl_result_id, ce.id, ce.name, ce.url, es.event_id, ce.location_id "
+            f"FROM crawl_events ce LEFT JOIN event_sources es ON es.crawl_event_id = ce.id "
+            f"WHERE ce.crawl_result_id IN ({placeholders})", result_ids)
+        seen_listings = set()
+        for row in self._cursor.fetchall():
+            result_id, sibling_id, sibling_name, sibling_url, linked_event = row[:5]
+            sibling_location = row[5] if len(row) > 5 else None
+            if not sibling_name:
+                continue
+            if sibling_location is not None:
+                self.listing_venues[sibling_id] = sibling_location
+            key = normalize_url_for_identity(sibling_url)
+            if sibling_id not in seen_listings:
+                seen_listings.add(sibling_id)
+                self.listings.setdefault(result_id, []).append(
+                    (sibling_id, sibling_name, normalize_name_for_dedup(sibling_name), key))
+            if linked_event is not None:
+                self.claims.setdefault((result_id, linked_event), []).append(
+                    (sibling_id, sibling_name, key))
+
+    def _load_details(self, ce_ids):
+        placeholders = ','.join(['%s'] * len(ce_ids))
+        self._cursor.execute(f"""
+            SELECT crawl_event_id, start_date, start_time, end_date, end_time, sort_order
+            FROM crawl_event_occurrences
+            WHERE crawl_event_id IN ({placeholders})
+            ORDER BY crawl_event_id, start_date, sort_order
+        """, ce_ids)
+        for row in self._cursor.fetchall():
+            self.occurrences.setdefault(row[0], []).append(row[1:])
+        self._cursor.execute(
+            f"SELECT crawl_event_id, tag FROM crawl_event_tags "
+            f"WHERE crawl_event_id IN ({placeholders}) ORDER BY crawl_event_id, id", ce_ids)
+        for ce_id, tag in self._cursor.fetchall():
+            self.tags.setdefault(ce_id, []).append(tag)
+        self._cursor.execute(f'SELECT id, raw_data FROM crawl_events WHERE id IN ({placeholders})', ce_ids)
+        self.raw_data.update(self._cursor.fetchall())
+
+    def sibling_slots(self, sibling_id):
+        """Slots of a capture's listing, for series_member_veto (an
+        already-linked one is read once)."""
+        if sibling_id not in self._sibling_slots:
+            rows = self.occurrences.get(sibling_id)
+            if rows is None:
+                self._cursor.execute("SELECT start_date, start_time FROM crawl_event_occurrences "
+                                     "WHERE crawl_event_id = %s", (sibling_id,))
+                rows = self._cursor.fetchall()
+            self._sibling_slots[sibling_id] = {(str(r[0]), r[1] or '') for r in rows if r[0]}
+        return self._sibling_slots[sibling_id]
+
+
+def _report_merge(cursor, stats, index, listing_url_keys, dead_keeper_landings,
+                  weekday_split_report, single_occasion_report):
+    """Print the merge's totals and what each guard and hand-off did."""
+    print(f"  Added {stats['new_events']} new events, merged {stats['merged']} duplicates")
+    if stats['redirect_routes']:
+        print(f"  Redirected duplicates: {stats['redirect_routes']} source(s) routed to their survivor")
+    if stats['redirect_title_routes']:
+        print(f"  Reviewed-title redirect fallback: {stats['redirect_title_routes']} source(s) joined the "
+              "survivor of a merged-away duplicate with their exact title (REDIRECT-TITLE-FALLBACK)")
+    try:
+        dead_keepers = report_dead_keepers(cursor, dead_keeper_landings,
+                                           listing_url_keys, index.url_name_counts)
+    except mysql.connector.Error as e:
+        dead_keepers = []
+        print(f"  ⚠️ Dead-keeper check failed ({type(e).__name__}: {e}); continuing")
+    if dead_keepers:
+        print(f"  Dead-keeper tripwire: {len(dead_keepers)} hidden row(s) without a redirect "
+              "took sources an archived visible row shares (review: un-suppress or redirect)")
+    if stats['series_member_skips']:
+        print(f"  Series-subtitle veto: {stats['series_member_skips']} candidate(s) skipped "
+              "(titled series member vs the series / another member, BL88)")
+    if stats['weak_match_skips']:
+        print(f"  Weak-name veto: {stats['weak_match_skips']} candidate(s) skipped (the names share "
+              "only the venue's or a holiday's words, or name another audience, part of day or "
+              "volunteer shift, and no start or page is shared)")
+    if stats['grouped_slot_skips'] or stats['grouped_slot_releases']:
+        print(f"  Grouped-slot veto: {stats['grouped_slot_skips']} candidate(s) skipped, "
+              f"{stats['grouped_slot_releases']} titled slot(s) released from their group row (BL96)")
+    if stats['redirect_program_skips']:
+        print(f"  Redirect program veto: {stats['redirect_program_skips']} source(s) named another "
+              "program than the redirect survivor (BL88)")
+    if stats['redirect_loser_releases']:
+        print(f"  Redirected duplicates released: {stats['redirect_loser_releases']} source(s) the "
+              "same-capture veto kept off a survivor lacking their slots no longer stay on "
+              "the hidden duplicate (REDIRECT-LOSER-RELEASED)")
+    if stats['title_holder_routes'] or weekday_split_report:
+        print(f"  Title-holder handoff: {stats['title_holder_routes']} source(s) moved off hidden rows "
+              f"to the visible row(s) holding their title; {len(weekday_split_report)} "
+              "WEEKDAY-SPLIT / TITLE-HOLDER source(s) left on the hidden row for review (BL88)")
+    if stats['dismissed_home_skips'] or stats['dismissed_home_handoffs']:
+        print(f"  Dismissed-pair veto: {stats['dismissed_home_skips']} candidate(s) skipped, "
+              f"{stats['dismissed_home_handoffs']} source(s) handed to their listing's home")
+    if stats['stale_labels_followed']:
+        print(f"  Stale location labels: {stats['stale_labels_followed']} label(s) a source wrote at "
+              "another venue now follow the pin (LOCNAME-FOLLOWS-PIN, BL72 (b))")
+    if stats['permalink_holder_keeps']:
+        print(f"  Dismissed-pair veto: {stats['permalink_holder_keeps']} source(s) kept on the event "
+              "holding their page instead of a dormant same-name home (BL75)")
+    if stats['dismissed_session_routes']:
+        print(f"  Dismissed-pair session routing: {stats['dismissed_session_routes']} fused source "
+              "session group(s) sent to the partner owning their permalink (BL52)")
+    if stats['same_capture_skips']:
+        print(f"  Same-capture veto: {stats['same_capture_skips']} candidate(s) skipped "
+              "(a sibling listing of the same capture holds them)")
+    if stats['publisher_page_matches']:
+        print(f"  Publisher-page matches: {stats['publisher_page_matches']} source(s) joined another "
+              f"website's row that already holds their page under the same title")
+    if stats['area_page_matches']:
+        print(f"  Area-page matches: {stats['area_page_matches']} source(s) joined their row across a "
+              f"big park's grain (BL122)")
+    if stats['url_relaxed_matches']:
+        print(f"  URL identity (relaxed): {stats['url_relaxed_matches']} source(s) matched by URL "
+              "despite an organizer-fallback venue, a missing time or a retitle")
+    if stats['url_venue_moves']:
+        print(f"  URL venue move: {stats['url_venue_moves']} event(s) followed their publisher's "
+              "record id to another of its linked venues (BL72)")
+    if single_occasion_report['events']:
+        print(f"  Single-occasion guard: dropped "
+              f"{single_occasion_report['spans_dropped']} parent span(s), "
+              f"{single_occasion_report['dates_dropped']} off-occasion date(s), "
+              f"collapsed {single_occasion_report['spans_collapsed']} span-only "
+              f"occasion(s) across {len(single_occasion_report['events'])} event(s)")
+
+
+def _archive_and_stamp(cursor, connection, audit_context, merge_scope, new_crawl_events,
+                       horizon_result_ids, interrupted_results,
+                       identity_review_websites, identity_review_results):
+    """Archive what the merged sites stopped listing, then stamp `merged_at`.
+
+    Only websites whose LATEST crawl result had crawl_events in this merge: a
+    backlog of old crawls must not mass-archive. Websites whose latest crawl
+    finished cleanly with ZERO events are reached too (BL13; see
+    _empty_latest_archival_websites): they have no crawl_events to link.
+    """
+    crawl_event_ids = [row[0] for row in new_crawl_events]
+    placeholders = ','.join(['%s'] * len(crawl_event_ids))
+    cursor.execute(f"""
+        SELECT DISTINCT cr.website_id
+        FROM crawl_events ce
+        JOIN crawl_results cr ON ce.crawl_result_id = cr.id
+        JOIN event_sources es ON ce.id = es.crawl_event_id
+        WHERE ce.id IN ({placeholders})
+          AND cr.id = (
+              SELECT MAX(cr2.id)
+              FROM crawl_results cr2
+              WHERE cr2.website_id = cr.website_id
+                AND cr2.status IN ('processed', 'extracted')
+          )
+    """, crawl_event_ids)
+
+    website_ids = [w for w in dict.fromkeys(
+                       [row[0] for row in cursor.fetchall()] + sorted(interrupted_results.values()))
+                   if w not in identity_review_websites]
+    empty_contents = {
+        w: content
+        for w, content in _empty_latest_archival_websites(cursor, merge_scope).items()
+        if w not in website_ids and w not in identity_review_websites}
+    website_ids += sorted(empty_contents)
+    _run_archival_tail(cursor, connection, website_ids, audit_context,
+                       empty_contents=empty_contents)
+
+    # ── Stamp merged_at on the crawl_results whose events went through this merge ──
+    # Pure observability: lets `status='processed' AND merged_at IS NULL` flag
+    # crawl results whose merge tail was interrupted (lock race / killed run)
+    # without joining through event_sources. Results held for identity
+    # review stay unstamped.
+    stamp_ids = ({row[12] for row in new_crawl_events} | set(horizon_result_ids)
+                 | {r for r, w in interrupted_results.items() if w not in identity_review_websites}
+                 ) - identity_review_results
+    _stamp_merged_at(cursor, stamp_ids)
+    connection.commit()
+
+
+def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings, earlier_new_events):
+    """One pass of merge_crawl_events; see there. `failed_listings` are skipped,
+    `earlier_new_events` were created by the passes those listings cut short."""
+    current_date, future_limit_date = get_active_date_window()
+    # The caller's scope, kept apart from the archival website list built at the end.
+    merge_scope = list(website_ids) if website_ids else None
+
+    # ── Setup ──
+    # Initialize edit logger if available
+    edit_logger = _merge_edit_logger(cursor, connection, audit_context)
+
+    # ── Pre-load tag voting data ──
+    cursor.execute("SELECT name FROM tags WHERE type = 'tag' AND scope='event'")
+    curated_tag_set = {row[0] for row in cursor.fetchall()}
+    ancestor_map, root_tags = db.build_tag_ancestor_map(cursor)
+    occasion_seasons = occasion_tags.seasons()
+
+    new_crawl_events = _load_pending_listings(
+        cursor, website_ids, current_date, future_limit_date)
     print(f"  Found {len(new_crawl_events)} unprocessed crawl_events")
     # Crawl results whose rows are all past the horizon no longer reach
     # new_crawl_events, but they still went through this merge (deferred by
@@ -8432,18 +9277,23 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     # as the candidate query so a result processed mid-merge is not stamped.
     horizon_result_ids = _horizon_only_unmerged_results(
         cursor, future_limit_date, merge_scope)
+    interrupted_results = _interrupted_archival_results(cursor, merge_scope)
+    if interrupted_results:
+        print(f"  Resuming archival for {len(interrupted_results)} crawl result(s) "
+              "an earlier merge linked but did not finish")
 
     if not new_crawl_events:
         # Nothing to link, but a website whose latest crawl is a clean empty
         # listing still has to be judged (BL13): its crawl has no crawl_events,
         # so a merge scoped to it always lands here.
         empty_contents = _empty_latest_archival_websites(cursor, merge_scope)
-        if empty_contents:
-            _run_archival_tail(cursor, connection, sorted(empty_contents), audit_context,
+        archival_websites = sorted({*empty_contents, *interrupted_results.values()})
+        if archival_websites:
+            _run_archival_tail(cursor, connection, archival_websites, audit_context,
                                empty_contents=empty_contents)
-        if horizon_result_ids:
-            _stamp_merged_at(cursor, horizon_result_ids)
-            _retry_on_deadlock(connection.commit)
+        if horizon_result_ids or interrupted_results:
+            _stamp_merged_at(cursor, {*horizon_result_ids, *interrupted_results})
+            connection.commit()
         _sweep_expired_occasions(cursor, connection, ancestor_map, root_tags,
                                  current_date, occasion_seasons)
         return 0, 0
@@ -8464,6 +9314,14 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     cursor.execute("SELECT id, name, emoji, lat, lng FROM locations")
     location_rows = cursor.fetchall()
     location_names_by_id = {row[0]: row[1] for row in location_rows}
+    cursor.execute("SELECT id, short_name FROM locations WHERE short_name <> ''")
+    location_short_names = {row[0]: row[1] for row in cursor.fetchall()}
+
+    @functools.lru_cache(maxsize=None)
+    def location_words(known_location_id):
+        return venue_name_words(location_names_by_id.get(known_location_id),
+                                location_short_names.get(known_location_id))
+
     # Reverse index used only as a cheap pre-filter for the stale-label refresh
     # below: a label that matches no location row at all can never be our copy.
     location_norm_names = {_norm_location_label(row[1]) for row in location_rows}
@@ -8487,15 +9345,12 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     # organizer (is_organizer_fallback_location).
     cursor.execute("SELECT id, name FROM websites")
     website_names = {row[0]: row[1] for row in cursor.fetchall()}
+    cursor.execute("SELECT id FROM websites WHERE source_type = 'aggregator'")
+    aggregator_ids = {row[0] for row in cursor.fetchall()}
     # Generic area pins ("Manhattan (exact location unspecified)"), read by
     # the BL94 exact-title redirect rule (redirect_route_decision).
     cursor.execute("SELECT id FROM locations WHERE generic_location = 1")
     generic_location_ids = {row[0] for row in cursor.fetchall()}
-    url_relaxed_matches = 0
-    area_page_matches = 0  # BL122 (a)
-    publisher_page_matches = 0  # BL114 follow-up
-    url_venue_moves = 0
-    stale_labels_followed = 0  # BL72 (b), see resolve_stale_location_name
 
     # Read per call (this merge may un-archive a row or link a source); only a
     # BL72 venue-move candidate that passed every in-memory test asks.
@@ -8503,11 +9358,6 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         cursor.execute("SELECT archived FROM events WHERE id = %s", (event_id,))
         row = cursor.fetchone()
         return bool(row and row[0])
-
-    def _event_location_id(event_id):
-        cursor.execute("SELECT location_id FROM events WHERE id = %s", (event_id,))
-        row = cursor.fetchone()
-        return row[0] if row else None
 
     def _event_has_source_at(event_id, source_website_id, source_location_id):
         cursor.execute(
@@ -8527,161 +9377,49 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             (event_id, source_website_id, before_ce_id))
         return cursor.fetchone() is not None
 
-    # Build lookups of existing events for deduplication:
-    # 1. By location_id for events with matched locations
-    # 2. By normalized location_name for events without location_id (fallback)
-    # Only load events that have at least one recent/future occurrence (optimization for large datasets)
+    # Only events with at least one recent/future occurrence are matched against.
     # Use 10-day buffer to catch recurring events that may not have next occurrence posted yet
     recent_cutoff = (datetime.now() - timedelta(days=10)).date()
-    cursor.execute("""
-        SELECT DISTINCT e.id, e.name, e.location_id, l.lat, l.lng, e.location_name,
-               e.website_id, e.suppressed
-        FROM events e
-        JOIN event_occurrences eo ON e.id = eo.event_id
-        LEFT JOIN locations l ON e.location_id = l.id
-        WHERE eo.start_date >= %s
-           OR (eo.end_date IS NOT NULL AND eo.end_date >= %s)
-    """, (recent_cutoff, recent_cutoff))
-    existing_events_by_coords = {}  # key: (lat, lng) -> list of {id, name}
-    existing_events_by_location_id = {}  # key: location_id -> list of {id, name}
-    existing_events_by_location = {}  # key: normalized location_name -> list of {id, name}
-    existing_events_by_website = {}  # key: website_id -> list of {id, name}
-    website_event_names_cache = {}  # website_id -> (index size, {normalized names})
-
-    def _website_event_names(wid):
-        """Normalized names of the website's indexed events (kept current as
-        this merge creates events, by keying the cache on the index size)."""
-        entries = existing_events_by_website.get(wid, ())
-        cached = website_event_names_cache.get(wid)
-        if cached is None or cached[0] != len(entries):
-            cached = (len(entries), frozenset(
-                normalize_name_for_dedup(e['name']) for e in entries if e.get('name')))
-            website_event_names_cache[wid] = cached
-        return cached[1]
-
-    dedup_indexes = (existing_events_by_location_id, existing_events_by_coords,
-                     existing_events_by_location, existing_events_by_website)
-    event_ids_with_future = set()
-    # id -> name, so the single-occasion guard can read the RECEIVING event's
-    # name without a per-crawl_event round trip (kept current for events this
-    # merge creates, too).
-    event_names_by_id = {}
-    # Hidden rows in the index; a match landing on one is checked for a
-    # visible URL twin (see _visible_url_twin).
-    suppressed_event_ids = set()
-    for row in cursor.fetchall():
-        event_id, name, location_id, lat, lng, location_name, website_id, suppressed = row
-        event_ids_with_future.add(event_id)
-        event_names_by_id[event_id] = name
-        if suppressed:
-            suppressed_event_ids.add(event_id)
-        _index_existing_event(
-            dedup_indexes, event_id, name, location_id, lat, lng, location_name, website_id,
-            suppressed=bool(suppressed))
-
-    print(f"  Loaded {len(event_ids_with_future)} existing events with future occurrences")
-
-    # Load future occurrence dates and date ranges for these events (for dedup)
-    event_dates = {eid: set() for eid in event_ids_with_future}
-    event_date_ranges = {eid: [] for eid in event_ids_with_future}
-    event_slots = {eid: set() for eid in event_ids_with_future}  # {eid: {(date_str, std_time)}}
-    if event_ids_with_future:
-        # Use a placeholder approach for large IN clauses
-        placeholders = ','.join(['%s'] * len(event_ids_with_future))
-        cursor.execute(f"""
-            SELECT event_id, start_date, start_time, end_date FROM event_occurrences
-            WHERE event_id IN ({placeholders})
-              AND (start_date >= %s AND start_date <= %s
-                   OR (end_date IS NOT NULL AND end_date >= %s))
-        """, (*event_ids_with_future, current_date, future_limit_date, current_date))
-        for row in cursor.fetchall():
-            event_id, start_date, start_time, end_date = row
-            if start_date:
-                event_dates[event_id].add(str(start_date))
-                event_slots[event_id].add((str(start_date), start_time or ''))
-            if start_date and end_date:
-                event_date_ranges[event_id].append((start_date, end_date))
-
-    # ── Build the URL-identity index (see _match_by_url_identity) ──
-    # (website_id, normalized url) -> candidate events, plus the number of
-    # distinct normalized event names behind that URL (the listing-page tell)
-    # and the set of keys that ARE the website's own crawl/listing URLs.
-    existing_events_by_url = {}
-    events_by_url_key_any = {}  # url key -> entries of every owner (BL114 follow-up)
-    url_key_names = {}
-    # event_id -> its own normalized URL keys, read by `_sibling_listing_veto`
-    # (which needs the links an event already holds, not just the reverse index).
-    merge_event_url_keys = {}
-    listing_url_keys = set()
+    listing_url_keys = set()  # (website_id, url key) of each website's own crawl pages
     cursor.execute("SELECT website_id, url FROM website_urls")
     for row in cursor.fetchall():
         key = normalize_url_for_identity(row[1])
         if key:
             listing_url_keys.add((row[0], key))
-    if event_ids_with_future:
-        placeholders = ','.join(['%s'] * len(event_ids_with_future))
-        cursor.execute(f"""
-            SELECT eu.event_id, eu.url, e.name, e.website_id, e.location_id, e.suppressed
-            FROM event_urls eu
-            JOIN events e ON e.id = eu.event_id
-            WHERE eu.event_id IN ({placeholders})
-        """, tuple(event_ids_with_future))
-        for event_id, event_url, event_name, event_website_id, event_location_id, suppressed in cursor.fetchall():
-            if event_website_id is None or not event_name:
-                continue
-            url_key = normalize_url_for_identity(event_url)
-            if not url_key:
-                continue
-            index_key = (event_website_id, url_key)
-            url_key_names.setdefault(index_key, set()).add(
-                normalize_name_for_dedup(event_name)
-            )
-            merge_event_url_keys.setdefault(event_id, set()).add(url_key)
-            slots = event_slots.get(event_id)
-            if not slots:
-                continue
-            entry = {
-                'id': event_id,
-                'name': event_name,
-                'location_id': event_location_id,
-                'slots': slots,
-                'suppressed': bool(suppressed),
-                'website_id': event_website_id,
-            }
-            existing_events_by_url.setdefault(index_key, []).append(entry)
-            # Every row holding the page, whoever owns it: see
-            # _match_by_publisher_held_url.
-            events_by_url_key_any.setdefault(url_key, []).append(entry)
-    url_key_name_counts = {k: len(v) for k, v in url_key_names.items()}
-    url_count_free_counts = url_count_free_name_counts(url_key_names)
+    index = MergeIndex(cursor, current_date, future_limit_date)
+    index.load(recent_cutoff)
 
     # Dismissed pairs, loaded once, for the source-home veto (see
     # _dismissed_home_veto). Sources are read lazily per (event, website), and
     # only for candidates that have a dismissed partner at all.
     cursor.execute("SELECT event_id_a, event_id_b FROM dedupe_dismissed_pairs")
+    dismissed_pairs = {(min(a, b), max(a, b)) for a, b in cursor.fetchall()}
     dismissed_neighbors = {}
-    for a, b in cursor.fetchall():
+    for a, b in dismissed_pairs:
         dismissed_neighbors.setdefault(a, set()).add(b)
         dismissed_neighbors.setdefault(b, set()).add(a)
     dismissed_home_sources = {}  # (event_id, website_id) -> [(url_key, norm_name, loc_id, name)]
-    dismissed_home_skips = 0
-    permalink_holder_keeps = 0  # BL75 (see permalink_holder_keeps_listing)
-    dismissed_home_handoffs = 0
-    redirect_routes = 0
     redirect_survivor_states = {}  # survivor id -> state dict (lazy, see redirect_route_target)
     dead_keeper_landings = {}  # suppressed id -> sources it took (see report_dead_keepers)
-    dismissed_session_routes = 0
+
+    def _redirect_state(event_id):
+        """What redirect_route_target asks about an event on a redirect chain."""
+        if event_id not in redirect_survivor_states:
+            cursor.execute("SELECT suppressed, archived, location_id, name "
+                           "FROM events WHERE id = %s", (event_id,))
+            row = cursor.fetchone()
+            redirect_survivor_states[event_id] = None if not row else {
+                'suppressed': bool(row[0]), 'archived': bool(row[1]),
+                'location_id': row[2], 'name': row[3],
+                'in_window': event_id in index.in_window}
+        return redirect_survivor_states[event_id]
 
     # Explicit human decisions the suppressed URL-twin handoff must respect.
-    url_twin_dismissed_pairs = set()
     url_twin_redirect_survivors = {}
     redirect_bridges = {}
     redirect_title_index = {}  # see reviewed_title_redirect_target
-    redirect_title_routes = 0
     url_twin_reviewed_owners = set()
-    if suppressed_event_ids:
-        cursor.execute("SELECT event_id_a, event_id_b FROM dedupe_dismissed_pairs")
-        url_twin_dismissed_pairs = {(min(a, b), max(a, b)) for a, b in cursor.fetchall()}
+    if index.suppressed:
         cursor.execute("SELECT duplicate_id, survivor_id, source_identities "
                        "FROM event_merge_redirects")
         _redirect_rows = cursor.fetchall()
@@ -8700,97 +9438,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     identity_review_sources = set()
     identity_review_results = set()
 
-    # ── Roster of every name each pending crawl_result emitted, plus each
-    # event's own URL keys — both read by `_sibling_listing_veto`.
-    pending_result_ids = {row[12] for row in new_crawl_events if row[12] is not None}
-    crawl_result_rosters = {}
-    if pending_result_ids:
-        placeholders = ','.join(['%s'] * len(pending_result_ids))
-        cursor.execute(
-            f"SELECT crawl_result_id, id, name FROM crawl_events "
-            f"WHERE crawl_result_id IN ({placeholders})",
-            tuple(pending_result_ids),
-        )
-        for result_id, sibling_id, sibling_name in cursor.fetchall():
-            if sibling_name:
-                crawl_result_rosters.setdefault(result_id, _CaptureRoster()).append(
-                    (sibling_id, sibling_name))
-        cursor.execute(f'''SELECT DISTINCT ce.crawl_result_id,ce.id,ce.name,ce.url
-            FROM crawl_events ce JOIN crawl_event_tags cet ON cet.crawl_event_id=ce.id
-            WHERE ce.crawl_result_id IN ({placeholders}) AND cet.tag='Film' ''',
-                       tuple(pending_result_ids))
-        for result_id, sibling_id, sibling_name, sibling_url in cursor.fetchall():
-            if sibling_name and sibling_url:
-                crawl_result_rosters.setdefault(result_id, _CaptureRoster()).films[sibling_id] = (
-                    normalize_name_for_dedup(sibling_name), normalize_url_for_identity(sibling_url))
-
-    # ── Same-capture partition (see _same_capture_conflict) ── every listing of
-    # each pending capture, and the events its already-linked listings sit on.
-    # `capture_claims` grows as this merge links more of them.
-    capture_listings = {}  # crawl_result_id -> [(ce_id, name, norm_name, url_key)]
+    captures = PendingCaptures(cursor, new_crawl_events)
     publisher_permalink_cache = {}  # (event_id, website_id) -> {URL key: titles}, see _publisher_titles
-    capture_claims = {}    # (crawl_result_id, event_id) -> [(ce_id, name, url_key)]
-    capture_listing_venues = {}  # ce_id -> location_id (BL94 reservation venue)
-    same_capture_skips = 0
-    if pending_result_ids:
-        cursor.execute(
-            f"SELECT ce.crawl_result_id, ce.id, ce.name, ce.url, es.event_id, ce.location_id "
-            f"FROM crawl_events ce LEFT JOIN event_sources es ON es.crawl_event_id = ce.id "
-            f"WHERE ce.crawl_result_id IN ({placeholders})",
-            tuple(pending_result_ids),
-        )
-        seen_listings = set()
-        for row in cursor.fetchall():
-            result_id, sibling_id, sibling_name, sibling_url, linked_event = row[:5]
-            sibling_location = row[5] if len(row) > 5 else None
-            if not sibling_name:
-                continue
-            if sibling_location is not None:
-                capture_listing_venues[sibling_id] = sibling_location
-            key = normalize_url_for_identity(sibling_url)
-            if sibling_id not in seen_listings:
-                seen_listings.add(sibling_id)
-                capture_listings.setdefault(result_id, []).append(
-                    (sibling_id, sibling_name, normalize_name_for_dedup(sibling_name), key))
-            if linked_event is not None:
-                capture_claims.setdefault((result_id, linked_event), []).append(
-                    (sibling_id, sibling_name, key))
-
-    # Venues each pending capture lists an event URL at, read by the BL72
-    # venue-move tier: a URL one capture lists at two venues is a shared
-    # program page, never a record that moved.
-    capture_url_venues = {}  # crawl_result_id -> {url_key: {location_id}}
-    for row in new_crawl_events:
-        if row[12] is not None and row[7] is not None and row[8]:
-            capture_url_venues.setdefault(row[12], {}).setdefault(
-                normalize_url_for_identity(row[8]), set()).add(row[7])
-
-    # ── Occurrences and tags for every pending crawl_event, prefetched in
-    # chunked IN(...) queries instead of two round trips per crawl_event.
-    pending_ce_ids = [row[0] for row in new_crawl_events]
-    occurrences_by_ce = {}
-    tags_by_ce = {}
-    raw_data_by_ce = {}
-    for i in range(0, len(pending_ce_ids), 1000):
-        chunk = pending_ce_ids[i:i + 1000]
-        placeholders = ','.join(['%s'] * len(chunk))
-        cursor.execute(f"""
-            SELECT crawl_event_id, start_date, start_time, end_date, end_time, sort_order
-            FROM crawl_event_occurrences
-            WHERE crawl_event_id IN ({placeholders})
-            ORDER BY crawl_event_id, start_date, sort_order
-        """, tuple(chunk))
-        for row in cursor.fetchall():
-            occurrences_by_ce.setdefault(row[0], []).append(row[1:])
-        cursor.execute(
-            f"SELECT crawl_event_id, tag FROM crawl_event_tags "
-            f"WHERE crawl_event_id IN ({placeholders}) ORDER BY crawl_event_id, id",
-            tuple(chunk))
-        for ce_id_, tag in cursor.fetchall():
-            tags_by_ce.setdefault(ce_id_, []).append(tag)
-        cursor.execute(f'SELECT id, raw_data FROM crawl_events WHERE id IN ({placeholders})',
-                       tuple(chunk))
-        raw_data_by_ce.update(cursor.fetchall())
 
     # Retained source notices also protect against a later replay of the old
     # crawl. Restrict the extra provenance queries to events with such evidence.
@@ -8801,8 +9450,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     rescheduled_event_ids = {row[0] for row in cursor.fetchall()}
 
     # ── Match crawl events to existing events or create new ones ──
-    new_events_count = 0
-    merged_count = 0
+    stats = Counter()  # what the merge did, see _report_merge
     source_url_lookup_cache = {}  # website_id -> set of trimmed listing URLs
     program_profile_cache = {}
     delivery_cache = {}  # event id -> {delivery of each source}, see delivery_conflict
@@ -8813,15 +9461,6 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     # Tally of what the single-occasion guard removed, for the run summary.
     single_occasion_report = {'spans_dropped': 0, 'spans_collapsed': 0,
                               'dates_dropped': 0, 'events': set()}
-
-    def _receiving_event_name(event_id):
-        """Name of the event a crawl_event is merging into (cached index first)."""
-        if event_id in event_names_by_id:
-            return event_names_by_id[event_id]
-        cursor.execute("SELECT name FROM events WHERE id = %s", (event_id,))
-        row = cursor.fetchone()
-        event_names_by_id[event_id] = row[0] if row else ''
-        return event_names_by_id[event_id]
 
     def _apply_single_occasion_guard(event_name, incoming_name, occurrences,
                                      existing_days, event_id=None):
@@ -8835,27 +9474,6 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 single_occasion_report['events'].add(event_id)
         return kept
 
-    # BL88: slots of a capture's listings, for `series_member_veto` (pending
-    # listings are prefetched; an already-linked sibling is read once).
-    capture_sibling_slot_cache = {}
-
-    def _capture_sibling_slots(sibling_id):
-        if sibling_id not in capture_sibling_slot_cache:
-            rows = occurrences_by_ce.get(sibling_id)
-            if rows is None:
-                cursor.execute("SELECT start_date, start_time FROM crawl_event_occurrences "
-                               "WHERE crawl_event_id = %s", (sibling_id,))
-                rows = cursor.fetchall()
-            capture_sibling_slot_cache[sibling_id] = {
-                (str(r[0]), r[1] or '') for r in rows if r[0]}
-        return capture_sibling_slot_cache[sibling_id]
-
-    series_member_skips = [0]
-    redirect_program_skips = 0
-    redirect_loser_releases = 0  # 2026-11-08, see release_redirect_loser
-    grouped_slot_skips = 0  # BL96, see grouped_slot_veto
-    grouped_slot_releases = 0  # BL96, see release_grouped_slot
-    title_holder_routes = 0
     weekday_split_report = []  # (suppressed id, ce id, holder ids)
     title_holder_names = {}  # event id -> {normalized source names}
 
@@ -8872,7 +9490,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     title_holder_names[eid].add(normalize_name_for_dedup(source_name))
         return title_holder_names
 
-    for ce_row in new_crawl_events:
+    def _merge_listing(ce_row):
+        """Match one pending listing to an event, or create one, and link it."""
         (ce_id, name, short_name, description, emoji, location_name, sublocation,
          location_id, url, website_id, lat, lng, crawl_result_id) = ce_row
         raw_source_location_name = location_name
@@ -8886,9 +9505,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         url = site_profiles.canonicalize_url(url)
 
         if not name:
-            continue
+            return
 
-        occurrences = occurrences_by_ce.get(ce_id, [])
+        occurrences = captures.occurrences.get(ce_id, [])
         reviewed_venue = venue_overrides.find_rule(
             reviewed_venue_rules, website_id, name, [url], occurrences)
         if reviewed_venue:
@@ -8918,7 +9537,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
 
         if not valid_occurrences and not dateless:
             # Had dates, none of them current/future — skip
-            continue
+            return
 
         # Build set of occurrence dates and date ranges for this crawl event
         crawl_event_dates = set(str(occ[0]) for occ in valid_occurrences if occ[0])
@@ -8933,7 +9552,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         url_venue_move = None  # (event, old location, new location, url key), BL72 (a)
         # Inputs to `_sibling_listing_veto` (see its block comment).
         ce_url_key = normalize_url_for_identity(url) if url else ''
-        crawl_result_roster = crawl_result_rosters.get(crawl_result_id, ())
+        crawl_result_roster = captures.rosters.get(crawl_result_id, ())
 
         series_member_verdicts = {}  # candidate id -> sibling name (or None), BL88
 
@@ -8948,12 +9567,12 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if existing['id'] not in series_member_verdicts:
                 sibling = series_member_veto(
                     name, ce_url_key, website_id, ce_id, crawl_event_slots,
-                    existing['name'], capture_listings.get(crawl_result_id, ()),
-                    _capture_sibling_slots, listing_url_keys, url_key_name_counts,
-                    merge_event_url_keys.get(existing['id'], ()))
+                    existing['name'], captures.listings.get(crawl_result_id, ()),
+                    captures.sibling_slots, listing_url_keys, index.url_name_counts,
+                    index.url_keys.get(existing['id'], ()))
                 series_member_verdicts[existing['id']] = sibling
                 if sibling:
-                    series_member_skips[0] += 1
+                    stats['series_member_skips'] += 1
                     print(f"  Series-subtitle veto: source {ce_id} ({name}) skips "
                           f"{existing['id']} ({existing['name']}); capture lists "
                           f"'{sibling}' at its own page")
@@ -8973,15 +9592,65 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 return True
             return _sibling_listing_veto(
                 name, ce_url_key, website_id, crawl_event_slots, ce_id,
-                existing, event_slots.get(existing['id'], set()),
-                crawl_result_roster, listing_url_keys, url_key_name_counts,
-                merge_event_url_keys,
-                capture_claims=capture_claims.get((crawl_result_id, existing['id']), ()),
+                existing, index.slots.get(existing['id'], set()),
+                crawl_result_roster, listing_url_keys, index.url_name_counts,
+                index.url_keys,
+                capture_claims=captures.claims.get((crawl_result_id, existing['id']), ()),
                 publisher_keys=_publisher_permalinks,
                 incoming_run=any(_is_multi_day_span(s, e) for s, e in crawl_event_ranges),
                 candidate_run=any(_is_multi_day_span(s, e)
-                                  for s, e in event_date_ranges.get(existing['id'], ())),
+                                  for s, e in index.ranges.get(existing['id'], ())),
             )
+
+        weak_match_verdicts = {}  # candidate id -> refused?
+
+        def _weak_match_veto(existing):
+            # A name match on the venue's or holiday's words, or across
+            # audiences, needs a second witness (weak_name_match_reason).
+            event_id = existing['id']
+            if event_id not in weak_match_verdicts:
+                weak_match_verdicts[event_id] = False
+                venues = {location_id, index.location_of(event_id)} - {None}
+                reason = weak_name_match_reason(
+                    name, existing['name'],
+                    frozenset().union(*(location_words(v) for v in venues)))
+                if (reason and not crawl_event_slots & index.slots.get(event_id, set())
+                        and not (ce_url_key in index.url_keys.get(event_id, ())
+                                 and _url_key_is_event_specific(
+                                     website_id, ce_url_key, listing_url_keys,
+                                     index.url_name_counts))):
+                    weak_match_verdicts[event_id] = True
+                    stats['weak_match_skips'] += 1
+                    print(f"  Weak-name veto ({reason}): source {ce_id} ({name}) skips "
+                          f"{event_id} ({existing['name']}); no shared start or page")
+            return weak_match_verdicts[event_id]
+
+        def _note_linked_source(event_id):
+            """Tell what this merge remembers of the event's sources that this
+            listing is now one of them."""
+            captures.claims.setdefault((crawl_result_id, event_id), []).append(
+                (ce_id, name, ce_url_key))
+            if event_id in title_holder_names:
+                title_holder_names[event_id].add(norm_name)
+            if (event_id, website_id) in dismissed_home_sources:
+                dismissed_home_sources[(event_id, website_id)].append(
+                    (ce_url_key, norm_name, location_id, name))
+            if event_id in delivery_cache:
+                delivery_cache[event_id].add(incoming_delivery)
+            if ce_url_key and (event_id, website_id) in publisher_permalink_cache:
+                publisher_permalink_cache[(event_id, website_id)].setdefault(ce_url_key, set()).add(
+                    normalize_name_for_dedup(strip_availability_qualifiers(name)))
+            # Read again: the merge may also have changed the stored schedule.
+            program_profile_cache.pop(event_id, None)
+
+        def _give_dates(event_id, share):
+            """Put a share of this listing's dates, and the listing, on another event."""
+            index.refresh_occurrences(event_id, _merge_occurrences_into_event(
+                cursor, event_id, share, crawl_event_id=ce_id), capture=crawl_result_id)
+            cursor.execute(
+                "INSERT IGNORE INTO event_sources (event_id, crawl_event_id, is_primary) "
+                "VALUES (%s, %s, FALSE)", (event_id, ce_id))
+            _note_linked_source(event_id)
 
         def _publisher_titles(event_id):
             # The event's URLs that this listing's website gave it (BL114), each
@@ -9005,7 +9674,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         def _publisher_permalinks(event_id):
             return set(_publisher_titles(event_id))
 
-        tags = tags_by_ce.get(ce_id, [])
+        tags = captures.tags.get(ce_id, [])
         incoming_program_profile = program_profile(tags, valid_occurrences)
         incoming_delivery = listing_delivery(name, raw_source_location_name, description, tags)
 
@@ -9030,7 +9699,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if incoming_delivery is None:
                 return False
             if not delivery_conflict(incoming_delivery, _candidate_deliveries(event_id),
-                                     crawl_event_slots, event_slots.get(event_id, set())):
+                                     crawl_event_slots, index.slots.get(event_id, set())):
                 return False
             print(f"  Delivery veto: source {ce_id} ({name}, {incoming_delivery}) skips "
                   f"{event_id}; its sources are {next(iter(delivery_cache[event_id]))} "
@@ -9040,7 +9709,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         def _program_veto(existing):
             # "Copy of <title>" on another date is another event (BL47).
             if copied_card_differs(name, existing['name'], crawl_event_dates,
-                                   event_dates.get(existing['id'], ())):
+                                   index.dates.get(existing['id'], ())):
                 return True
             if _delivery_veto(existing['id']):
                 return True
@@ -9092,7 +9761,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             identity_review_results.add(crawl_result_id)
             print(f"  Identity review required: source {ce_id} ({name}); "
                   "reviewed source title/venue/schedule ownership changed")
-            continue
+            return
         reviewed_unmapped_schedule = reviewed_event_identity.unmapped_schedule(
             reviewed_identity_index, matched_event_id) if matched_event_id is not None else None
         norm_name = normalize_name_for_dedup(name)
@@ -9106,7 +9775,6 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
 
         def _dismissed_home(existing_id):
             """Veto verdict for attaching this crawl_event to `existing_id`."""
-            nonlocal dismissed_home_skips, permalink_holder_keeps
             if existing_id in dismissed_home_verdicts:
                 return dismissed_home_verdicts[existing_id]
             partners = dismissed_neighbors.get(existing_id)
@@ -9136,26 +9804,26 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                                  for eid in group}
                 verdict = _dismissed_home_veto(
                     existing_id, partners, group_sources,
-                    identity_url_key, norm_name, location_id, _receiving_event_name,
+                    identity_url_key, norm_name, location_id, index.name_of,
                     venue_norm=(normalize_name_for_dedup(location_names_by_id[location_id])
                                 if location_id in location_names_by_id else None))
                 # BL75: a dated listing stays on the event holding its own
                 # page rather than reviving a dormant same-name home.
                 if (verdict and not dateless
                         and _url_key_is_event_specific(website_id, identity_url_key,
-                                                       listing_url_keys, url_key_name_counts)
+                                                       listing_url_keys, index.url_name_counts)
                         and permalink_holder_keeps_listing(
                             existing_id, verdict, identity_url_key,
-                            merge_event_url_keys.get(existing_id, ()), group_sources,
-                            is_dormant=lambda eid: eid not in event_ids_with_future)):
-                    permalink_holder_keeps += 1
+                            index.url_keys.get(existing_id, ()), group_sources,
+                            is_dormant=lambda eid: eid not in index.in_window)):
+                    stats['permalink_holder_keeps'] += 1
                     permalink_spared[existing_id] = verdict
                     print(f"  BL75 permalink holder: source {ce_id} ({name}) stays on "
                           f"{existing_id}, which holds its page; dormant home "
                           f"{list(verdict)} has only its title")
                     verdict = None
                 if verdict:
-                    dismissed_home_skips += 1
+                    stats['dismissed_home_skips'] += 1
                     print(f"  Dismissed-pair veto: source {ce_id} ({name}) skips "
                           f"{existing_id}; its listing belongs to {list(verdict)}")
             dismissed_home_verdicts[existing_id] = verdict
@@ -9170,8 +9838,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             per-date pages a partner held by misattribution, creating twins)."""
             verdict = _dismissed_url_owner_veto(
                 existing_id, dismissed_neighbors.get(existing_id), identity_url_key,
-                website_id, merge_event_url_keys, suppressed_event_ids,
-                listing_url_keys, url_key_name_counts)
+                website_id, index.url_keys, index.suppressed,
+                listing_url_keys, index.url_name_counts)
             if verdict:
                 url_owner_homes.update(verdict)
                 print(f"  Dismissed-pair URL veto: source {ce_id} ({name}) skips "
@@ -9179,24 +9847,23 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             return verdict
 
         same_capture_verdicts = {}  # candidate id -> conflicting sibling name (or None)
-        incoming_edition = edition_key_of(raw_data_by_ce.get(ce_id))
+        incoming_edition = edition_key_of(captures.raw_data.get(ce_id))
 
         def _same_capture_venue(existing_id, head):
             """BL25 (f): a same-titled sibling at the event's own venue holds it
             against this listing at another place (see same_capture_venue_conflict)."""
-            nonlocal same_capture_skips
             if dateless or website_id is None or not ce_url_key:
                 return None
             head_norm = normalize_name_for_dedup(head or '')
-            siblings = [s for s in capture_claims.get((crawl_result_id, existing_id), ())
+            siblings = [s for s in captures.claims.get((crawl_result_id, existing_id), ())
                         if s[0] != ce_id]
             claimed = {s[0] for s in siblings}
-            siblings += [(s[0], s[1], s[3]) for s in capture_listings.get(crawl_result_id, ())
+            siblings += [(s[0], s[1], s[3]) for s in captures.listings.get(crawl_result_id, ())
                          if s[0] != ce_id and s[0] not in claimed and head_norm
                          and s[2] == head_norm]
             if not siblings:
                 return None
-            event_loc = _event_location_id(existing_id)
+            event_loc = index.location_of(existing_id)
             if event_loc is None:
                 return None
             if location_bridge_holds(existing_id, location_id, event_loc, website_id, name,
@@ -9216,15 +9883,15 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     and not location_containment.names_place(event_loc, raw_source_location_name))
             verdict = same_capture_venue_conflict(
                 name, ce_url_key, website_id, crawl_event_slots, siblings,
-                listing_url_keys, url_key_name_counts,
-                sibling_slots=_capture_sibling_slots,
+                listing_url_keys, index.url_name_counts,
+                sibling_slots=captures.sibling_slots,
                 sibling_at_event_venue=lambda sid: (
-                    capture_listing_venues.get(sid) is not None
-                    and same_place(capture_listing_venues[sid], event_loc,
+                    captures.listing_venues.get(sid) is not None
+                    and same_place(captures.listing_venues[sid], event_loc,
                                    location_containment)),
                 incoming_elsewhere=elsewhere)
             if verdict:
-                same_capture_skips += 1
+                stats['same_capture_skips'] += 1
                 print(f"  Same-capture venue veto: source {ce_id} ({name} @ "
                       f"{raw_source_location_name or location_id}) skips {existing_id}; "
                       f"sibling listing '{verdict}' holds it at its venue")
@@ -9234,7 +9901,6 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         def _same_capture(existing_id):
             """Veto attaching this listing to an event a sibling listing of the
             same capture holds or will hold (see _same_capture_conflict)."""
-            nonlocal same_capture_skips
             if existing_id in same_capture_verdicts:
                 return same_capture_verdicts[existing_id]
             # Editions (session_details.split_editions): another edition of
@@ -9250,39 +9916,39 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                                (existing_id, website_id, ce_id, '%"edition_key"%'))
                 held = {edition_key_of(raw) for (raw,) in cursor.fetchall()} - {None}
                 if edition_conflict(incoming_edition, held):
-                    same_capture_skips += 1
+                    stats['same_capture_skips'] += 1
                     verdict = f'{name} (edition {sorted(held)[0]!r})'
                     print(f"  Edition veto: source {ce_id} ({name}, edition "
                           f"{incoming_edition!r}) skips {existing_id}; it holds "
                           f"edition(s) {sorted(held)}")
                     same_capture_verdicts[existing_id] = verdict
                     return verdict
-            head = _receiving_event_name(existing_id)
-            siblings = [s for s in capture_claims.get((crawl_result_id, existing_id), ())
+            head = index.name_of(existing_id)
+            siblings = [s for s in captures.claims.get((crawl_result_id, existing_id), ())
                         if s[0] != ce_id]
             # A sibling titled exactly like the event, or closer to its title,
             # claims it however the two listings are ordered in this merge.
             head_loc = []
 
             def _elsewhere(sibling_id):
-                sibling_loc = capture_listing_venues.get(sibling_id)
+                sibling_loc = captures.listing_venues.get(sibling_id)
                 if sibling_loc is None:
                     return False
                 if not head_loc:
-                    head_loc.append(_event_location_id(existing_id))
+                    head_loc.append(index.location_of(existing_id))
                 return (head_loc[0] is not None
                         and not same_place(sibling_loc, head_loc[0], location_containment))
 
             siblings += same_capture_reserving(
                 name, head,
-                [s for s in capture_listings.get(crawl_result_id, ()) if s[0] != ce_id],
-                _website_event_names(website_id) - {normalize_name_for_dedup(head or '')},
+                [s for s in captures.listings.get(crawl_result_id, ()) if s[0] != ce_id],
+                index.website_event_names(website_id) - {normalize_name_for_dedup(head or '')},
                 elsewhere=_elsewhere)
             verdict = _same_capture_conflict(
                 name, ce_url_key, website_id, head, siblings,
-                listing_url_keys, url_key_name_counts) if siblings else None
+                listing_url_keys, index.url_name_counts) if siblings else None
             if verdict:
-                same_capture_skips += 1
+                stats['same_capture_skips'] += 1
                 print(f"  Same-capture veto: source {ce_id} ({name}) skips {existing_id}; "
                       f"sibling listing '{verdict}' holds it")
             else:
@@ -9306,20 +9972,20 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     and existing_id != reviewed_match_id
                     and existing_id not in url_twin_redirect_survivors):
                 own_key = (ce_url_key if _url_key_is_event_specific(
-                    website_id, ce_url_key, listing_url_keys, url_key_name_counts) else '')
-                verdict = hidden_head_veto(name, own_key, _receiving_event_name(existing_id))
-                if verdict and not (existing_id in suppressed_event_ids
+                    website_id, ce_url_key, listing_url_keys, index.url_name_counts) else '')
+                verdict = hidden_head_veto(name, own_key, index.name_of(existing_id))
+                if verdict and not (existing_id in index.suppressed
                                     or _event_is_archived(existing_id)):
                     verdict = None
             if (verdict is None and not dateless and website_id is not None
-                    and existing_id not in suppressed_event_ids):
-                candidate_name = _receiving_event_name(existing_id)
+                    and existing_id not in index.suppressed):
+                candidate_name = index.name_of(existing_id)
                 own_key = (ce_url_key if _url_key_is_event_specific(
-                    website_id, ce_url_key, listing_url_keys, url_key_name_counts) else '')
+                    website_id, ce_url_key, listing_url_keys, index.url_name_counts) else '')
                 candidate_keys = {
-                    key for key in merge_event_url_keys.get(existing_id, ())
+                    key for key in index.url_keys.get(existing_id, ())
                     if _url_key_is_event_specific(website_id, key, listing_url_keys,
-                                                  url_key_name_counts)}
+                                                  index.url_name_counts)}
                 pages = {}
                 if own_key and performer_lineup(grouped_slot_subtitle(name, candidate_name)):
                     # Read the row's grouped sources only for this title shape.
@@ -9336,25 +10002,24 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 verdict = grouped_slot_veto(
                     name, own_key, candidate_name, pages, candidate_keys,
                     incoming_slots=crawl_event_slots,
-                    candidate_slots=event_slots.get(existing_id, ()),
+                    candidate_slots=index.slots.get(existing_id, ()),
                     incoming_room=sublocation, candidate_room=_candidate_room)
                 if verdict == 'titled-slot':
                     grouped_slot_pages[existing_id] = pages
                 if verdict is None:
                     verdict = session_host_veto(name, candidate_name,
-                                                raw_data_by_ce.get(ce_id))
+                                                captures.raw_data.get(ce_id))
             grouped_slot_verdicts[existing_id] = verdict
             return verdict
 
         def _grouped_slot(existing_id):
             """The BL96 veto as a matching tier sees it (counted and logged once)."""
-            nonlocal grouped_slot_skips
             verdict = _grouped_slot_verdict(existing_id)
             if verdict and existing_id not in grouped_slot_reported:
                 grouped_slot_reported.add(existing_id)
-                grouped_slot_skips += 1
+                stats['grouped_slot_skips'] += 1
                 print(f"  Grouped-slot veto ({verdict}): source {ce_id} ({name}) "
-                      f"skips {existing_id} ({_receiving_event_name(existing_id)})")
+                      f"skips {existing_id} ({index.name_of(existing_id)})")
             return verdict
 
         def _dates_overlap(existing_id):
@@ -9362,11 +10027,10 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             First checks start_date intersection, then falls back to date range overlap
             (for ongoing events like exhibitions where start_dates may differ between crawls).
             """
-            existing_dates = event_dates.get(existing_id, set())
+            existing_dates, existing_ranges = index.schedule_for(crawl_result_id, existing_id)
             if crawl_event_dates & existing_dates:
                 return True
             # Fallback: check date range overlap (s1 <= e2 and s2 <= e1)
-            existing_ranges = event_date_ranges.get(existing_id, [])
             for cs, ce in crawl_event_ranges:
                 for es, ee in existing_ranges:
                     if cs <= ee and es <= ce:
@@ -9444,9 +10108,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                             if suppressed_exact_id is None:
                                 suppressed_exact_id = existing['id']  # hidden — remember only
                         elif (suppressed_best_id if is_suppressed else best_id) is None:
-                            if strict_match and not (crawl_event_slots & event_slots.get(existing['id'], set())):
+                            if strict_match and not (crawl_event_slots & index.slots.get(existing['id'], set())):
                                 continue  # partial name match unconfirmed by schedule — skip
-                            if _sibling_veto(existing):
+                            if _sibling_veto(existing) or _weak_match_veto(existing):
                                 continue  # umbrella vs sub-event — see _sibling_listing_veto
                             if is_suppressed:
                                 suppressed_best_id = existing['id']
@@ -9478,14 +10142,14 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
 
         def _area_match_ok(event_id, event_name, event_location_id):
             # See area_match_corroborated. Read BEFORE this listing's slots
-            # are merged into event_slots.
+            # are merged into index.slots.
             if not area_grain_pair(location_id, event_location_id,
                                    location_containment, generic_location_ids):
                 return True
             return (area_match_corroborated(
                         name, event_name,
                         shared_slot=slots_agree(crawl_event_slots,
-                                                event_slots.get(event_id, ())))
+                                                index.slots.get(event_id, ())))
                     or _event_has_earlier_source_from(event_id, website_id, ce_id))
 
         if dateless:
@@ -9493,14 +10157,14 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             # names, no coordinate-less website fallback, no creation.
             matched_event_id = _match_dateless_crawl_event(
                 name, location_id, lat, lng, location_name,
-                existing_events_by_location_id, existing_events_by_coords,
-                existing_events_by_location, website_id, existing_events_by_website,
+                index.by_location_id, index.by_coords,
+                index.by_location_name, website_id, index.by_website,
             )
             if matched_event_id is not None and (_dismissed_home(matched_event_id)
                                                  or _same_capture(matched_event_id)):
                 matched_event_id = None
             if matched_event_id is None:
-                continue
+                return
 
         def _undismissed(matcher, candidates, **kwargs):
             # Run a tier, and if its winner is vetoed by a dismissed pair (see
@@ -9522,9 +10186,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # Allow no-date-overlap match here only: same venue + exact name is a
         # strong-enough signal to merge a recurring event whose old occurrences
         # have lapsed before the new crawl extracted fresh dates.
-        if matched_event_id is None and location_id is not None and location_id in existing_events_by_location_id:
+        if matched_event_id is None and location_id is not None and location_id in index.by_location_id:
             matched_event_id = _undismissed(
-                find_best_match, existing_events_by_location_id[location_id],
+                find_best_match, index.by_location_id[location_id],
                 allow_no_date_overlap=True,
             )
 
@@ -9542,20 +10206,20 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # their own row 18002 at the plaza entrance 683. Only an exact-name,
         # visible related match replaces a partial one.
         partial_location_match = (
-            matched_event_id is not None and matched_event_id not in suppressed_event_ids
-            and normalize_name_for_dedup(_receiving_event_name(matched_event_id)) != norm_name)
+            matched_event_id is not None and matched_event_id not in index.suppressed
+            and normalize_name_for_dedup(index.name_of(matched_event_id)) != norm_name)
         if location_id is not None and (matched_event_id is None
-                                        or matched_event_id in suppressed_event_ids
+                                        or matched_event_id in index.suppressed
                                         or partial_location_match):
             related_candidates = [
                 existing
                 for related_id in sorted(location_containment.related(location_id))
-                for existing in existing_events_by_location_id.get(related_id, ())
+                for existing in index.by_location_id.get(related_id, ())
             ]
             related_location_of = {
                 existing['id']: related_id
                 for related_id in location_containment.related(location_id)
-                for existing in existing_events_by_location_id.get(related_id, ())
+                for existing in index.by_location_id.get(related_id, ())
             }
 
             area_vetoes = {}
@@ -9583,21 +10247,21 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 related_match = _undismissed(_related_match, related_candidates)
                 if partial_location_match:
                     if (related_match is not None
-                            and related_match not in suppressed_event_ids
-                            and normalize_name_for_dedup(_receiving_event_name(related_match))
+                            and related_match not in index.suppressed
+                            and normalize_name_for_dedup(index.name_of(related_match))
                             == norm_name):
                         print(f"  Exact-over-partial: source {ce_id} ({name}) takes "
                               f"{related_match} over {matched_event_id} one grain away")
                         matched_event_id = related_match
                 elif related_match is not None and (matched_event_id is None
-                                                    or related_match not in suppressed_event_ids):
+                                                    or related_match not in index.suppressed):
                     matched_event_id = related_match
 
         # Fallback: match by coordinates if no location_id match found
         if matched_event_id is None and lat is not None and lng is not None:
             key = _coord_key(lat, lng)
-            if key in existing_events_by_coords:
-                matched_event_id = _undismissed(find_best_match, existing_events_by_coords[key])
+            if key in index.by_coords:
+                matched_event_id = _undismissed(find_best_match, index.by_coords[key])
 
         # Second fallback: match by location_name if still no match found.
         # Pass require_location_id_match=True so that brand-name location_names
@@ -9607,9 +10271,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             loc_key = normalize_name_for_dedup(location_name)
             if loc_key and len(loc_key) >= 3:
                 # Try exact normalized match first
-                if loc_key in existing_events_by_location:
+                if loc_key in index.by_location_name:
                     matched_event_id = _undismissed(
-                        find_best_match, existing_events_by_location[loc_key],
+                        find_best_match, index.by_location_name[loc_key],
                         require_location_id_match=True,
                     )
                 # If no exact match, try prefix containment (catches AI-added suffixes
@@ -9617,7 +10281,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 # Require the shorter key to be ≥20 chars to avoid false matches on
                 # generic short names.
                 if matched_event_id is None and len(loc_key) >= 20:
-                    for existing_loc_key, candidates in existing_events_by_location.items():
+                    for existing_loc_key, candidates in index.by_location_name.items():
                         if len(existing_loc_key) >= 20 and (
                             loc_key.startswith(existing_loc_key) or existing_loc_key.startswith(loc_key)
                         ):
@@ -9637,11 +10301,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # NYPL has 90+ branches; "Library A" event must NOT match "Library B" event):
         # only allow this fallback when at least one side lacks a specific location
         # signal, OR when the location_names are similar.
-        if matched_event_id is None and website_id in existing_events_by_website:
+        if matched_event_id is None and website_id in index.by_website:
             crawl_loc_norm = normalize_name_for_dedup(location_name) if location_name else ''
-            generic_locs = {'', 'online', 'virtual', 'zoom', 'tba', 'tbd', 'in person',
-                            'various', 'multiple locations', 'not specified', 'na', 'n a'}
-            crawl_loc_is_generic = (not crawl_loc_norm) or (crawl_loc_norm in generic_locs)
+            crawl_loc_is_generic = (not crawl_loc_norm) or (crawl_loc_norm in _GENERIC_LOCATION_LABELS)
 
             def _safe_website_match(candidates):
                 # Same suppression rule as find_best_match: a hidden dedupe
@@ -9660,13 +10322,13 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     # occurrence slot (see find_best_match) to merge here too.
                     if (strict_match
                             and normalize_name_for_dedup(existing['name']) != norm_name
-                            and not (crawl_event_slots & event_slots.get(existing['id'], set()))):
+                            and not (crawl_event_slots & index.slots.get(existing['id'], set()))):
                         continue
                     if (normalize_name_for_dedup(existing['name']) != norm_name
-                            and _sibling_veto(existing)):
+                            and (_sibling_veto(existing) or _weak_match_veto(existing))):
                         continue  # umbrella vs sub-event — see _sibling_listing_veto
                     existing_loc_norm = normalize_name_for_dedup(existing.get('location_name') or '') if existing.get('location_name') else ''
-                    existing_loc_is_generic = (not existing_loc_norm) or (existing_loc_norm in generic_locs)
+                    existing_loc_is_generic = (not existing_loc_norm) or (existing_loc_norm in _GENERIC_LOCATION_LABELS)
                     # Allow merge only if either side is generic, or location_names match
                     if crawl_loc_is_generic or existing_loc_is_generic or crawl_loc_norm == existing_loc_norm:
                         if not existing.get('suppressed'):
@@ -9681,7 +10343,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                         return candidate_id
                 return None
             matched_event_id = _undismissed(
-                _safe_website_match, existing_events_by_website[website_id])
+                _safe_website_match, index.by_website[website_id])
 
         # Global cross-location guard: never merge a crawl_event into an event at a
         # DIFFERENT known location. Same-name events at distinct venues (library
@@ -9696,11 +10358,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # still reach it, or it spawns a campus-level duplicate.
         current_loc_id = None
         if matched_event_id is not None and location_id is not None:
-            cursor.execute("SELECT location_id FROM events WHERE id = %s", (matched_event_id,))
-            _m = cursor.fetchone()
-            current_loc_id = _m[0] if _m else None
-            if (_m and _m[0] is not None
-                    and not same_place(_m[0], location_id, location_containment)
+            current_loc_id = index.location_of(matched_event_id)
+            if (current_loc_id is not None
+                    and not same_place(current_loc_id, location_id, location_containment)
                     and not (reviewed_bridge and matched_event_id == reviewed_match_id)):
                 matched_event_id = None
                 # The reviewed decision no longer owns the eventual match.
@@ -9717,8 +10377,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         if matched_event_id is None and not dateless:
             matched_event_id = _match_by_url_identity(
                 name, url, website_id, location_id, crawl_event_slots,
-                existing_events_by_url, url_key_name_counts, listing_url_keys,
-                location_coords, count_free_name_counts=url_count_free_counts,
+                index.by_url, index.url_name_counts, listing_url_keys,
+                location_coords, count_free_name_counts=index.url_count_free_counts,
             )
             if matched_event_id is not None and (
                     _dismissed_home(matched_event_id) or _same_capture(matched_event_id)
@@ -9730,46 +10390,46 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if matched_event_id is None:
                 held_id = _match_by_publisher_held_url(
                     name, url, website_id, location_id, crawl_event_slots,
-                    events_by_url_key_any, listing_url_keys, location_coords,
+                    index.by_url_any, listing_url_keys, location_coords,
                     _publisher_titles,
                 )
                 if held_id is not None and not (_dismissed_home(held_id)
                                                 or _same_capture(held_id)
                                                 or _grouped_slot(held_id)):
                     matched_event_id = held_id
-                    publisher_page_matches += 1
+                    stats['publisher_page_matches'] += 1
                     print(f"  Publisher-page match: source {ce_id} ({name}) joins {held_id} "
-                          f"({_receiving_event_name(held_id)}), which holds its page")
+                          f"({index.name_of(held_id)}), which holds its page")
             # Same URL, but the listing lost its venue (organizer fallback),
             # its time, or was retitled: see _match_by_url_identity_relaxed.
             if matched_event_id is None:
                 relaxed_id = _match_by_url_identity_relaxed(
                     name, url, website_id, location_id, crawl_event_slots,
-                    existing_events_by_url, url_key_name_counts, listing_url_keys,
+                    index.by_url, index.url_name_counts, listing_url_keys,
                     location_coords, incoming_is_fallback=incoming_is_fallback,
                     capture_names={entry[2] for entry in
-                                   capture_listings.get(crawl_result_id, ())},
-                    count_free_name_counts=url_count_free_counts,
+                                   captures.listings.get(crawl_result_id, ())},
+                    count_free_name_counts=index.url_count_free_counts,
                 )
                 if relaxed_id is not None and not (_dismissed_home(relaxed_id)
                                                    or _same_capture(relaxed_id)
                                                    or _grouped_slot(relaxed_id)):
                     matched_event_id = relaxed_id
                     url_relaxed_match = True
-                    url_relaxed_matches += 1
+                    stats['url_relaxed_matches'] += 1
             # The publisher moved its own event to another of its linked
             # venues under the same record id (BL72 (a)); the re-pin below
             # follows the source.
             if matched_event_id is None:
                 moved = _match_url_venue_move(
                     name, url, website_id, location_id, crawl_event_dates,
-                    existing_events_by_url, url_key_name_counts, listing_url_keys,
+                    index.by_url, index.url_name_counts, listing_url_keys,
                     location_coords, website_location_ids.get(website_id, ()),
                     location_containment,
                     capture_names={entry[2] for entry in
-                                   capture_listings.get(crawl_result_id, ())},
-                    capture_key_venues=capture_url_venues.get(crawl_result_id),
-                    event_url_keys=merge_event_url_keys,
+                                   captures.listings.get(crawl_result_id, ())},
+                    capture_key_venues=captures.url_venues.get(crawl_result_id),
+                    event_url_keys=index.url_keys,
                     dismissed_neighbors=dismissed_neighbors,
                     incoming_is_fallback=incoming_is_fallback,
                     is_archived=_event_is_archived,
@@ -9783,19 +10443,17 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if matched_event_id is None:
                 area_id = _match_by_page_in_area(
                     name, url, website_id, location_id, crawl_event_slots,
-                    existing_events_by_url, listing_url_keys, location_containment)
+                    index.by_url, listing_url_keys, location_containment)
                 if area_id is not None and not (_dismissed_home(area_id)
                                                 or _same_capture(area_id)
                                                 or _grouped_slot(area_id)):
                     matched_event_id = area_id
                     area_page_match = True
-                    area_page_matches += 1
+                    stats['area_page_matches'] += 1
                     print(f"  Area-page match: source {ce_id} ({name}, l{location_id}) "
                           f"-> {area_id} (w{website_id}, {ce_url_key})")
             if matched_event_id is not None and location_id is not None:
-                cursor.execute("SELECT location_id FROM events WHERE id = %s", (matched_event_id,))
-                _m = cursor.fetchone()
-                current_loc_id = _m[0] if _m else None
+                current_loc_id = index.location_of(matched_event_id)
 
         # Suppressed URL-twin handoff: a match that landed on a hidden dedupe
         # loser moves to the visible event holding the same event URL (see
@@ -9809,11 +10467,11 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         vetoed_hidden_homes = ()
         if (matched_event_id is not None and not dateless
                 and matched_event_id != reviewed_match_id
-                and matched_event_id in suppressed_event_ids):
+                and matched_event_id in index.suppressed):
             twin_id = _visible_url_twin(
                 matched_event_id, name, url, website_id, ce_id, _dates_overlap,
-                existing_events_by_url, url_key_name_counts, listing_url_keys,
-                crawl_result_roster, url_twin_dismissed_pairs,
+                index.by_url, index.url_name_counts, listing_url_keys,
+                crawl_result_roster, dismissed_pairs,
                 url_twin_redirect_survivors, url_twin_reviewed_owners,
             )
             if twin_id is not None:
@@ -9825,11 +10483,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                       f"{twin_id}: source {ce_id} ({name})")
                 matched_event_id = twin_id
                 suppressed_handoff = True
-                current_loc_id = None
-                if location_id is not None:
-                    cursor.execute("SELECT location_id FROM events WHERE id = %s", (matched_event_id,))
-                    _m = cursor.fetchone()
-                    current_loc_id = _m[0] if _m else None
+                current_loc_id = (index.location_of(matched_event_id)
+                                  if location_id is not None else None)
 
         # Redirected-duplicate routing (BL14): a match still sitting on a
         # hidden dedupe loser follows its `event_merge_redirects` decision to
@@ -9839,48 +10494,37 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         redirect_handoff = False
         if (matched_event_id is not None
                 and matched_event_id != reviewed_match_id
-                and matched_event_id in suppressed_event_ids
+                and matched_event_id in index.suppressed
                 and matched_event_id in url_twin_redirect_survivors):
 
-            def _survivor_state(survivor_id):
-                if survivor_id not in redirect_survivor_states:
-                    cursor.execute("SELECT suppressed, archived, location_id, name "
-                                   "FROM events WHERE id = %s", (survivor_id,))
-                    row = cursor.fetchone()
-                    redirect_survivor_states[survivor_id] = None if not row else {
-                        'suppressed': bool(row[0]), 'archived': bool(row[1]),
-                        'location_id': row[2], 'name': row[3],
-                        'in_window': survivor_id in event_ids_with_future}
-                return redirect_survivor_states[survivor_id]
-
             survivor_id = redirect_route_target(
-                matched_event_id, url_twin_redirect_survivors, _survivor_state,
-                url_twin_dismissed_pairs, url_twin_reviewed_owners, location_id,
+                matched_event_id, url_twin_redirect_survivors, _redirect_state,
+                dismissed_pairs, url_twin_reviewed_owners, location_id,
                 lambda a, b: same_place(a, b, location_containment),
                 dateless=dateless, dates_overlap=_dates_overlap,
                 website_id=website_id, name=name, location_bridges=redirect_bridges,
                 incoming_generic=location_id in generic_location_ids)
             if survivor_id is not None and (
-                    (_survivor_state(survivor_id) or {}).get('archived')
-                    and not (_survivor_state(survivor_id).get('in_window')
+                    (_redirect_state(survivor_id) or {}).get('archived')
+                    and not (_redirect_state(survivor_id).get('in_window')
                              and _dates_overlap(survivor_id))):
                 print(f"  REDIRECT-EXACT-TITLE: source {ce_id} ({name}) follows "
                       f"{matched_event_id} -> archived survivor {survivor_id} "
                       "(same title, no overlapping date; BL94)")
             if survivor_id is not None and redirect_program_mismatch(
-                    name, _receiving_event_name(matched_event_id),
-                    _receiving_event_name(survivor_id)):
+                    name, index.name_of(matched_event_id),
+                    index.name_of(survivor_id)):
                 # Another program of the hidden row's ensemble/series (BL88):
                 # neither the survivor nor the hidden row is this listing.
                 print(f"  Redirect program veto: source {ce_id} ({name}) does not follow "
                       f"{matched_event_id} -> {survivor_id} "
-                      f"({_receiving_event_name(survivor_id)})")
-                redirect_program_skips += 1
+                      f"({index.name_of(survivor_id)})")
+                stats['redirect_program_skips'] += 1
                 survivor_id = None
                 matched_event_id = None
             if (survivor_id is not None
                     and not _program_veto({'id': survivor_id,
-                                           'name': _receiving_event_name(survivor_id)})):
+                                           'name': index.name_of(survivor_id)})):
                 vetoed = _dismissed_home(survivor_id) or _dismissed_url_owner(survivor_id)
                 if vetoed:
                     vetoed_hidden_homes = vetoed
@@ -9888,20 +10532,20 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             redirect_decline = None
             if (survivor_id is not None
                     and not _program_veto({'id': survivor_id,
-                                           'name': _receiving_event_name(survivor_id)})):
+                                           'name': index.name_of(survivor_id)})):
                 # 2026-11-08: the same-capture veto does not bind a listing the
                 # survivor already runs slot for slot (see
                 # redirect_survivor_covers); otherwise it stands and the hidden
                 # duplicate is released below instead of keeping the source.
                 if (redirect_survivor_covers(crawl_event_slots,
-                                             event_slots.get(survivor_id, ()))
+                                             index.slots.get(survivor_id, ()))
                         and redirect_cover_is_own_program(
-                            name, _receiving_event_name(survivor_id), crawl_event_slots)):
+                            name, index.name_of(survivor_id), crawl_event_slots)):
                     capture_conflict = None
                 else:
                     capture_conflict = _same_capture(survivor_id)
                 if capture_conflict:
-                    survivor_state = _survivor_state(survivor_id) or {}
+                    survivor_state = _redirect_state(survivor_id) or {}
                     redirect_decline = (None if survivor_state.get('suppressed')
                                         else 'same_capture')
                 else:
@@ -9909,13 +10553,9 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                           f"{survivor_id}: source {ce_id} ({name})")
                     matched_event_id = survivor_id
                     redirect_handoff = True
-                    redirect_routes += 1
-                    current_loc_id = None
-                    if location_id is not None:
-                        cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                                       (matched_event_id,))
-                        _m = cursor.fetchone()
-                        current_loc_id = _m[0] if _m else None
+                    stats['redirect_routes'] += 1
+                    current_loc_id = (index.location_of(matched_event_id)
+                                      if location_id is not None else None)
             if (matched_event_id is not None and not redirect_handoff
                     and release_redirect_loser(
                         redirect_decline, dateless=dateless,
@@ -9924,7 +10564,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 print(f"  REDIRECT-LOSER-RELEASED e{matched_event_id}: source {ce_id} "
                       f"({name}) is not survivor {survivor_id} (same-capture veto, survivor "
                       "lacks its slots); matched as if the hidden row were absent")
-                redirect_loser_releases += 1
+                stats['redirect_loser_releases'] += 1
                 matched_event_id = None
                 current_loc_id = None
 
@@ -9936,26 +10576,26 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         title_holder_sessions = {}  # other holder -> its share of the source's dates
         if (matched_event_id is not None and not dateless
                 and location_id is not None
-                and matched_event_id in suppressed_event_ids
+                and matched_event_id in index.suppressed
                 and matched_event_id != reviewed_match_id
                 and matched_event_id not in url_twin_redirect_survivors
                 and matched_event_id not in url_twin_reviewed_owners
                 and not suppressed_handoff and not redirect_handoff):
             hidden_id = matched_event_id
-            pool = [e['id'] for e in existing_events_by_location_id.get(location_id, ())
+            pool = [e['id'] for e in index.by_location_id.get(location_id, ())
                     if not e.get('suppressed') and e['id'] != hidden_id
                     and (min(e['id'], hidden_id), max(e['id'], hidden_id))
-                    not in url_twin_dismissed_pairs]
+                    not in dismissed_pairs]
             if pool:
                 names_by_event = _title_holder_names(pool)
                 holders = [eid for eid in pool if norm_name in names_by_event.get(eid, ())
-                           and not _level_markers_differ(name, _receiving_event_name(eid))
+                           and not _level_markers_differ(name, index.name_of(eid))
                            and not _event_is_archived(eid)]
                 verdict, target = title_holder_route(
-                    crawl_event_dates, holders, lambda eid: event_dates.get(eid, set()),
+                    crawl_event_dates, holders, lambda eid: index.dates.get(eid, set()),
                     incoming_slots={(d, _standardize_time(t) or '')
                                     for d, t in crawl_event_slots},
-                    holder_slots=lambda eid: event_slots.get(eid, set()))
+                    holder_slots=lambda eid: index.slots.get(eid, set()))
                 if verdict == 'route':
                     # The holder with most of the dates takes the source; the
                     # others take their dates (and a source row) below.
@@ -9963,7 +10603,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     # The holders are usually each other's dismissed partners
                     # (Fri 210496 / Sat 276875, 48819): a verdict naming only
                     # another holder is the split itself, not a veto.
-                    if any(_program_veto({'id': eid, 'name': _receiving_event_name(eid)})
+                    if any(_program_veto({'id': eid, 'name': index.name_of(eid)})
                            or set(_dismissed_home(eid) or ()) - set(target)
                            or _same_capture(eid) for eid in target):
                         verdict = None
@@ -9982,16 +10622,13 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                                           for d in target[eid]}]
                     matched_event_id = main
                     title_holder_handoff = True
-                    title_holder_routes += 1
-                    cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                                   (matched_event_id,))
-                    _m = cursor.fetchone()
-                    current_loc_id = _m[0] if _m else None
+                    stats['title_holder_routes'] += 1
+                    current_loc_id = index.location_of(matched_event_id)
                 elif verdict in ('split', 'single'):
                     holder_ids = target if verdict == 'split' else [target]
                     weekday_split_report.append((hidden_id, ce_id, holder_ids))
                     label = 'WEEKDAY-SPLIT' if verdict == 'split' else 'TITLE-HOLDER'
-                    print(f"  {label} e{hidden_id} \"{_receiving_event_name(hidden_id)}\" "
+                    print(f"  {label} e{hidden_id} \"{index.name_of(hidden_id)}\" "
                           f"(suppressed, no redirect) took ce{ce_id}; visible holder(s) of "
                           f"this title: {['e%d' % t for t in holder_ids]} "
                           "(review: redirect or un-suppress)")
@@ -10016,7 +10653,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # survivor is dismissed against this listing's home goes to that home
         # (only that verdict counts; the hidden row keeps it otherwise).
         hidden_vetoed = (bool(vetoed_hidden_homes)
-                         and matched_event_id in suppressed_event_ids
+                         and matched_event_id in index.suppressed
                          and not suppressed_handoff and not redirect_handoff)
         if (matched_event_id is None or hidden_vetoed) and not dateless:
             homes = ({h for verdict in dismissed_home_verdicts.values()
@@ -10024,8 +10661,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                      else set(vetoed_hidden_homes))
             if len(homes) == 1:
                 home_id = homes.pop()
-                if home_id in event_ids_with_future:
-                    home_ok = (home_id not in suppressed_event_ids
+                if home_id in index.in_window:
+                    home_ok = (home_id not in index.suppressed
                                and _dates_overlap(home_id))
                 else:
                     home_ok = _dormant_dismissed_home_ok(cursor, home_id, location_id)
@@ -10036,19 +10673,15 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 # listing's home and veto the page's owner.
                 if (home_ok
                         and not _program_veto({'id': home_id,
-                                               'name': _receiving_event_name(home_id)})
+                                               'name': index.name_of(home_id)})
                         and (home_id in url_owner_homes or not _dismissed_home(home_id))
                         and not _same_capture(home_id)):
                     print(f"  Dismissed-pair handoff: source {ce_id} ({name}) -> {home_id}")
                     matched_event_id = home_id
                     dismissed_home_handoff = True
-                    dismissed_home_handoffs += 1
-                    current_loc_id = None
-                    if location_id is not None:
-                        cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                                       (matched_event_id,))
-                        _m = cursor.fetchone()
-                        current_loc_id = _m[0] if _m else None
+                    stats['dismissed_home_handoffs'] += 1
+                    current_loc_id = (index.location_of(matched_event_id)
+                                      if location_id is not None else None)
 
         # Reviewed-title redirect fallback (see reviewed_title_redirect_target):
         # about to create an event for a title a dedupe decision already merged
@@ -10057,43 +10690,28 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         if (matched_event_id is None and not dateless and redirect_title_index
                 and location_id is not None and website_id is not None):
 
-            def _title_state(event_id):
-                if event_id not in redirect_survivor_states:
-                    cursor.execute("SELECT suppressed, archived, location_id, name "
-                                   "FROM events WHERE id = %s", (event_id,))
-                    row = cursor.fetchone()
-                    redirect_survivor_states[event_id] = None if not row else {
-                        'suppressed': bool(row[0]), 'archived': bool(row[1]),
-                        'location_id': row[2], 'name': row[3],
-                        'in_window': event_id in event_ids_with_future}
-                return redirect_survivor_states[event_id]
-
             title_target = reviewed_title_redirect_target(
                 website_id, name, location_id, crawl_event_slots, redirect_title_index,
                 lambda dup: redirect_route_target(
-                    dup, url_twin_redirect_survivors, _title_state,
-                    url_twin_dismissed_pairs, url_twin_reviewed_owners, location_id,
+                    dup, url_twin_redirect_survivors, _redirect_state,
+                    dismissed_pairs, url_twin_reviewed_owners, location_id,
                     lambda a, b: same_place(a, b, location_containment),
                     dates_overlap=_dates_overlap, website_id=website_id, name=name,
                     location_bridges=redirect_bridges),
-                lambda dup: (dup in suppressed_event_ids
-                             or bool((_title_state(dup) or {}).get('suppressed'))),
-                lambda eid: event_slots.get(eid, ()))
+                lambda dup: (dup in index.suppressed
+                             or bool((_redirect_state(dup) or {}).get('suppressed'))),
+                lambda eid: index.slots.get(eid, ()))
             if (title_target is not None
                     and not _program_veto({'id': title_target,
-                                           'name': _receiving_event_name(title_target)})
+                                           'name': index.name_of(title_target)})
                     and not _dismissed_home(title_target)
                     and not _dismissed_url_owner(title_target)):
                 print(f"  REDIRECT-TITLE-FALLBACK: source {ce_id} ({name}) -> survivor "
                       f"{title_target} (reviewed title of a merged-away duplicate)")
                 matched_event_id = title_target
                 redirect_handoff = True
-                redirect_title_routes += 1
-                current_loc_id = None
-                cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                               (matched_event_id,))
-                _m = cursor.fetchone()
-                current_loc_id = _m[0] if _m else None
+                stats['redirect_title_routes'] += 1
+                current_loc_id = index.location_of(matched_event_id)
 
         # A dateless crawl_event that HAD a match and lost it to the cross-location
         # guard above must not fall through to the create-new branch: it carries no
@@ -10104,7 +10722,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # guard-rejected case so the rule "a dateless listing never creates an event"
         # holds on every path.
         if dateless and matched_event_id is None:
-            continue
+            return
 
         # BL52: sessions of a fused source whose permalink a dismissed partner
         # of the winner owns go to that partner (see route_dismissed_sessions).
@@ -10115,7 +10733,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 and matched_event_id != reviewed_match_id
                 and dismissed_neighbors.get(matched_event_id)):
             url_dates = source_url_sessions(
-                raw_data_by_ce.get(ce_id),
+                captures.raw_data.get(ce_id),
                 lambda key: (website_id, key) in listing_url_keys)
             moved = {}
             slot_moved = {}
@@ -10148,7 +10766,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                         matched_event_id, url_dates, owners, owner_dates)
                     if spared_homes:
                         url_slots = source_url_slots(
-                            raw_data_by_ce.get(ce_id),
+                            captures.raw_data.get(ce_id),
                             lambda key: (website_id, key) in listing_url_keys)
                         slot_moved = route_sessions_by_slot(matched_event_id, url_slots, owners)
             for occ in valid_occurrences:
@@ -10172,12 +10790,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     # Like the dismissed-pair handoff: the repair placed this
                     # home's venue, so the source does not re-pin it.
                     dismissed_home_handoff = True
-                    current_loc_id = None
-                    if location_id is not None:
-                        cursor.execute("SELECT location_id FROM events WHERE id = %s",
-                                       (matched_event_id,))
-                        _m = cursor.fetchone()
-                        current_loc_id = _m[0] if _m else None
+                    current_loc_id = (index.location_of(matched_event_id)
+                                      if location_id is not None else None)
                 # A page whose every session went elsewhere is a partner's
                 # page; an undated one is when a partner holds it and the
                 # final home does not.
@@ -10194,27 +10808,14 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 valid_occurrences = kept
             for home_id, home_occurrences in session_homes.items():
                 home_occurrences = _apply_single_occasion_guard(
-                    _receiving_event_name(home_id), name, home_occurrences,
-                    event_dates.get(home_id, set()), event_id=home_id)
+                    index.name_of(home_id), name, home_occurrences,
+                    index.dates.get(home_id, set()), event_id=home_id)
                 if home_occurrences:
                     cursor.execute(
                         "UPDATE events SET archived = FALSE WHERE id = %s AND archived = TRUE",
                         (home_id,))
-                overnight_rows = _merge_occurrences_into_event(
-                    cursor, home_id, home_occurrences, crawl_event_id=ce_id)
-                if overnight_rows is not None:
-                    _refresh_occurrence_indexes(
-                        home_id, overnight_rows, event_dates, event_date_ranges,
-                        event_slots, current_date, future_limit_date)
-                cursor.execute(
-                    "INSERT IGNORE INTO event_sources (event_id, crawl_event_id, is_primary) "
-                    "VALUES (%s, %s, FALSE)", (home_id, ce_id))
-                capture_claims.setdefault((crawl_result_id, home_id), []).append(
-                    (ce_id, name, ce_url_key))
-                program_profile_cache.pop(home_id, None)
-                if home_id in delivery_cache:
-                    delivery_cache[home_id].add(incoming_delivery)
-                dismissed_session_routes += 1
+                _give_dates(home_id, home_occurrences)
+                stats['dismissed_session_routes'] += 1
                 print(f"  Dismissed-pair session routing: source {ce_id} ({name}) -> "
                       f"{home_id} ({len(home_occurrences)} date(s)); rest -> {matched_event_id}")
             if withheld_url_keys and normalize_url_for_identity(url) in withheld_url_keys:
@@ -10222,28 +10823,13 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
 
         # BL88: the other weekday series' share of a title-holder handoff.
         for home_id, home_occurrences in title_holder_sessions.items():
-            overnight_rows = _merge_occurrences_into_event(
-                cursor, home_id, home_occurrences, crawl_event_id=ce_id)
-            if overnight_rows is not None:
-                _refresh_occurrence_indexes(
-                    home_id, overnight_rows, event_dates, event_date_ranges,
-                    event_slots, current_date, future_limit_date)
-            cursor.execute(
-                "INSERT IGNORE INTO event_sources (event_id, crawl_event_id, is_primary) "
-                "VALUES (%s, %s, FALSE)", (home_id, ce_id))
-            capture_claims.setdefault((crawl_result_id, home_id), []).append(
-                (ce_id, name, ce_url_key))
-            program_profile_cache.pop(home_id, None)
-            if home_id in delivery_cache:
-                delivery_cache[home_id].add(incoming_delivery)
-            if home_id in title_holder_names:
-                title_holder_names[home_id].add(norm_name)
+            _give_dates(home_id, home_occurrences)
 
         area_refine_ok = True
         if (matched_event_id and current_loc_id and location_id
                 and current_loc_id != location_id):
             area_refine_ok = _area_match_ok(
-                matched_event_id, _receiving_event_name(matched_event_id), current_loc_id)
+                matched_event_id, index.name_of(matched_event_id), current_loc_id)
 
         if matched_event_id:
             # Merge with existing event
@@ -10277,8 +10863,8 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             # event must not re-acquire the parent run's span or dates on every
             # re-crawl (see filter_single_occasion_occurrences).
             merge_occurrences = _apply_single_occasion_guard(
-                _receiving_event_name(matched_event_id), name, valid_occurrences,
-                event_dates.get(matched_event_id, set()),
+                index.name_of(matched_event_id), name, valid_occurrences,
+                index.dates.get(matched_event_id, set()),
                 event_id=matched_event_id,
             )
             # A reviewed multi-venue umbrella's complete edition can arrive as
@@ -10291,90 +10877,39 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if reviewed_unmapped_schedule is None and matched_event_id in rescheduled_event_ids:
                 cursor.execute('''SELECT start_date,start_time,end_date,end_time,sort_order
                     FROM event_occurrences WHERE event_id=%s''', (matched_event_id,))
-                retained, merge_occurrences = reconcile_reschedules(
+                _, merge_occurrences = reconcile_reschedules(
                     cursor, matched_event_id, ce_id, cursor.fetchall(), merge_occurrences)
-                # A removed date must not keep steering overlap matching for
-                # the remainder of this merge pass.
-                represented = [o for o in retained + list(merge_occurrences)
-                               if (o[0] and current_date <= o[0] <= future_limit_date)
-                               or (o[2] and o[2] >= current_date)]
-                event_dates[matched_event_id] = {str(o[0]) for o in represented if o[0]}
-                event_date_ranges[matched_event_id] = [
-                    (o[0], o[2]) for o in represented if o[0] and o[2]]
-                # URL candidates hold references to this same set.
-                slots = event_slots.setdefault(matched_event_id, set())
-                slots.clear()
-                slots.update((str(o[0]), o[1] or '') for o in represented if o[0])
-            overnight_rows = _merge_occurrences_into_event(
-                cursor, matched_event_id, merge_occurrences, crawl_event_id=ce_id,
-            )
-            if overnight_rows is not None:
-                _refresh_occurrence_indexes(
-                    matched_event_id, overnight_rows, event_dates, event_date_ranges,
-                    event_slots, current_date, future_limit_date)
+            # Later captures of this merge must see the dates this one added
+            # or removed, or they fork the event (audit 2026-12-23, DATA-3).
+            had_live_dates = bool(index.slots.get(matched_event_id))
+            index.refresh_occurrences(matched_event_id, _merge_occurrences_into_event(
+                cursor, matched_event_id, merge_occurrences, crawl_event_id=ce_id), capture=crawl_result_id)
 
-            # Add URL if not already present.
-            # Promote event-specific URLs over website listing URLs: if the new URL
-            # is NOT one of the website's listing URLs but the event currently
-            # has listing URLs, replace them with the more specific detail URL.
+            # Add the listing's URL. The newest link becomes the primary one,
+            # except that a guide's page never displaces the page of the event's
+            # own site or its venue's site (DATA-7).
+            stored_url, removed_urls = False, []
             if url and canonical_url_identity.canonical_url_allowed(
                     cursor, matched_event_id, url[:2000], index=url_exclusions):
-                trimmed_url = url[:2000]
-                cursor.execute(
-                    "SELECT id FROM event_urls WHERE event_id = %s AND url = %s LIMIT 1",
-                    (matched_event_id, trimmed_url)
-                )
-                already_present = cursor.fetchone()
+                site_rank = _site_link_rank(
+                    (website_id == index.website_ids.get(matched_event_id)
+                     and website_id not in aggregator_ids),
+                    (current_loc_id or location_id) in website_location_ids.get(website_id, ()))
 
-                source_urls = source_url_listing_set(cursor, source_url_lookup_cache, website_id)
-                new_is_listing = url.rstrip('/') in source_urls
+                def _owners_link_stays(incumbent):
+                    if site_rank == 3:
+                        return False
+                    rank, sites = _primary_link_rank(cursor, matched_event_id, incumbent)
+                    return rank > 0 and rank >= site_rank and website_id not in sites
 
-                if not new_is_listing:
-                    # Find existing listing URLs on this event to demote/remove
-                    cursor.execute(
-                        "SELECT id, url FROM event_urls WHERE event_id = %s",
-                        (matched_event_id,)
-                    )
-                    listing_ids = [row[0] for row in cursor.fetchall() if row[1].rstrip('/') in source_urls]
-                    if listing_ids:
-                        placeholders = ','.join(['%s'] * len(listing_ids))
-                        cursor.execute(
-                            f"DELETE FROM event_urls WHERE id IN ({placeholders})",
-                            listing_ids
-                        )
-
-                    if already_present:
-                        # Promote existing matching URL to sort_order=0
-                        _demote_other_primary_urls(
-                            cursor, matched_event_id, keep_id=already_present[0]
-                        )
-                        cursor.execute(
-                            "UPDATE event_urls SET sort_order = 0 WHERE id = %s",
-                            (already_present[0],)
-                        )
-                    else:
-                        # Only one row may hold sort_order=0 — the exporter breaks
-                        # ties arbitrarily, so demote any incumbent primary first.
-                        _demote_other_primary_urls(cursor, matched_event_id)
-                        cursor.execute(
-                            "INSERT INTO event_urls (event_id, url, sort_order) VALUES (%s, %s, 0)",
-                            (matched_event_id, trimmed_url)
-                        )
-                elif not already_present:
-                    # New URL is a listing page — only insert if no other URL exists yet
-                    cursor.execute(
-                        "SELECT 1 FROM event_urls WHERE event_id = %s LIMIT 1",
-                        (matched_event_id,)
-                    )
-                    if not cursor.fetchone():
-                        cursor.execute(
-                            "INSERT INTO event_urls (event_id, url, sort_order) VALUES (%s, %s, 99)",
-                            (matched_event_id, trimmed_url)
-                        )
+                stored_url, removed_urls = _store_event_url(
+                    cursor, matched_event_id, url[:2000],
+                    source_url_listing_set(cursor, source_url_lookup_cache, website_id),
+                    keeps_primary=_owners_link_stays)
 
             _merge_grouped_event_urls(
                 cursor, matched_event_id,
-                _without_url_keys(raw_data_by_ce.get(ce_id), withheld_url_keys),
+                _without_url_keys(captures.raw_data.get(ce_id), withheld_url_keys),
                 source_url_listing_set(cursor, source_url_lookup_cache, website_id),
                 url_exclusions=url_exclusions)
 
@@ -10410,15 +10945,14 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     effective_location_id = location_id
                     if (url_venue_move and url_venue_move[0] == matched_event_id
                             and url_venue_move[1] == current_location_id):
-                        url_venue_moves += 1
+                        stats['url_venue_moves'] += 1
                         print(f"  URL-VENUE-MOVE e{matched_event_id} l{current_location_id}"
                               f"→l{location_id} (w{website_id}, {url_venue_move[3]})")
-                        # Later sources of this merge see the event at its new venue.
-                        for entry in existing_events_by_url.get((website_id, url_venue_move[3]), ()):
-                            if entry['id'] == matched_event_id:
-                                entry['location_id'] = location_id
+                        index.move_event(matched_event_id, location_id,
+                                         page=(website_id, url_venue_move[3]))
                     else:
                         url_venue_move = None
+                        index.move_event(matched_event_id, location_id)
                 else:
                     url_venue_move = None
 
@@ -10431,6 +10965,12 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             current_loc = result[0] if result else None
             if result and result[1] is not None:
                 effective_location_id = result[1]
+            for removed_url in removed_urls:
+                index.release_url(matched_event_id, normalize_url_for_identity(removed_url))
+            if stored_url or not had_live_dates:
+                index.add_url(matched_event_id,
+                                 normalize_url_for_identity(url) if stored_url else '',
+                                 effective_location_id)
             # A BL72 move carries its label along: a label that is exactly the
             # old venue's canonical name described the old venue, whoever
             # wrote it, so it follows the pin. Any other label is left to the
@@ -10492,7 +11032,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                     )
                     if any(_norm_location_label(raw) == _norm_location_label(current_loc)
                            for _loc, raw in label_sources):
-                        stale_labels_followed += 1
+                        stats['stale_labels_followed'] += 1
                         print(f"  LOCNAME-FOLLOWS-PIN e{matched_event_id} "
                               f"l{effective_location_id} '{current_loc}' → '{refreshed}' "
                               "(its sources wrote it at another venue)")
@@ -10561,7 +11101,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                                         today=current_date, edit_logger=edit_logger)
                 if not session_homes:
                     refresh_source_session_details(cursor, matched_event_id, ce_id,
-                                                   raw_data_by_ce.get(ce_id))
+                                                   captures.raw_data.get(ce_id))
             # Update tags using majority vote across crawl history. A
             # title-only crawl with no tags still runs it: its [] may be the
             # newest word on an event older crawls tagged with a venue guess.
@@ -10599,30 +11139,19 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 "INSERT IGNORE INTO event_sources (event_id, crawl_event_id, is_primary) VALUES (%s, %s, FALSE)",
                 (matched_event_id, ce_id)
             )
-            merged_count += 1
-            capture_claims.setdefault((crawl_result_id, matched_event_id), []).append(
-                (ce_id, name, ce_url_key))
-            if matched_event_id in title_holder_names:
-                title_holder_names[matched_event_id].add(norm_name)
-            if (matched_event_id, website_id) in dismissed_home_sources:
-                dismissed_home_sources[(matched_event_id, website_id)].append(
-                    (ce_url_key, norm_name, location_id, name))
-            # The merge may have changed the stored schedule. Do not retain a
-            # profile computed before those changes for later sources.
-            program_profile_cache.pop(matched_event_id, None)
-            if matched_event_id in delivery_cache:
-                delivery_cache[matched_event_id].add(incoming_delivery)
+            stats['merged'] += 1
+            _note_linked_source(matched_event_id)
             if matched_event_id in new_event_format_hints:
                 new_event_format_hints[matched_event_id].update(tags)
             # BL13 dead-keeper tripwire: a hidden row with no redirect decision
             # took this source; report_dead_keepers checks it after the loop.
-            if (matched_event_id in suppressed_event_ids
+            if (matched_event_id in index.suppressed
                     and not redirect_handoff  # a hidden survivor (redirect_route_target)
                     and matched_event_id not in url_twin_redirect_survivors
                     and matched_event_id != reviewed_match_id
                     and matched_event_id not in url_twin_reviewed_owners):
                 dead_keeper_landings.setdefault(matched_event_id, {
-                    'name': event_names_by_id.get(matched_event_id, ''), 'sources': [],
+                    'name': index.names.get(matched_event_id, ''), 'sources': [],
                 })['sources'].append((ce_id, website_id))
 
         else:
@@ -10631,34 +11160,25 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             effective_loc_name = canonical_location_label(location_name, canonical_loc_name)
             # Never create an emoji-less event: AI emoji → venue emoji → 📅.
             effective_emoji = (emoji[:10] if emoji else None) or location_emoji_by_id.get(location_id) or '📅'
+            new_event = {
+                'name': name[:500],
+                'short_name': short_name[:255] if short_name else None,
+                'description': description,
+                'emoji': effective_emoji,
+                'location_id': location_id,
+                'location_name': effective_loc_name[:255] if effective_loc_name else None,
+                'sublocation': sublocation[:255] if sublocation else None,
+                'website_id': website_id,
+            }
             cursor.execute("""
                 INSERT INTO events (name, short_name, description, emoji, location_id, location_name,
                                    sublocation, website_id)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """, (
-                name[:500],
-                short_name[:255] if short_name else None,
-                description,
-                effective_emoji,
-                location_id,
-                effective_loc_name[:255] if effective_loc_name else None,
-                sublocation[:255] if sublocation else None,
-                website_id
-            ))
+            """, tuple(new_event.values()))
             new_event_id = cursor.lastrowid
-
             # Log the insert for sync tracking
             if edit_logger:
-                edit_logger.log_insert('events', new_event_id, {
-                    'name': name[:500],
-                    'short_name': short_name[:255] if short_name else None,
-                    'description': description,
-                    'emoji': effective_emoji,
-                    'location_id': location_id,
-                    'location_name': effective_loc_name[:255] if effective_loc_name else None,
-                    'sublocation': sublocation[:255] if sublocation else None,
-                    'website_id': website_id
-                })
+                edit_logger.log_insert('events', new_event_id, new_event)
 
             # Add occurrences (times canonicalized by the write helper).
             # The single-occasion guard runs here too: shape (a) of the
@@ -10685,7 +11205,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 )
 
             _merge_grouped_event_urls(
-                cursor, new_event_id, raw_data_by_ce.get(ce_id),
+                cursor, new_event_id, captures.raw_data.get(ce_id),
                 source_url_listing_set(cursor, source_url_lookup_cache, website_id),
                 url_exclusions=url_exclusions)
 
@@ -10699,47 +11219,18 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
                 "INSERT IGNORE INTO event_sources (event_id, crawl_event_id, is_primary) VALUES (%s, %s, TRUE)",
                 (new_event_id, ce_id)
             )
-            capture_claims.setdefault((crawl_result_id, new_event_id), []).append(
+            captures.claims.setdefault((crawl_result_id, new_event_id), []).append(
                 (ce_id, name, ce_url_key))
 
-            # Add to lookup indexes for future dedup within this batch. These
-            # describe what was STORED, so they follow `created_occurrences`
-            # rather than the raw crawl set — otherwise a span the guard just
-            # dropped would still steer overlap matching for the rest of the batch.
-            event_dates[new_event_id] = {
-                str(occ[0]) for occ in created_occurrences if occ[0]}
-            event_date_ranges[new_event_id] = [
-                (occ[0], occ[2]) for occ in created_occurrences if occ[0] and occ[2]]
-            event_slots[new_event_id] = {
-                (str(occ[0]), occ[1] or '') for occ in created_occurrences if occ[0]}
-            event_names_by_id[new_event_id] = name
+            # The index describes what was STORED: `created_occurrences`, not the
+            # raw crawl set, or a span the guard just dropped would still steer
+            # overlap matching for the rest of the batch.
+            index.add_event(new_event_id, name, location_id, lat, lng, location_name, website_id,
+                            created_occurrences, url)
             if has_reschedule_notice((name or '') + ' ' + (description or '')):
                 rescheduled_event_ids.add(new_event_id)
-            _index_existing_event(
-                dedup_indexes, new_event_id, name, location_id, lat, lng, location_name, website_id)
 
-            if website_id is not None:
-                # Keep the URL index current too: within a single merge the
-                # listing crawl_event and the detail crawl_event of the SAME
-                # event arrive back to back, so without this the pair that the
-                # URL tier exists to fuse would still create two rows.
-                new_url_key = normalize_url_for_identity(url)
-                if new_url_key and event_slots[new_event_id]:
-                    merge_event_url_keys.setdefault(new_event_id, set()).add(new_url_key)
-                    index_key = (website_id, new_url_key)
-                    names_at_key = url_key_names.setdefault(index_key, set())
-                    names_at_key.add(norm_name)
-                    url_key_name_counts[index_key] = len(names_at_key)
-                    url_count_free_counts[index_key] = len(
-                        {leading_count_name_key(n)[0] or n for n in names_at_key})
-                    existing_events_by_url.setdefault(index_key, []).append({
-                        'id': new_event_id,
-                        'name': name,
-                        'location_id': location_id,
-                        'slots': event_slots[new_event_id],
-                    })
-
-            new_events_count += 1
+            stats['new_events'] += 1
             new_event_format_hints[new_event_id] = set(tags)
             delivery_cache[new_event_id] = {incoming_delivery}
 
@@ -10749,7 +11240,7 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
         # candidate: a re-listed lineup goes straight to its own row by exact
         # name while the group row still holds its slot.
         linked_event_id = matched_event_id if matched_event_id else new_event_id
-        page_holders = ({e['id'] for e in existing_events_by_url.get((website_id, ce_url_key), ())}
+        page_holders = ({e['id'] for e in index.by_url.get((website_id, ce_url_key), ())}
                         if ce_url_key and website_id is not None else set())
         for group_id in sorted(page_holders | set(grouped_slot_pages)):
             if (group_id == linked_event_id
@@ -10760,145 +11251,53 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
             if released is None:
                 continue
             kept_rows, page_gone = released
-            _refresh_occurrence_indexes(group_id, kept_rows, event_dates, event_date_ranges,
-                                        event_slots, current_date, future_limit_date)
+            index.refresh_occurrences(group_id, kept_rows)
             program_profile_cache.pop(group_id, None)
             delivery_cache.pop(group_id, None)  # the source left it: re-read
             if page_gone:
-                merge_event_url_keys.get(group_id, set()).discard(ce_url_key)
-                index_key = (website_id, ce_url_key)
-                if index_key in existing_events_by_url:
-                    existing_events_by_url[index_key] = [
-                        e for e in existing_events_by_url[index_key] if e['id'] != group_id]
-                if ce_url_key in events_by_url_key_any:
-                    events_by_url_key_any[ce_url_key] = [
-                        e for e in events_by_url_key_any[ce_url_key] if e['id'] != group_id]
-            grouped_slot_releases += 1
+                index.release_url(group_id, ce_url_key)
+            stats['grouped_slot_releases'] += 1
             print(f"  BL96 grouped-slot release: {group_id} gives up {ce_url_key}"
                   f"{'' if page_gone else ' (slots only)'} to {linked_event_id} "
                   f"(source {ce_id}, {name})")
 
-    _retry_on_deadlock(connection.commit)
-    print(f"  Added {new_events_count} new events, merged {merged_count} duplicates")
-    if redirect_routes:
-        print(f"  Redirected duplicates: {redirect_routes} source(s) routed to their survivor")
-    if redirect_title_routes:
-        print(f"  Reviewed-title redirect fallback: {redirect_title_routes} source(s) joined the "
-              "survivor of a merged-away duplicate with their exact title (REDIRECT-TITLE-FALLBACK)")
-    try:
-        dead_keepers = report_dead_keepers(cursor, dead_keeper_landings,
-                                           listing_url_keys, url_key_name_counts)
-    except mysql.connector.Error as e:
-        dead_keepers = []
-        print(f"  ⚠️ Dead-keeper check failed ({type(e).__name__}: {e}); continuing")
-    if dead_keepers:
-        print(f"  Dead-keeper tripwire: {len(dead_keepers)} hidden row(s) without a redirect "
-              "took sources an archived visible row shares (review: un-suppress or redirect)")
-    if series_member_skips[0]:
-        print(f"  Series-subtitle veto: {series_member_skips[0]} candidate(s) skipped "
-              "(titled series member vs the series / another member, BL88)")
-    if grouped_slot_skips or grouped_slot_releases:
-        print(f"  Grouped-slot veto: {grouped_slot_skips} candidate(s) skipped, "
-              f"{grouped_slot_releases} titled slot(s) released from their group row (BL96)")
-    if redirect_program_skips:
-        print(f"  Redirect program veto: {redirect_program_skips} source(s) named another "
-              "program than the redirect survivor (BL88)")
-    if redirect_loser_releases:
-        print(f"  Redirected duplicates released: {redirect_loser_releases} source(s) the "
-              "same-capture veto kept off a survivor lacking their slots no longer stay on "
-              "the hidden duplicate (REDIRECT-LOSER-RELEASED)")
-    if title_holder_routes or weekday_split_report:
-        print(f"  Title-holder handoff: {title_holder_routes} source(s) moved off hidden rows "
-              f"to the visible row(s) holding their title; {len(weekday_split_report)} "
-              "WEEKDAY-SPLIT / TITLE-HOLDER source(s) left on the hidden row for review (BL88)")
-    if dismissed_home_skips or dismissed_home_handoffs:
-        print(f"  Dismissed-pair veto: {dismissed_home_skips} candidate(s) skipped, "
-              f"{dismissed_home_handoffs} source(s) handed to their listing's home")
-    if stale_labels_followed:
-        print(f"  Stale location labels: {stale_labels_followed} label(s) a source wrote at "
-              "another venue now follow the pin (LOCNAME-FOLLOWS-PIN, BL72 (b))")
-    if permalink_holder_keeps:
-        print(f"  Dismissed-pair veto: {permalink_holder_keeps} source(s) kept on the event "
-              "holding their page instead of a dormant same-name home (BL75)")
-    if dismissed_session_routes:
-        print(f"  Dismissed-pair session routing: {dismissed_session_routes} fused source "
-              "session group(s) sent to the partner owning their permalink (BL52)")
-    if same_capture_skips:
-        print(f"  Same-capture veto: {same_capture_skips} candidate(s) skipped "
-              "(a sibling listing of the same capture holds them)")
-    if publisher_page_matches:
-        print(f"  Publisher-page matches: {publisher_page_matches} source(s) joined another "
-              f"website's row that already holds their page under the same title")
-    if area_page_matches:
-        print(f"  Area-page matches: {area_page_matches} source(s) joined their row across a "
-              f"big park's grain (BL122)")
-    if url_relaxed_matches:
-        print(f"  URL identity (relaxed): {url_relaxed_matches} source(s) matched by URL "
-              "despite an organizer-fallback venue, a missing time or a retitle")
-    if url_venue_moves:
-        print(f"  URL venue move: {url_venue_moves} event(s) followed their publisher's "
-              "record id to another of its linked venues (BL72)")
-    if single_occasion_report['events']:
-        print(f"  Single-occasion guard: dropped "
-              f"{single_occasion_report['spans_dropped']} parent span(s), "
-              f"{single_occasion_report['dates_dropped']} off-occasion date(s), "
-              f"collapsed {single_occasion_report['spans_collapsed']} span-only "
-              f"occasion(s) across {len(single_occasion_report['events'])} event(s)")
+    for ce_row in new_crawl_events:
+        if ce_row[0] in failed_listings:
+            # Judge its site only once the listing merges: it may be the
+            # evidence that an event is still on.
+            identity_review_websites.add(ce_row[9])
+            identity_review_results.add(ce_row[12])
+            continue
+        cursor.execute('SAVEPOINT merge_listing')
+        try:
+            _merge_listing(ce_row)
+        except Exception as error:
+            if len(failed_listings) >= MAX_FAILED_LISTINGS:
+                raise
+            try:
+                cursor.execute('ROLLBACK TO SAVEPOINT merge_listing')
+            except mysql.connector.Error:
+                raise error  # a deadlock or lost connection took the whole transaction
+            connection.commit()
+            raise _ListingFailed(ce_row, stats['new_events'], stats['merged']) from error
+
+    connection.commit()
+    _report_merge(cursor, stats, index, listing_url_keys, dead_keeper_landings,
+                  weekday_split_report, single_occasion_report)
 
     # ── Post-merge dedup (safety net) ──
-    # Post-merge dedup: catch any exact-name duplicates the matching logic missed.
-    # This happens when AI extraction assigns different locations between crawls,
-    # causing the merger to create a new event instead of matching the existing one.
-    if new_events_count > 0:
+    # Catches exact-name duplicates the matching missed, as when extraction
+    # gave one event different locations between crawls.
+    if stats['new_events'] + earlier_new_events > 0:
         deduped = _retry_on_deadlock(
             _deduplicate_same_name_events, cursor, connection, current_date,
             edit_logger, website_ids=website_ids)
         if deduped > 0:
             print(f"  Post-merge dedup: merged {deduped} duplicate(s)")
 
-    # ── Archive outdated events ──
-    # Archive outdated events after merging
-    # Only archive for websites where we processed crawl_events from their LATEST
-    # crawl result. This prevents mass-archiving when processing a backlog of old
-    # crawl_events from historical crawls. Websites whose latest crawl finished
-    # cleanly with ZERO events are reached too (BL13; see
-    # _empty_latest_archival_websites): they have no crawl_events to link.
-    if new_crawl_events:
-        crawl_event_ids = [row[0] for row in new_crawl_events]
-        placeholders = ','.join(['%s'] * len(crawl_event_ids))
-        cursor.execute(f"""
-            SELECT DISTINCT cr.website_id
-            FROM crawl_events ce
-            JOIN crawl_results cr ON ce.crawl_result_id = cr.id
-            JOIN event_sources es ON ce.id = es.crawl_event_id
-            WHERE ce.id IN ({placeholders})
-              AND cr.id = (
-                  SELECT MAX(cr2.id)
-                  FROM crawl_results cr2
-                  WHERE cr2.website_id = cr.website_id
-                    AND cr2.status IN ('processed', 'extracted')
-              )
-        """, crawl_event_ids)
-
-        website_ids = [row[0] for row in cursor.fetchall()
-                       if row[0] not in identity_review_websites]
-        empty_contents = {
-            w: content
-            for w, content in _empty_latest_archival_websites(cursor, merge_scope).items()
-            if w not in website_ids and w not in identity_review_websites}
-        website_ids += sorted(empty_contents)
-        _run_archival_tail(cursor, connection, website_ids, audit_context,
-                           empty_contents=empty_contents)
-
-        # ── Stamp merged_at on the crawl_results whose events went through this merge ──
-        # Pure observability: lets `status='processed' AND merged_at IS NULL` flag
-        # crawl results whose merge tail was interrupted (lock race / killed run)
-        # without joining through event_sources. Results held for identity
-        # review stay unstamped.
-        stamp_ids = ({row[12] for row in new_crawl_events} | set(horizon_result_ids)) \
-            - identity_review_results
-        _stamp_merged_at(cursor, stamp_ids)
-        _retry_on_deadlock(connection.commit)
+    _archive_and_stamp(cursor, connection, audit_context, merge_scope, new_crawl_events,
+                       horizon_result_ids, interrupted_results,
+                       identity_review_websites, identity_review_results)
 
     _sweep_expired_occasions(cursor, connection, ancestor_map, root_tags,
                              current_date, occasion_seasons)
@@ -10906,4 +11305,4 @@ def merge_crawl_events(cursor, connection, crawl_run_id=None, website_ids=None):
     if identity_review_sources:
         print(f"  Pending reviewed identities: {len(identity_review_sources)} source(s); "
               f"archival held for websites {sorted(identity_review_websites)}")
-    return new_events_count, merged_count
+    return stats['new_events'], stats['merged']

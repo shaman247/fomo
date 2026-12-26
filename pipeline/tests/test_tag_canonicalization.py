@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tag_canonicalization import (canonical_names, resolve_aliases, resolve_tag_name,
                                   stored_tag_mapping, TagResolutionError)
 import db
-from processor import process_tags
+from processor import _ambiguous_order, process_tags
 from merger import compute_voted_tags
 
 
@@ -50,6 +50,25 @@ class TagCanonicalizationTests(unittest.TestCase):
                             disambiguation_rules=ambiguity)
         self.assertIn('Pool / Billiards',result['tags'])
         self.assertNotIn('Pool',result['tags'])
+
+    def test_an_ambiguous_co_tag_is_resolved_before_the_name_that_needs_it(self):
+        ambiguity={'soloshow':[{'ctx_name':'art','target_name':'Solo Exhibition','priority':100},
+                               {'ctx_name':'comedy','target_name':'Solo Performance','priority':90},
+                               {'ctx_name':None,'target_name':'Solo Show','priority':0}],
+                   'comedy':[{'ctx_name':'film','target_name':'Comedy / Film','priority':100},
+                             {'ctx_name':None,'target_name':'Comedy','priority':0}]}
+        def tags(*hashtags):
+            return set(process_tags({'hashtags':list(hashtags)},{},ancestor_map={},root_tags={'comedy','film','art'},
+                                    disambiguation_rules=ambiguity)['tags'])
+        self.assertEqual(tags('SoloShow','Comedy'),{'Solo Performance','Comedy'})
+        self.assertEqual(tags('Comedy','SoloShow'),{'Solo Performance','Comedy'})
+        self.assertEqual(tags('SoloShow','Art'),{'Solo Exhibition','Art'})
+
+    def test_names_that_wait_for_each_other_keep_their_listed_order(self):
+        rules={'a':[{'ctx_name':'b','target_name':'A','priority':1}],
+               'b':[{'ctx_name':'a','target_name':'B','priority':1}]}
+        self.assertEqual(_ambiguous_order(['b','a','b'],rules,{}),['b','a'])
+        self.assertEqual(_ambiguous_order(['a','b'],rules,None),['a','b'])
 
     def test_history_mapping_preserves_curated_format_and_ambiguous_identities(self):
         tags=[{'name':name,'type':typ} for name,typ in [('Game','tag'),('Games','tag'),

@@ -16,6 +16,7 @@ To add a platform: drop a `<platform>.py` into pipeline/sources/ (copy an
 import importlib
 import os
 import pkgutil
+import re
 import sys
 from dataclasses import dataclass, field
 from enum import Enum
@@ -56,11 +57,9 @@ class SiteProfile:
 
     # --- extraction behavior (extractor.py) ---
     extraction_notes: Optional[str] = None                   # prepended to the website notes
-    # Overrides extractor.MAX_CONTENT_CHARS for this source. That guard exists to
-    # stop runaway extraction on HTML pages carrying years of archives; a
-    # structured API source builds its own payload and has no archive to run
-    # away with, so truncating it just silently drops real events. Extraction
-    # cost stays bounded by websites.max_batches either way.
+    # Overrides extractor.MAX_CONTENT_CHARS for this source. Diagnostic only:
+    # agent extraction always reads the whole source, so exceeding it prints a
+    # line and drops nothing.
     max_content_chars: Optional[int] = None
     # Platform defaults for the other two per-site extraction knobs; the
     # `websites` columns of the same name win (see extractor.resolve_extraction_settings).
@@ -309,24 +308,6 @@ def images_optional_for(urls) -> bool:
         if p:
             return bool(p.images_optional)
     return False
-
-
-def max_content_chars_for(base_url, default: int, website_override=None) -> int:
-    """Per-site override for the pre-extraction content truncation limit.
-
-    Precedence, most specific first:
-      1. `websites.max_content_chars` (an explicit per-website decision, made
-         after inspecting what actually sits past the cut — it can also be set
-         BELOW the default to stop paying for a payload that duplicates itself);
-      2. the source plugin's `SiteProfile.max_content_chars`;
-      3. the global `extractor.MAX_CONTENT_CHARS` default.
-    """
-    if website_override:
-        return int(website_override)
-    p = resolve_profile(base_url)
-    if p and p.max_content_chars:
-        return p.max_content_chars
-    return default
 
 
 def image_headers_for(image_url) -> dict:

@@ -57,6 +57,7 @@ def load(cur):
     curated = {t['name'] for t in tags.values() if t['scope'] == 'event' and t['type'] == 'tag'}
     _, roots = db.build_tag_ancestor_map(cur)
     return dict(types=types, mem=mem, blocks=blocks, edges=edges, aliases=aliases, curated=curated, roots=roots,
+                topics=set(db.topic_roots(cur)),
                 event_wrong_scope=wrong_scope, location_wrong_scope=location_wrong_scope)
 
 
@@ -73,9 +74,12 @@ def check(state):
             extra.update(more)
             lacking.update(less)
         need = tf.missing_topic_ancestors(have, event_type, parents, blocks.get(eid, ()))
-        # Same fallback as process_tags/backfill: no topic root -> Other keyword.
+        # Same fallback as the writer: the type's topic, else the Other keyword.
         closed = have | need
-        if ('Other' not in closed and 'Other' not in blocks.get(eid, ())
+        topic = tf.type_topic(closed, event_type, state['topics'], blocks.get(eid, ()))
+        if topic:
+            need = need | {topic}
+        elif ('Other' not in closed and 'Other' not in blocks.get(eid, ())
                 and not any(db.normalize_tag_key(n) in state['roots'] for n in closed)):
             need = need | {'Other'}
         if need:
@@ -108,6 +112,8 @@ def check(state):
             elif (base in held and not held & set(by_root) and medium in variants
                   and variants[medium] not in blocks.get(e, ())):
                 bare_typed.append(e)
+    other_beside_topic = sorted(e for e in types if tf.OTHER_TAG in mem.get(e, set())
+                                and mem[e] & state['topics'])
     format_implied_shared = Counter(t for e, t in types.items() if t in tf.SHARED_LEAVES and t in mem.get(e, set()))
     findings = {
         'format_drift_events': len(drift),
@@ -125,6 +131,7 @@ def check(state):
         'topic_edges_into_format_ignored_by_derivation': [list(e) for e in into_format],
         'delivery_tags_under_blocked_virtual': under_blocked_virtual,
         'family_only_via_eligibility': {'count': len(eligibility_only), 'events': eligibility_only[:200]},
+        'other_beside_a_topic': {'count': len(other_beside_topic), 'events': other_beside_topic[:200]},
         'format_implied_shared_leaf_members': dict(format_implied_shared),
         'medium_variant_contradicts_event_type': {'count': len(contradicts), 'events': sorted(contradicts)[:200]},
         'medium_split_bare_on_typed_media_event': {'count': len(bare_typed), 'events': sorted(bare_typed)[:200]},

@@ -25,11 +25,13 @@ from collections import Counter
 from contextlib import asynccontextmanager
 import re
 import urllib.parse
+from html.entities import html5 as html5_entities
 
 import city_config
 import subprocess
 import unicodedata
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import regex
 
@@ -227,33 +229,96 @@ def strip_leading_emoji(text: str) -> str:
     return emoji_pattern.sub('', text)
 
 
+# Every element name an HTML parser gives meaning to, old presentational ones
+# included. "<br>" is markup; "<NYC>" is somebody's title.
+_HTML_ELEMENTS = frozenset("""
+a abbr acronym address animate animatetransform applet area article aside audio b base basefont bdi
+bdo bgsound big blink blockquote body br button canvas caption center circle cite code col colgroup
+data datalist dd del details dfn dialog dir div dl dt em embed fieldset figcaption figure font
+footer foreignobject form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image
+img input ins isindex kbd keygen label legend li link listing main map mark marquee math menu
+menuitem meta meter nav nobr noembed noframes noscript object ol optgroup option output p param path
+picture plaintext portal pre progress q rb rp rt rtc ruby s samp script search section select set
+slot small source spacer span strike strong style sub summary sup svg table tbody td template
+textarea tfoot th thead time title tr track tt u ul use var video wbr xmp
+""".split())
+
+_MARKUP_RE = re.compile(
+    r'<!--.*?-->|<[!?][A-Za-z\[][^>]*>'          # comment, doctype, processing instruction
+    r'|<(?P<close>/?)(?P<name>[A-Za-z][^\s/>]*)(?P<rest>[^>]*)>', re.DOTALL)
+# A tag cut off before its ">" goes live once other markup follows it.
+_CUT_TAG_RE = re.compile(r'<(?P<name>[A-Za-z][^\s/>]*)(?P<rest>.*)', re.DOTALL)
+_HANDLER_ATTRIBUTE_RE = re.compile(r'\bon[a-z]+\s*=', re.IGNORECASE)
+
+_HTML_ENTITY_RE = re.compile(r'&(#?[A-Za-z0-9]+);')
+_ENTITY_TEXT = {
+    '&nbsp;': ' ', '&rsquo;': "'", '&lsquo;': "'", '&rdquo;': '"', '&ldquo;': '"',
+}
+
+
+def _markup_to_space(match):
+    if match.group('name') is None or match.group('close'):
+        return ' '
+    name, rest = match.group('name').lower(), match.group('rest')
+    if '=' in name + rest:
+        return ' '
+    # An element name can also open a bracketed title ("<Body Language>"), so
+    # one followed by bare words is a tag only in the lower case of markup.
+    if name in _HTML_ELEMENTS and (not rest.strip(' \t\r\n/') or rest == rest.lower()):
+        return ' '
+    return match.group(0)
+
+
+def _strip_tags(text):
+    """Replace HTML tags with a space, by the rule a browser opens one with.
+
+    A tag needs a letter (or "/", "!", "?") right after "<", so "<3", "<>",
+    "<->" and "Ages < 5" are text. So is a bracketed title: sources print
+    "<TWO DECADES>" and "S<per Tuesday", and a word that is no element and has
+    no attribute does nothing in a page."""
+    if '<' not in text:
+        return text
+    text = _MARKUP_RE.sub(_markup_to_space, text)
+    cut = _CUT_TAG_RE.search(text, text.rfind('>') + 1)
+    if cut and '=' in cut.group('rest') and (
+            cut.group('name').lower() in _HTML_ELEMENTS
+            or _HANDLER_ATTRIBUTE_RE.search(cut.group('rest'))):
+        text = text[:cut.start()]
+    return text
+
+
+def _decode_entity(match):
+    token = match.group(0)
+    if token in _ENTITY_TEXT:
+        return _ENTITY_TEXT[token]
+    if token[1] == '#':
+        return html.unescape(token)
+    return html5_entities.get(token[1:], token)
+
+
 def sanitize_text(text):
     """Removes HTML tags, entities, and normalizes whitespace."""
     if not text:
         return text
 
-    # Remove HTML tags
-    text = re.sub(r'<[^>]+>', ' ', text)
-
-    # Decode common HTML entities
-    html_entities = {
-        '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>',
-        '&quot;': '"', '&#39;': "'", '&apos;': "'",
-        '&ndash;': '–', '&mdash;': '—',
-        '&rsquo;': "'", '&lsquo;': "'", '&rdquo;': '"', '&ldquo;': '"',
-    }
-    for entity, char in html_entities.items():
-        text = text.replace(entity, char)
+    # Decode BEFORE stripping, and repeat until nothing changes: an escaped tag
+    # ("&lt;img ...&gt;", or "&amp;lt;" escaped twice) is a tag once decoded, and
+    # some readers of this text decode it again. Every pass that changes the
+    # text shortens it, so this ends.
+    previous = None
+    while text != previous:
+        previous = text
+        text = _HTML_ENTITY_RE.sub(_decode_entity, text)
+        # Remove invisible Unicode characters (one can hide a tag's "<")
+        for char in ['\u200b', '\u200c', '\ufeff', '\u00ad']:
+            text = text.replace(char, '')
+        text = _strip_tags(text)
 
     # Normalize curly apostrophes
     text = text.replace(''', "'").replace(''', "'")
 
     # Replace newlines/tabs with spaces
     text = text.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ')
-
-    # Remove invisible Unicode characters
-    for char in ['\u200b', '\u200c', '\ufeff', '\u00ad']:
-        text = text.replace(char, '')
 
     # Normalize whitespace
     text = re.sub(r'\s+', ' ', text)
@@ -419,9 +484,55 @@ def _disambiguate(alias_norm, processed_tags, disambiguation_rules, ancestor_map
                key=lambda kv: (kv[1]['score'], kv[1]['priority']))[0]
 
 
+def _ambiguous_order(aliases, disambiguation_rules, ancestor_map):
+    """Order ambiguous names so that one which can be another's context goes first.
+
+    `SoloShow` + `Comedy`: Comedy is ambiguous too (live or film), so in listed
+    order the solo show was resolved before any co-tag existed. Names that wait
+    for each other keep their listed order.
+    """
+    pending = list(dict.fromkeys(aliases))
+    if len(pending) < 2:
+        return pending
+    contexts, meanings = {}, {}
+    for alias in pending:
+        rules = disambiguation_rules.get(alias, ())
+        contexts[alias] = {r['ctx_name'] for r in rules if r['ctx_name']}
+        keys = {db.normalize_tag_key(r['target_name']) for r in rules}
+        meanings[alias] = keys | {db.normalize_tag_key(a) for k in keys
+                                  for a in (ancestor_map or {}).get(k, ())}
+    ordered = []
+    while pending:
+        alias = next((a for a in pending if not any(
+            contexts[a] & meanings[b] for b in pending if b != a)), pending[0])
+        pending.remove(alias)
+        ordered.append(alias)
+    return ordered
+
+
+FREE_TAG = 'Free'
+
+# Wording in an event's own name or description that means it may cost money.
+# It only ever withholds a website's default Free, so a false hit ("$20 gift
+# card giveaway") errs towards not calling a paid event free.
+_PRICE_WORDING_RE = re.compile(
+    r"\$\s?\d{1,3}(?:\.\d\d)?(?![\d,]|\.\d|\s*(?:million|billion|trillion|k\b))|"
+    r"\b(?:suggested donation|cash only|check or money order|gala|book\s?sale|fundraiser|"
+    r"fundraising (?:event|night|dinner|party)|box office|"
+    r"free with (?:\w+ )?admission|drink minimum)\b|"
+    r"\b(?:materials?|supply|supplies|registration|program|course|class|entry|admission|"
+    r"non-?refundable) fees?\b|"
+    r"\b(?:smart|safe|defensive) driv(?:er|ing)|\bdriver safety\b", re.IGNORECASE)
+
+
 def process_tags(row_dict, tag_rules, extra_tags=None, ancestor_map=None, root_tags=None,
                  disambiguation_rules=None):
-    """Processes the 'hashtags' field (string or list) into a list of 'tags'."""
+    """Processes the 'hashtags' field (string or list) into a list of 'tags'.
+
+    `extra_tags` are the website's default tags. A default Free is withheld when
+    the row's name, description or `listing_description` (the stored text a detail
+    page is about to replace) has price wording; a Free among the hashtags stays.
+    """
     if 'hashtags' not in row_dict:
         return row_dict
 
@@ -447,9 +558,13 @@ def process_tags(row_dict, tag_rules, extra_tags=None, ancestor_map=None, root_t
 
     # Add extra_tags first
     if extra_tags:
+        priced = _PRICE_WORDING_RE.search(' '.join(
+            str(row_dict.get(k) or '') for k in ('name', 'description', 'listing_description')))
         for tag in extra_tags:
             tag = resolve_tag_name(tag, rewrite_rules, canonical, disambiguation_rules)
             tag_normalized = db.normalize_tag_key(tag)
+            if priced and tag_normalized == db.normalize_tag_key(FREE_TAG):
+                continue
             if tag_normalized in disambiguation_rules:
                 deferred_ambiguous.append(tag_normalized)
                 continue
@@ -518,7 +633,7 @@ def process_tags(row_dict, tag_rules, extra_tags=None, ancestor_map=None, root_t
         ancestor_map, root_tags = _load_tag_ancestor_map()
 
     # Second pass: resolve deferred ambiguous tags now that co-tags are known
-    for alias_norm in deferred_ambiguous:
+    for alias_norm in _ambiguous_order(deferred_ambiguous, disambiguation_rules, ancestor_map):
         target = _disambiguate(alias_norm, processed_tags, disambiguation_rules, ancestor_map)
         if target is None:
             continue
@@ -999,6 +1114,8 @@ _NON_EVENT_NAME_PATTERNS = [
     r'^\s*cancell?ed\s+(?:today|tonight|this\s+(?:week|weekend))\b',
     # Emphasis-wrapped prefix: "** CANCELED ** Center for Fiction | ..." (pw.org).
     r'^\s*\*+\s*cancell?ed\s*\*+',
+    # Bracketed prefix: "[Cancelled] Son Lux" (Pioneer Works calendar, 2026-12-07).
+    r'^\s*[\(\[]\s*cancell?ed\s*[\)\]]',
     r'[\(\[\-—–|]\s*cancell?ed\s*[\)\]]?\s*$',
     r'\b(?:is|are|has\s+been|have\s+been|was|were)\s+cancell?ed\b',
     r'^\s*(?:class|classes|session|program|meeting|show|screening|performance|'
@@ -1011,6 +1128,10 @@ _NON_EVENT_NAME_PATTERNS = [
     r'\b(venue|space|room|hall|studio|facility|point|field|court|table)\s+rental\b',
     r'\bavailable for (booking|rent|hire|private|your)\b',
     r'\bprivate\s+(rental|booking)\b',
+    # A cinema's private screening held in a public showtime grid ("Private
+    # Theatre Rental", "Spider-Man: Brand New Day: Private Theatre Rental", AMC
+    # Empire 25, fix1212). Corpus 2026-12-12: 1 event + 4 crawl_events, all rentals.
+    r'\bprivate\s+(?:theat(?:re|er)|screening|auditorium|cinema)\s+(?:rental|booking)s?\b',
     # Production / location-shoot booking notices. Community gardens and small
     # venues post these to warn that a film crew has the space — the venue stays
     # open and there is nothing to attend ("Film Shooting – Happy Accidents",
@@ -2094,8 +2215,19 @@ _PROMO_ATTENDABLE_VETO_RE = re.compile(
 #
 # The veto is the second safety net for the day a real event leads with its
 # ticket offer and then describes itself.
+#
+# fix1214: the anchor tolerates a short "<label>:" lead-in and a "a
+# complimentary <item> and" sweetener before the offer — e355794 "Date Night at
+# the Banksy Museum" ("Friday Date Night: a complimentary glass of wine and buy
+# one, get one 50% off museum admission.", w800, suppressed by hand). Over all
+# 322,899 events that adds exactly that row; over 1.73M crawl_events it adds no
+# other name/body pair. The NAME now also vetoes on `_PROMO_ONLY_VETO_RE`: the
+# start anchor alone dropped "Comedy Mob Mondays" ("Buy one drink get one drink
+# free no minimums.", a comedy show, one crawl_event).
 _BOGO_OFFER_DESC_RE = re.compile(
-    r'^\s*buy\s+one\b[^.]{0,80}?\b(?:get|receive)\s+one\b', re.IGNORECASE)
+    r'^\s*(?:[^:.!?\n]{1,40}:\s*)?'
+    r'(?:(?:a|one)\s+(?:free|complimentary)\s+(?:[\w\'’-]+\s+){0,3}?(?:and|plus|&|\+)\s+)?'
+    r'buy\s+one\b[^.]{0,80}?\b(?:get|receive)\s+one\b', re.IGNORECASE)
 _BOGO_ATTENDABLE_VETO_RE = re.compile(
     r'\b(?:join\s+us|featuring|performance|performing|live\s+music|\bdj\b|'
     r'concert|show(?:case)?|screening|class|workshop|tour|doors\s+open|'
@@ -2345,6 +2477,60 @@ _PROMO_ONLY_VETO_RE = re.compile(
     r'class|workshop|tasting|party|raffle|auction|trivia|bingo|karaoke|comedy|'
     r'screening|speaker|panel|talk|tour|market|fair|festival|vendors?|'
     r'meet\s+(?:and|&)\s+greet|signing|parade|ceremony)\b', re.IGNORECASE)
+
+# DISCOUNT-OFFER listings (fix1214): a member perk or ticket deal published as
+# its own dated row, titled by the offer — e356331 "15% Discount: Masterpieces:
+# A Virtual Experience of the Museo del Prado" (Untapped New York w4733: "Member
+# discount (15% off) on the in-person immersive experience …"), e15569 "2 for 1
+# Tickets | NYC Must See Week". The thing being discounted is listed by its own
+# venue; this row is the coupon.
+#
+# The offer PREFIX alone is refuted: Murray's Cheese titles real tastings "$20
+# OFF Spanish Cheese & Wine Tasting" and "BUY ONE GET ONE! Pasta Making &
+# Cheese Tasting", "Two for one TICKETS comedy night with …" is a comedy show and
+# "50% OFF OMNY Cards with Fair Fares" is an enrollment event. Three gates:
+#   1. the name OPENS with the offer (N% off/discount, $N off, BOGO, buy one get
+#      one, 2-for-1 tickets/admission, promo/discount code, coupon, "Discount:",
+#      member discount) — "Discount Tuesday Comedy Show", "Half-price wine night"
+#      and "Happy hour" never reach gate 2;
+#   2. the description's FIRST sentence is about the offer too (a real tasting
+#      opens by describing the tasting);
+#   3. no programming word (`_PROMO_ONLY_VETO_RE`) in name or body, and no
+#      weekday/food/drink word: "50% Off Mondays" and other weekday food/drink
+#      specials are the human-review class pinned by
+#      test_junk_filter_calendar_non_events.TestWeekdayFoodSpecialsStayUnfiltered.
+# Measured 2026-12-14 over all 322,899 events: 27 name hits, 12 fire — 10 were
+# already `retail_sale_window` rows (used-book sale, member musical discount,
+# back-to-school code) and 2 are new (e356331, e15569), all offers, 0 real
+# events. Over 1.73M crawl_events one more distinct pair fires, 'Discount: "The
+# Scout" at New York's Film Forum' (an Untapped member discount).
+_DISCOUNT_OFFER_NAME_RE = re.compile(
+    r'^\s*[\W_]*(?:(?:up\s+to\s+)?\d{1,3}\s*(?:%|percent)\s*(?:off|discount)\b'
+    r'|\$\d+\s+off\b|bogo\b|buy\s+one,?\s+get\s+one\b|b1g1\b'
+    r'|(?:2|two)[\s-]*(?:for|4)[\s-]*(?:1|one)\s+(?:tickets?|admissions?|entry)\b'
+    r'|promo(?:tion(?:al)?)?\s+code\b|discount\s+code\b|coupon\b'
+    r'|discount\s*(?::|\s[-–—])|member(?:s|s\'|’s|\'s)?\s+discount\b)', re.IGNORECASE)
+_FIRST_SENTENCE_RE = re.compile(r'^[^.!?\n]*')
+_DISCOUNT_OFFER_DESC_RE = re.compile(
+    r'\b\d{1,3}\s*(?:%|percent)\s*(?:off|discount)\b|\bdiscount(?:s|ed)?\b|\$\d+\s+off\b'
+    r'|\bbogo\b|\bbuy\s+one\b|\b(?:2|two)[\s-]*(?:for|4)[\s-]*(?:1|one)\b'
+    r'|\b(?:promo|discount|coupon)\s+code\b|\buse\s+code\b|\bwith\s+code\b', re.IGNORECASE)
+_DISCOUNT_OFFER_FOOD_VETO_RE = re.compile(
+    r'\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|food|drinks?|beers?|'
+    r'cocktails?|wines?|margaritas?|menu|brunch|tacos?|wings?|pizza|burgers?|'
+    r'oysters?|happy\s+hour)\b', re.IGNORECASE)
+
+
+def _is_discount_offer_listing(name, description):
+    """True for a row titled by a discount offer whose body is only that offer."""
+    if not name or not description or not _DISCOUNT_OFFER_NAME_RE.search(name):
+        return False
+    first = _FIRST_SENTENCE_RE.match(description.strip()).group(0)
+    if not _DISCOUNT_OFFER_DESC_RE.search(first):
+        return False
+    both = name + ' ' + description
+    return not (_PROMO_ONLY_VETO_RE.search(both)
+                or _DISCOUNT_OFFER_FOOD_VETO_RE.search(both))
 
 # Retail DISCOUNT WINDOWS: a shop's markdown period published as a dated row
 # ("Storewide Sale!", "30% off Used Books", "Member Shopping Days", "Winter
@@ -3646,6 +3832,96 @@ def _is_seasonal_hours_notice(name, description=None):
     return bool(_SEASONAL_HOURS_DESC_RE.search(description or ''))
 
 
+# (5f') "Open Hours" listings (2026-12-06). A venue publishing its own drop-in
+# opening hours as a dated row: "Open Hours 10AM-4PM" (JCFPL LibCal), "Old Stone
+# House: Open Hours" (NYC Parks), "Open Hours at the Environmental Education
+# Center (Weekends)" (Brooklyn Bridge Park), "Learning Center Open Hours"
+# (Shirley Chisholm State Park), "Jackson Sensory Space Open Hours". Hide passes
+# had suppressed some and kept others; the extraction prompt already says
+# opening hours are not events. `_is_seasonal_hours_notice` needs an hours-y
+# body and only knows season/weekday qualifiers; `_is_hours_notice` needs a
+# clock time straight after the word; neither saw these.
+#
+# Name-only and whole-name, in three shapes:
+#   1. bare: optional qualifiers (general / regular / public / weekday / season)
+#      + "Open|Opening|Public|Visiting Hours" ("Visiting Hours" alone is a film
+#      title, so it needs a qualifier);
+#   2. "<place>: Open Hours" / "<place> Open Hours", where the place is one to
+#      five words ending in a venue noun (house, center, garden, farm, space …);
+#   3. "Open Hours at (the) <place ending in a venue noun>".
+# Each may be trailed only by schedule tokens (clock times, dates, weekdays,
+# "(Weekends)", a year, "Canceled"). Anything else — a program after a colon
+# ("Open Hours: Kumihimo Workshop"), an exhibition ("OPEN HOURS | The
+# Disappearance of Landscape"), an audience ("Teen Open Hours"), an activity
+# ("Sustainable Gift Wrapping Open Hours", "Sparks's Lab Open Hours - Maker
+# Monday") — is real programming and survives. "Viewing Hours" is never matched:
+# an exhibition listed by its viewing hours is an exhibition (e81745).
+# Measured 2026-12-06 over all 'open/visiting/public hours' names (106 distinct):
+# every hit is an hours listing; every program/exhibition/audience row is spared
+# (pipeline/tests/test_junk_filter_open_hours_listings.py freezes the audit).
+_OPEN_HOURS_TOKEN = (
+    r'(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*'
+    r'|(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?s?'
+    r'|\d+(?:st|nd|rd|th)?(?:[ap]\.?m\.?)?|[ap]\.?m\.?|noon|midnight'
+    r'|thru|through|to|and|until|daily|weekends?|weekdays?|only'
+    r'|cancell?ed|closed)\b')
+_OPEN_HOURS_TAIL = r'(?:[\s,:/&()\[\]–—.-]|' + _OPEN_HOURS_TOKEN + r')*$'
+_OPEN_HOURS_QUALIFIER = (
+    r'(?:(?:general|regular|public|summer|winter|spring|fall|autumn|seasonal|holiday|'
+    r'(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?|weekend|weekday)s?\s+)')
+_OPEN_HOURS_VENUE_NOUN = (
+    r'(?:house|center|centre|centers|centres|museum|gallery|galleries|garden|gardens|'
+    r'farm|library|branch|park|preserve|barn|space|room|landing|nature\s+center)')
+_OPEN_HOURS_PLACE = r"(?:[\w'’.&]+\s+){0,4}" + _OPEN_HOURS_VENUE_NOUN
+_OPEN_HOURS_BARE_RE = re.compile(
+    r'^\s*(?P<qual>' + _OPEN_HOURS_QUALIFIER + r'*)'
+    r'(?P<kind>open|opening|public|visiting)\s+hours\b' + _OPEN_HOURS_TAIL,
+    re.IGNORECASE)
+_OPEN_HOURS_PLACE_FIRST_RE = re.compile(
+    r'^\s*(?:the\s+)?' + _OPEN_HOURS_PLACE + r'\s*:?\s+'
+    r'(?:open|opening|public|visiting)\s+hours\b' + _OPEN_HOURS_TAIL,
+    re.IGNORECASE)
+_OPEN_HOURS_AT_PLACE_RE = re.compile(
+    r'^\s*(?:open|opening|public|visiting)\s+hours\s+at\s+(?:the\s+)?'
+    + _OPEN_HOURS_PLACE + r'\b' + _OPEN_HOURS_TAIL,
+    re.IGNORECASE)
+# A program word anywhere in the name means something is being run, not that
+# the doors are open ("Storytime Stretches at Urban Farm Open Hours").
+_OPEN_HOURS_VETO_RE = re.compile(
+    r'\b(?:workshop|class|lab|maker\w*|printer|stor(?:y|ies)\s*times?|stretch\w*|craft\w*|'
+    r'tour|talk|concert|show|party|fireworks?|music\w*|performance|reading|screening|'
+    r'exhibit\w*|installation|launch|teen|kids?|family|tots?|switch|gaming|games?|'
+    r'repair|wrapping|meditation|yoga|festival|celebration)\b',
+    re.IGNORECASE)
+# The body can still say a program is being run under the "Open Hours" banner:
+# WindScape's "Saturday Open Hours" with a 2pm Turbine Building Workshop, NYU
+# Tisch's "Summer Open Hours" career-advice sessions, BPL's "Ponderosa Community
+# Garden Open Hours" ("Join the Solar One's Youth Advisory Council for a day of
+# fun building up the garden"). A plain "visit / explore / drop in" body never
+# trips it.
+_OPEN_HOURS_DESC_VETO_RE = re.compile(
+    r'\b(?:workshops?|classes|sessions?|career|resume|lecture|performance|concert|'
+    r'guided\s+tour|led\s+by|register|registration|rsvp|'
+    r'join\s+(?:the\b|us\s+for\s+an?\b))',
+    re.IGNORECASE)
+
+
+def _is_open_hours_listing(name, description=None):
+    """True for a venue's own "Open Hours" listing — opening hours, not an event."""
+    if not name:
+        return False
+    text = name.strip()
+    if _OPEN_HOURS_VETO_RE.search(text):
+        return False
+    if description and _OPEN_HOURS_DESC_VETO_RE.search(description):
+        return False
+    m = _OPEN_HOURS_BARE_RE.match(text)
+    if m:
+        # Bare "Visiting Hours" is a film/play title; it needs a qualifier.
+        return not (m.group('kind').lower() == 'visiting' and not m.group('qual').strip())
+    return bool(_OPEN_HOURS_PLACE_FIRST_RE.match(text) or _OPEN_HOURS_AT_PLACE_RE.match(text))
+
+
 def _is_org_room_booking(name, description=None):
     """True for a calendar row whose whole title is the organization holding it."""
     if not name or not _ORG_BOOKING_NAME_RE.match(name):
@@ -3736,6 +4012,77 @@ def _is_cancelled_space_prefix(name, description=None):
             rest = description.replace(phrase, ' ')
             if not _CANCELLATION_WORD_RE.search(rest):
                 return False
+    return True
+
+
+# (5k''') ALL-CAPS "CANCELLED" suffix with only a space before it ("Drop-in
+# Mahjong CANCELLED", BCCLS; "Halloween + The Keep CANCELLED"). The delimited
+# suffix forms ("- CANCELLED", "(Canceled)") are matched above; this one is
+# case-sensitive so a title that merely ends in the word ("Plans Cancelled")
+# survives. Corpus 2026-12-12: 1 event + 3 crawl_events, all notices (fix1212).
+_CANCELLED_CAPS_SUFFIX_RE = re.compile(r'\S\s+CANCELL?ED[\s!.]*$')
+
+
+def _is_cancelled_caps_suffix(name, description=None):
+    """True for "<Program> CANCELLED" notices (upper-case marker, no delimiter)."""
+    return bool(name and _CANCELLED_CAPS_SUFFIX_RE.search(name))
+
+
+# (5k'') Postponed-instance notices (2026-12-12, BL126 e). The cancelled family
+# above has a "POSTPONED" twin: venues mark a dead date by editing the title
+# ("POSTPONED: In Person Small Group", "Salon d'Ayiti (Postponed)", "Gaymer
+# Pride 2026–Postponed", "[POSTPONED] Techno Yoga", "Art class by David Reuss
+# postponed", "Monotype party postponed during summer"). The row keeps its OLD
+# date, so letting it through re-matches the live event on a date that will not
+# happen (Ukrainian Institute 326413, run1211).
+#
+# Matched only in marker positions: at the start (after optional brackets,
+# emphasis or "Event"), straight after a delimiter or bracket, at the very end,
+# or followed by a postponement phrase ("to", "until", "due", "during",
+# "indefinitely", "date"). A title that merely uses the word ("Book Talk: The
+# Postponed Life") survives.
+#
+# Three vetoes keep real listings:
+#   - the title carries the NEW day ("Drink and Draw – POSTPONED – NEW DATE
+#     August 27", "POSTPONED EVENT: Story Adventures - NEW DATE: Wednesday,
+#     December 23rd", "[Postponed to July 25th] Future Heads", "POSTPONED TO
+#     11/4 …"): that row is the event on its new date. A year, a month or "TBA"
+#     alone is not a new date ("POSTPONED to 2027", "Postponed to September.
+#     Date TBD");
+#   - "postponed from <date>": the rescheduled event itself;
+#   - a conditional weather caveat ("Sunday June 14 | May Be Postponed").
+#
+# Corpus audit 2026-12-12 (all events + crawl_events names containing
+# "postpon"): 56 events / 128 distinct crawl_event names. Every match is a
+# notice; the kept rows are exactly the new-date, "from" and conditional ones
+# plus "… No cover charge postpone for rsvps" (verb, not a marker). See
+# pipeline/tests/test_bl126_junk_filter_gaps.py.
+_POSTPONED_MARKER_RE = re.compile(
+    r'^[\W_]*(?:event\s+)?postponed\b'
+    r'|[:|\-–—(\[*]\s*(?:event\s+)?postponed\b'
+    r'|\bpostponed[\W_]*$'
+    r'|\bpostponed\s+(?:to|until|till|due|during|indefinitely|date|for\s+now)\b'
+    r'|\b(?:has|have)\s+been\s+postponed\b|\b(?:is|are|was|were)\s+postponed\b',
+    re.IGNORECASE)
+_POSTPONED_MONTH = (r'(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?')
+_POSTPONED_NEW_DATE_RE = re.compile(
+    r'(?:postponed\s+(?:to|until|till)|new\s+date|make[\s-]?up\s+date|re-?scheduled\s+(?:to|for))'
+    r'[\s:,\-–—]*'
+    r'(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?'
+    r'(?:' + _POSTPONED_MONTH + r'\s+\d{1,2}(?:st|nd|rd|th)?\b|\d{1,2}/\d{1,2}\b)',
+    re.IGNORECASE)
+_POSTPONED_KEEP_RE = re.compile(
+    r'\bpostponed\s+from\b'
+    r'|\b(?:may|might|could|will)\s+be\s+postponed\b|\bif\s+postponed\b',
+    re.IGNORECASE)
+
+
+def _is_postponed_notice(name, description=None):
+    """True for a "POSTPONED" instance notice that carries no new date."""
+    if not name or not _POSTPONED_MARKER_RE.search(name):
+        return False
+    if _POSTPONED_KEEP_RE.search(name) or _POSTPONED_NEW_DATE_RE.search(name):
+        return False
     return True
 
 
@@ -4004,6 +4351,10 @@ _JUNK_RULES = (
     _JunkRule('setup_block', _SETUP_BLOCK_NAME_RE, desc_mode='adds_nothing'),
     _JunkRule('no_program_notice', _NO_PROGRAM_NAME_RE, how='match', desc_mode='adds_nothing'),
     _JunkRule('seasonal_hours_notice', pred=_pred(_is_seasonal_hours_notice)),
+    # A venue's own "Open Hours" listing ("Open Hours 10AM-4PM", "Old Stone
+    # House: Open Hours", "Open Hours at the Environmental Education Center").
+    # Name-only; programs, exhibitions and audiences named in it are spared.
+    _JunkRule('open_hours_listing', pred=_pred(_is_open_hours_listing)),
     # An outside organization's room booking, titled with the org's own name
     # ("Historical Society", "Saddle River Valley Lions Club"). Requires a body
     # that adds nothing, so a described program the org hosts survives.
@@ -4016,6 +4367,10 @@ _JUNK_RULES = (
     # (5k') "CANCELLED <Program>" with only a space after the marker; brand
     # titles ("Canceled Comedy") are vetoed inside the predicate.
     _JunkRule('cancelled_space_prefix', pred=_pred(_is_cancelled_space_prefix)),
+    # (5k''') "<Program> CANCELLED" upper-case suffix with no delimiter.
+    _JunkRule('cancelled_caps_suffix', pred=_pred(_is_cancelled_caps_suffix)),
+    # (5k'') "POSTPONED" instance notices; a title carrying its new day survives.
+    _JunkRule('postponed_notice', pred=_pred(_is_postponed_notice)),
     _JunkRule('admin_deadline', pred=_pred(_is_admin_deadline)),
     _JunkRule('maintenance_tail_block', pred=_pred(_is_maintenance_tail_block)),
     _JunkRule('housing_corp_booking', pred=_pred(_is_housing_corp_booking)),
@@ -4157,7 +4512,11 @@ _JUNK_RULES = (
     _JunkRule('drink_promo', _DRINK_PROMO_NAME_RE, desc=_PROMO_SPECIAL_DESC_RE,
               vetoes=((_PROMO_ATTENDABLE_VETO_RE, 'both'),)),
     # Buy-one-get-one ticket promotion whose body IS the offer.
-    _JunkRule('bogo_offer', desc=_BOGO_OFFER_DESC_RE, vetoes=((_BOGO_ATTENDABLE_VETO_RE, 'desc'),)),
+    _JunkRule('bogo_offer', desc=_BOGO_OFFER_DESC_RE, vetoes=((_BOGO_ATTENDABLE_VETO_RE, 'desc'),
+                                                             (_PROMO_ONLY_VETO_RE, 'name'))),
+    # A row titled by a discount offer whose body is only that offer (fix1214).
+    _JunkRule('discount_offer_listing', desc_mode='present',
+              pred=_pred(_is_discount_offer_listing)),
     # A venue's standing daily happy hour, published as a dated row.
     _JunkRule('standing_happy_hour', desc_mode='present', pred=_pred(_is_standing_happy_hour)),
     _JunkRule('retail_promo', _RETAIL_PROMO_NAME_RE, desc=_RETAIL_PROMO_DESC_RE),
@@ -4235,7 +4594,8 @@ def is_obvious_non_event(name, description=None, location=None, sublocation=None
     term start dates, exam periods), take-home/grab-and-go kit distributions,
     program-deadline notices, room-booking-calendar shapes (private bookings,
     staff-only blocks, private life occasions, maintenance blocks, bare
-    "No <program>" notices, seasonal hours notices, tentative shared-calendar
+    "No <program>" notices, seasonal hours notices, a venue's own "Open Hours"
+    listings, tentative shared-calendar
     HOLD placeholders, outside-organization
     bookings titled with the org's own name), holiday CLOSURE notices,
     private venue buyouts, month-calendar listing
@@ -4372,9 +4732,6 @@ def _sanity_check_end_time(start_time, end_time, source_text):
 # Event Grouping
 # =============================================================================
 
-_HTML_ENTITY_RE = re.compile(r'&(#?[A-Za-z0-9]+);')
-
-
 def unescape_event_name(name):
     """Decode HTML entities in an extracted event name, case-insensitively.
 
@@ -4387,7 +4744,16 @@ def unescape_event_name(name):
     Any entity left standing after the strict pass is retried lowercased, then
     capitalized; the letter's own case does not survive the title-casing
     downstream anyway. A bare "&" (as in "Arts & Crafts") never matches.
+
+    A decoded tag is dropped like a literal one: `sanitize_text` ran before,
+    but only this decoder accepts an entity without its semicolon ("&ltimg").
     """
+    decoded = _decode_name_entities(name)
+    text = _strip_tags(decoded)
+    return decoded if text == decoded else ' '.join(text.split())
+
+
+def _decode_name_entities(name):
     decoded = html.unescape(name)
     if '&' not in decoded:
         return decoded
@@ -4526,6 +4892,28 @@ def _same_series_url(a, b):
     return bool(set(_RECORD_ID_RE.findall(a or '')) & set(_RECORD_ID_RE.findall(b or '')))
 
 
+def _copied_page_urls(name, a, b):
+    """Pages a site builder duplicated from one page titled `name`.
+
+    Squarespace gives each copy of a page the slug it was copied from plus five
+    random characters, so one run's performances sit at /winter-tale,
+    /winter-tale-zbwt8 and /winter-tale-zbwt8-hw8ya. Without a digit in either
+    tail the pair is not read as copies: "-north" and "-south" are places.
+    `name` is the grouping-normalized event name."""
+    slug = '-'.join((name or '').split())
+    tails = []
+    for url in (a, b):
+        try:
+            last = urllib.parse.urlsplit(url or '').path.rstrip('/').rpartition('/')[2].lower()
+        except ValueError:
+            return False
+        if not slug or not last.startswith(slug):
+            return False
+        tails.append(last[len(slug):])
+    return (all(re.fullmatch(r'(?:-[a-z0-9]{5})*', tail) for tail in tails)
+            and any(ch.isdigit() for tail in tails for ch in tail))
+
+
 def _text_streets(text):
     """Every street a location string names, compass prefix dropped: house
     numbers, intersections, bare streets and "<main> between <A> & <B>" blocks."""
@@ -4597,35 +4985,116 @@ def drop_open_ended_copies(occurrences):
             if not (len(o) > 3 and o[1] and not o[3] and (o[0], o[1], o[2]) in timed)]
 
 
-def group_event_occurrences(rows, source_url=None, location_refs=None,
-                            location_addresses=None, _split_editions=True):
-    """Groups event rows by name and consolidates their occurrences.
+def _group_loc_key(d):
+    """Location identity for a row/group: resolved location_id if known,
+    else the normalized location_name, else None (unknown)."""
+    lid = d.get('location_id')
+    if lid:
+        return ('id', lid)
+    loc = re.sub(r'\s+', ' ', (d.get('location') or '').strip().lower())
+    return ('name', loc) if loc else None
 
-    `location_refs`: {location_id -> [reference strings]} (the resolved venue's
-    name, address, aliases) so a MIXED id-vs-name pair can ask whether the bare
-    string is a room of that venue or a rival venue (`_venue_shaped_mismatch`).
-    `location_addresses`: {location_id -> street address} for the BL75
-    street-site test (`_street_site_mismatch`).
-    """
-    rows = list(rows)
 
-    def normalize_name_for_grouping(name):
-        if not name:
-            return ""
-        no_underscores = name.replace('_', '')
-        no_punct = re.sub(r'[^\w\s]', '', no_underscores.strip().lower())
-        return re.sub(r'\s+', ' ', no_punct).strip()
+def _group_loc_name(d):
+    """The raw normalized location STRING, kept even when the row also
+    resolved to a location_id — `_group_loc_key` drops it in that case, which is
+    what blinded the id-vs-name comparison below."""
+    return re.sub(r'\s+', ' ', (d.get('location') or '').strip().lower())
 
-    def loc_key(d):
-        """Location identity for a row/group: resolved location_id if known,
-        else the normalized location_name, else None (unknown)."""
-        lid = d.get('location_id')
-        if lid:
-            return ('id', lid)
-        loc = re.sub(r'\s+', ' ', (d.get('location') or '').strip().lower())
-        return ('name', loc) if loc else None
 
-    def locations_compatible(a, b, a_text='', b_text=''):
+def _names_denote_different_places(a_name, b_name):
+    """True only when both sides name a place AND neither name contains the
+    other. Containment is tolerated on purpose so venue ALIASES still group
+    ("Union Square Park" vs "Union Square Park, North Plaza"); it is the
+    genuinely unrelated pair that must not.
+
+    This is the only signal left when a same-named event runs at many venues
+    that all share ONE listing URL, so the URL gate cannot separate them.
+    DSNY's five "SAFE Disposal Event" rows all point at
+    /programs/safe-disposal-events.page, and Midland Beach Parking Lot 8 —
+    the one venue of the five that did not resolve to a location_id — was
+    absorbed by Union Square Park purely because their names were never
+    compared (measured 2026-09-01)."""
+    if not a_name or not b_name:
+        return False
+    return not (a_name == b_name or a_name in b_name or b_name in a_name)
+
+
+def _locations_conclusive(a, b):
+    """True when the two location keys were actually COMPARABLE — both
+    present and of the same kind (id-vs-id or name-vs-name).
+
+    `_OccurrenceGroups.locations_compatible` deliberately answers True for the cases it
+    cannot decide (a missing location, or an id on one side and a bare
+    name on the other). That permissiveness is right for letting a row
+    group, but on its own it let an UNRESOLVED venue be swallowed by a
+    same-named resolved one: DSNY's "Community Recycling" runs at nine
+    different sites on nine dates, five resolved to a location_id and four
+    did not, and the four were absorbed into the first resolved group —
+    silently dropping five real venues every run and hanging Breezy Point's
+    9am-12pm slot on the Andrew Freedman Home event (measured 2026-09-01,
+    14 extracted -> 9 crawl_events).
+
+    Callers use this to know when a location verdict is too weak to group
+    on by itself and a second signal (the event URL) has to agree."""
+    return a is not None and b is not None and a[0] == b[0]
+
+
+def _event_urls_compatible(row_url, existing_urls):
+    """Gate for the substring-containment branch only: two listings that
+    carry DIFFERENT event URLs are different ticketed events, so a shorter
+    name must not swallow a longer one across a URL boundary.
+
+    Measured failure (2026-07-31, every Regal site): the chain lists
+    "PAW Patrol: The Dino Movie-Early Access" (HO00022109, Aug 8) and
+    "PAW Patrol: The Dino Movie" (HO00021331, Aug 13-20) as separate
+    detail pages. Containment fused them, the shorter name won, and the
+    regular run's eight showtimes inherited the Early Access ticket URL —
+    the same shape for "… Fan Event" and "(Sensory)" siblings.
+
+    Deliberately permissive: a missing URL on either side still groups, and
+    exact / normalized-equal names never reach this check, so a series
+    listed once per date with per-date URLs (The Boat Yard's "Family Night"
+    at /event/family-night-<date>/) still collapses into one event."""
+    if not row_url or not existing_urls:
+        return True
+    return row_url in existing_urls
+
+
+class _OccurrenceGroups:
+    """The groups `group_event_occurrences` builds, one row at a time."""
+
+    def __init__(self, rows, source_url=None, location_refs=None, location_addresses=None):
+        self.source_url = source_url
+        self.location_refs = location_refs or {}
+        self.location_addresses = location_addresses or {}
+        self.events = {}  # group key -> event
+        self.rows = {}  # group key -> its rows
+        self.names = {}  # group key -> normalized name it was opened under
+        # Event-specific URLs per group (source_url excluded) — the containment
+        # branch consults these via _event_urls_compatible.
+        self.urls = {}
+        # {group_key: {row_url: [occurrence, ...]}}: which dated session came from
+        # which permalink. Grouping keeps same-titled per-date pages together (the
+        # Boat Yard "Family Night" shape), and the merger needs this map to route a
+        # session whose page another event already owns (BL52).
+        self.url_sessions = {}
+        # A discrete exhibition run is broad only after several rows are seen.
+        # Inspect its complete same-title/venue evidence before the first date can
+        # be swallowed by an earlier reception card. Keep this separate from the
+        # per-row format guard: identical titles can still denote opposite formats.
+        self.evidence = {}
+        for row in rows:
+            key = (_grouping_norm(unescape_event_name(row.get('name') or '')),
+                   _group_loc_key(row))
+            formats, occurrences = self.evidence.setdefault(key, (set(), []))
+            formats.update(row.get('tags') or [])
+            occurrences.append((row.get('start_date'),
+                                _standardize_time(row.get('start_time', '')),
+                                row.get('end_date'),
+                                _standardize_time(row.get('end_time', ''))))
+
+    def locations_compatible(self, a, b, a_text='', b_text=''):
         """Two rows may group only if their locations don't conflict. A missing
         location, or an id-vs-name mismatch we can't compare, is treated as
         compatible; two different resolved ids (or two different names) are not.
@@ -4640,18 +5109,18 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             # room, placeholder, locality or address of the resolved venue still
             # groups (see _venue_shaped_mismatch).
             if a[0] == 'id':
-                return not _venue_shaped_mismatch(b[1], refs_for(a, a_text))
-            return not _venue_shaped_mismatch(a[1], refs_for(b, b_text))
+                return not _venue_shaped_mismatch(b[1], self.refs_for(a, a_text))
+            return not _venue_shaped_mismatch(a[1], self.refs_for(b, b_text))
         return a[1] == b[1]
 
-    def comma_rival_session(a, b, a_text='', b_text=''):
+    def comma_rival_session(self, a, b, a_text='', b_text=''):
         """MIXED pair whose unresolved side names a rival venue before a
         street address (`_venue_shaped_mismatch(judge_comma_head=True)`)."""
         if a[0] == 'id':
-            return _venue_shaped_mismatch(b[1], refs_for(a, a_text), judge_comma_head=True)
-        return _venue_shaped_mismatch(a[1], refs_for(b, b_text), judge_comma_head=True)
+            return _venue_shaped_mismatch(b[1], self.refs_for(a, a_text), judge_comma_head=True)
+        return _venue_shaped_mismatch(a[1], self.refs_for(b, b_text), judge_comma_head=True)
 
-    def street_site_split(row_loc, existing_key, row_text, row_sub,
+    def street_site_split(self, row_loc, existing_key, row_text, row_sub,
                           house_numbered_only=False):
         """MIXED pair whose unresolved side is a street-named site that is
         not the resolved venue (`_street_site_mismatch`).
@@ -4659,9 +5128,9 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
         `house_numbered_only`: the unresolved side must also be a house-numbered
         street address ("246 Grand Avenue"), the form a per-date series URL
         cannot excuse (BL75(a))."""
-        members = grouped_rows.get(existing_key, ())
+        members = self.rows.get(existing_key, ())
         if row_loc[0] == 'id':
-            unresolved = [loc_name(members[0]) if members else '',
+            unresolved = [_group_loc_name(members[0]) if members else '',
                           (members[0].get('sublocation') or '') if members else '']
             resolved_id, resolved_rows = row_loc[1], [{'location': row_text,
                                                        'sublocation': row_sub}]
@@ -4671,79 +5140,17 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             resolved_id = resolved_rows[0].get('location_id') if resolved_rows else None
         if house_numbered_only and not _extract_street_address(unresolved[0] or ''):
             return False
-        resolved = [(location_addresses or {}).get(resolved_id)]
+        resolved = [self.location_addresses.get(resolved_id)]
         for r in resolved_rows:
             resolved += [r.get('location') or '', r.get('sublocation') or '']
         return _street_site_mismatch(unresolved, resolved)
 
-    def refs_for(key, loc_text):
+    def refs_for(self, key, loc_text):
         refs = [loc_text] if loc_text else []
-        refs.extend((location_refs or {}).get(key[1], ()))
+        refs.extend(self.location_refs.get(key[1], ()))
         return refs
 
-    def loc_name(d):
-        """The raw normalized location STRING, kept even when the row also
-        resolved to a location_id — `loc_key` drops it in that case, which is
-        what blinded the id-vs-name comparison below."""
-        return re.sub(r'\s+', ' ', (d.get('location') or '').strip().lower())
-
-    def names_denote_different_places(a_name, b_name):
-        """True only when both sides name a place AND neither name contains the
-        other. Containment is tolerated on purpose so venue ALIASES still group
-        ("Union Square Park" vs "Union Square Park, North Plaza"); it is the
-        genuinely unrelated pair that must not.
-
-        This is the only signal left when a same-named event runs at many venues
-        that all share ONE listing URL, so the URL gate cannot separate them.
-        DSNY's five "SAFE Disposal Event" rows all point at
-        /programs/safe-disposal-events.page, and Midland Beach Parking Lot 8 —
-        the one venue of the five that did not resolve to a location_id — was
-        absorbed by Union Square Park purely because their names were never
-        compared (measured 2026-09-01)."""
-        if not a_name or not b_name:
-            return False
-        return not (a_name == b_name or a_name in b_name or b_name in a_name)
-
-    def locations_conclusive(a, b):
-        """True when the two location keys were actually COMPARABLE — both
-        present and of the same kind (id-vs-id or name-vs-name).
-
-        `locations_compatible` deliberately answers True for the cases it
-        cannot decide (a missing location, or an id on one side and a bare
-        name on the other). That permissiveness is right for letting a row
-        group, but on its own it let an UNRESOLVED venue be swallowed by a
-        same-named resolved one: DSNY's "Community Recycling" runs at nine
-        different sites on nine dates, five resolved to a location_id and four
-        did not, and the four were absorbed into the first resolved group —
-        silently dropping five real venues every run and hanging Breezy Point's
-        9am-12pm slot on the Andrew Freedman Home event (measured 2026-09-01,
-        14 extracted -> 9 crawl_events).
-
-        Callers use this to know when a location verdict is too weak to group
-        on by itself and a second signal (the event URL) has to agree."""
-        return a is not None and b is not None and a[0] == b[0]
-
-    def urls_compatible(row_url, existing_urls):
-        """Gate for the substring-containment branch only: two listings that
-        carry DIFFERENT event URLs are different ticketed events, so a shorter
-        name must not swallow a longer one across a URL boundary.
-
-        Measured failure (2026-07-31, every Regal site): the chain lists
-        "PAW Patrol: The Dino Movie-Early Access" (HO00022109, Aug 8) and
-        "PAW Patrol: The Dino Movie" (HO00021331, Aug 13-20) as separate
-        detail pages. Containment fused them, the shorter name won, and the
-        regular run's eight showtimes inherited the Early Access ticket URL —
-        the same shape for "… Fan Event" and "(Sensory)" siblings.
-
-        Deliberately permissive: a missing URL on either side still groups, and
-        exact / normalized-equal names never reach this check, so a series
-        listed once per date with per-date URLs (The Boat Yard's "Family Night"
-        at /event/family-night-<date>/) still collapses into one event."""
-        if not row_url or not existing_urls:
-            return True
-        return row_url in existing_urls
-
-    def delivery_mode_split(row_loc_text, existing_key):
+    def delivery_mode_split(self, row_loc_text, existing_key):
         """BL25 A2: exactly one side is a delivery-only label ("Online") and
         the other names a physical place. Callers pair it with a URL mismatch:
         Pratt w536 lists "GCPE Graduate Admissions Information Session" twice,
@@ -4756,7 +5163,7 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
         library programs alternate Online and in-person dates on per-date
         URLs — and splitting those is a broader BL12 question."""
         texts = [(r.get('location') or '').strip()
-                 for r in grouped_rows.get(existing_key, ())]
+                 for r in self.rows.get(existing_key, ())]
         texts = [t for t in texts if t]
         row_text = (row_loc_text or '').strip()
         if not row_text or not texts:
@@ -4766,194 +5173,194 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             return not any(existing_online)
         return all(existing_online)
 
-    def find_matching_group_key(event_name, row_loc, row_url, grouped_events,
-                                normalized_group_keys, group_event_urls,
-                                row_name_loc='', row_profile=None, row_sub=''):
-        normalized_event = normalize_name_for_grouping(event_name)
-        for existing_key, existing in grouped_events.items():
-            existing_loc = loc_key(existing)
-            if not locations_compatible(row_loc, existing_loc,
-                                        row_name_loc, loc_name(existing)):
-                continue
-            # BL75: the pairwise test above only sees the group's FIRST row.
-            # An unresolved first row let every resolved venue in as a MIXED
-            # pair, so one group gathered rows at several resolved ids (DSNY
-            # cr 137157: 13 sites). Two resolved ids never share a group.
-            if row_loc is not None and row_loc[0] == 'id' and any(
-                    r.get('location_id') and r.get('location_id') != row_loc[1]
-                    for r in grouped_rows.get(existing_key, ())):
-                continue
-            normalized_existing = normalized_group_keys[existing_key]
-            name_eligible = (event_name == existing_key
-                             or normalized_event == normalized_existing
-                             or (min(len(normalized_event), len(normalized_existing)) >= 5
-                                 and (normalized_event in normalized_existing
-                                      or normalized_existing in normalized_event)))
-            if not name_eligible:
-                continue
-            # Preserve explicit format/schedule evidence before grouping can
-            # union a timed companion into its exhibition's span. The canonical
-            # merger cannot recover that distinction from an already mixed row.
-            if (row_profile is not None or companion_parent_side(
-                    event_name, existing.get('name', '')) is not None):
-                formats = {tag for grouped in grouped_rows[existing_key]
-                           for tag in grouped.get('tags', [])}
-                existing_profile = program_profile(formats, existing['occurrences'])
-                if conflicting_program_profiles(row_profile, existing_profile):
-                    continue
-                complete_formats, complete_occurrences = set(), []
-                for grouped in grouped_rows[existing_key]:
-                    evidence = input_evidence[(normalize_name_for_grouping(
-                        grouped['name']), loc_key(grouped))]
-                    complete_formats.update(evidence[0])
-                    complete_occurrences.extend(evidence[1])
-                if exhibition_companion_mismatch(
-                        event_name, *input_evidence[(normalized_event, row_loc)],
-                        existing['name'], complete_formats, complete_occurrences):
-                    continue
-            # `locations_compatible` says True both when the locations agree
-            # and when it simply could not compare them. Those are very
-            # different verdicts, and treating the second as agreement is what
-            # let one venue's event swallow another's. When the verdict is
-            # inconclusive, a matching name alone is not enough — a second
-            # signal has to agree as well.
-            inconclusive = not locations_conclusive(row_loc, existing_loc)
+    def accepts(self, existing_key, event_name, normalized_event, row_loc, row_url,
+                row_name_loc='', row_profile=None, row_sub=''):
+        """Whether a row is another session of the group's event."""
+        existing = self.events[existing_key]
+        # The name first: it is the cheap test and refuses almost every
+        # pair, where comparing two venues normalizes both of them.
+        normalized_existing = self.names[existing_key]
+        name_eligible = (event_name == existing_key
+                         or normalized_event == normalized_existing
+                         or (min(len(normalized_event), len(normalized_existing)) >= 5
+                             and (normalized_event in normalized_existing
+                                  or normalized_existing in normalized_event)))
+        if not name_eligible:
+            return False
+        existing_loc = _group_loc_key(existing)
+        if not self.locations_compatible(row_loc, existing_loc,
+                                         row_name_loc, _group_loc_name(existing)):
+            return False
+        # BL75: the pairwise test above only sees the group's FIRST row.
+        # An unresolved first row let every resolved venue in as a MIXED
+        # pair, so one group gathered rows at several resolved ids (DSNY
+        # cr 137157: 13 sites). Two resolved ids never share a group.
+        if row_loc is not None and row_loc[0] == 'id' and any(
+                r.get('location_id') and r.get('location_id') != row_loc[1]
+                for r in self.rows.get(existing_key, ())):
+            return False
+        # Preserve explicit format/schedule evidence before grouping can
+        # union a timed companion into its exhibition's span. The canonical
+        # merger cannot recover that distinction from an already mixed row.
+        if (row_profile is not None or companion_parent_side(
+                event_name, existing.get('name', '')) is not None):
+            formats = {tag for grouped in self.rows[existing_key]
+                       for tag in grouped.get('tags', [])}
+            existing_profile = program_profile(formats, existing['occurrences'])
+            if conflicting_program_profiles(row_profile, existing_profile):
+                return False
+            complete_formats, complete_occurrences = set(), []
+            for grouped in self.rows[existing_key]:
+                evidence = self.evidence[(_grouping_norm(
+                    grouped['name']), _group_loc_key(grouped))]
+                complete_formats.update(evidence[0])
+                complete_occurrences.extend(evidence[1])
+            if exhibition_companion_mismatch(
+                    event_name, *self.evidence[(normalized_event, row_loc)],
+                    existing['name'], complete_formats, complete_occurrences):
+                return False
+        # `locations_compatible` says True both when the locations agree
+        # and when it simply could not compare them. Those are very
+        # different verdicts, and treating the second as agreement is what
+        # let one venue's event swallow another's. When the verdict is
+        # inconclusive, a matching name alone is not enough — a second
+        # signal has to agree as well.
+        inconclusive = not _locations_conclusive(row_loc, existing_loc)
 
-            # Signal 1: the venue names themselves. Works even when every row
-            # shares one listing URL, which is where the URL gate below is
-            # powerless.
-            # A MIXED pair was just judged by locations_compatible, which asks
-            # the venue-shape question. Re-testing it here with raw containment
-            # is what split rooms and placeholders ("Play Area" vs
-            # "Bloomingdale Playground") off into unmapped crawl_events.
-            mixed = (row_loc is not None and existing_loc is not None
-                     and row_loc[0] != existing_loc[0])
-            if mixed:
-                unresolved = row_loc if row_loc[0] == 'name' else existing_loc
-                # An explicitly unannounced venue on another dated listing is
-                # not a room of the known venue. Keep same-URL enrichment and
-                # genuine room labels compatible.
-                if (re.fullmatch(r'(?:location not specified|venue not specified|'
-                                 r'unannounced venue|tba|tbd|to be announced|to be determined)', unresolved[1])
-                        and not urls_compatible(row_url, group_event_urls.get(existing_key))):
-                    continue
-            if mixed:
-                pass
-            elif inconclusive and names_denote_different_places(
-                    row_name_loc, loc_name(existing)):
-                continue
+        # Signal 1: the venue names themselves. Works even when every row
+        # shares one listing URL, which is where the URL gate below is
+        # powerless.
+        # A MIXED pair was just judged by locations_compatible, which asks
+        # the venue-shape question. Re-testing it here with raw containment
+        # is what split rooms and placeholders ("Play Area" vs
+        # "Bloomingdale Playground") off into unmapped crawl_events.
+        mixed = (row_loc is not None and existing_loc is not None
+                 and row_loc[0] != existing_loc[0])
+        if mixed:
+            unresolved = row_loc if row_loc[0] == 'name' else existing_loc
+            # An explicitly unannounced venue on another dated listing is
+            # not a room of the known venue. Keep same-URL enrichment and
+            # genuine room labels compatible.
+            if (re.fullmatch(r'(?:location not specified|venue not specified|'
+                             r'unannounced venue|tba|tbd|to be announced|to be determined)', unresolved[1])
+                    and not _event_urls_compatible(row_url, self.urls.get(existing_key))):
+                return False
+        if mixed:
+            pass
+        elif inconclusive and _names_denote_different_places(
+                row_name_loc, _group_loc_name(existing)):
+            return False
 
-            if (game_program_variant_mismatch(event_name, existing.get('name', ''))
-                    or library_program_variant_mismatch(event_name, existing.get('name', ''))
-                    or named_sub_event_mismatch(event_name, existing.get('name', ''))
-                    or participatory_program_variant_mismatch(event_name, existing.get('name', ''))
-                    or class_show_identity_mismatch(event_name, existing.get('name', ''))
-                    or remaining_name_identity_mismatch(event_name, existing.get('name', ''))
-                    or explicit_festival_member_mismatch(event_name, existing.get('name', ''))
-                    or festival_sibling_program_mismatch(event_name, existing.get('name', ''))
-                    or conversation_subject_mismatch(event_name, existing.get('name', ''))
-                    or copied_card_mismatch(event_name, existing.get('name', ''))
-                    # BL102: "… 🔥" / "… 🔥🔥" / "… 🔥🔥🔥" are class levels;
-                    # the normalized names drop the emoji and compare equal.
-                    or symbol_level_mismatch(event_name, existing.get('name', ''))):
-                continue
-            if event_name == existing_key or normalized_event == normalized_existing:
-                # A per-date event URL must not keep a ROOM of the resolved
-                # venue out of its own event: nyc.gov emits one
-                # ?permalinkName=...&id=<n> per date, and the dates whose location
-                # string is "Play Area" are mixed pairs (9 unmapped crawl_events
-                # in cr 122926 alone). A venue-shaped mismatch never reaches
-                # here - locations_compatible already rejected it.
-                if mixed:
-                    # BL43: but a "<venue>, <street address>" session at a
-                    # rival venue, on its own event URL, is another session
-                    # (BCCLS "Novels at Night" at Bonefish Grill vs the Upper
-                    # Saddle River library). Same-URL rows still group: a
-                    # duplicate record that adds the room's address (Hunter's
-                    # "Leubsdorf Gallery, 132 East 68th St") is one listing.
-                    if (not urls_compatible(row_url, group_event_urls.get(existing_key))
-                            and comma_rival_session(row_loc, existing_loc,
-                                                    row_name_loc, loc_name(existing))):
-                        continue
-                    # BL25 A2: nor is an online session on its own URL a
-                    # date of the same-titled in-person event.
-                    if (not urls_compatible(row_url, group_event_urls.get(existing_key))
-                            and delivery_mode_split(row_name_loc, existing_key)):
-                        continue
-                    # BL75: nor a street-named site on its own page whose
-                    # streets are not the resolved venue's. A per-date URL of
-                    # one series ("Play Area" dates of one nyc.gov record
-                    # family) excuses a room or a bare street, but not a
-                    # house-numbered address on another street: nyc.gov w1
-                    # "Delivery Worker Outreach" at 246 Grand Avenue and at
-                    # 22 Linden Blvd (Flatbush Library) are two sites whose
-                    # ?permalinkName=…&id=<n> URLs share one stem (cr 148278,
-                    # BL75(a) 2026-12-04).
-                    if (row_url and group_event_urls.get(existing_key)
-                            and not urls_compatible(row_url, group_event_urls.get(existing_key))
-                            and street_site_split(
-                                row_loc, existing_key, row_name_loc, row_sub,
-                                house_numbered_only=any(
-                                    _same_series_url(row_url, u)
-                                    for u in group_event_urls[existing_key]))):
-                        continue
-                    return existing_key
-                # Signal 2: the event URL. Two listings carrying different
-                # event URLs are different events — the same reasoning
-                # `urls_compatible` already applies to the containment branch.
-                # Rows resolving to the SAME location id never reach here, so a
-                # series listed once per date with per-date URLs still collapses.
-                if inconclusive and not urls_compatible(
-                        row_url, group_event_urls.get(existing_key)):
-                    continue
+        if (game_program_variant_mismatch(event_name, existing.get('name', ''))
+                or library_program_variant_mismatch(event_name, existing.get('name', ''))
+                or named_sub_event_mismatch(event_name, existing.get('name', ''))
+                or participatory_program_variant_mismatch(event_name, existing.get('name', ''))
+                or class_show_identity_mismatch(event_name, existing.get('name', ''))
+                or remaining_name_identity_mismatch(event_name, existing.get('name', ''))
+                or explicit_festival_member_mismatch(event_name, existing.get('name', ''))
+                or festival_sibling_program_mismatch(event_name, existing.get('name', ''))
+                or conversation_subject_mismatch(event_name, existing.get('name', ''))
+                or copied_card_mismatch(event_name, existing.get('name', ''))
+                # BL102: "… 🔥" / "… 🔥🔥" / "… 🔥🔥🔥" are class levels;
+                # the normalized names drop the emoji and compare equal.
+                or symbol_level_mismatch(event_name, existing.get('name', ''))):
+            return False
+        if event_name == existing_key or normalized_event == normalized_existing:
+            # A per-date event URL must not keep a ROOM of the resolved
+            # venue out of its own event: nyc.gov emits one
+            # ?permalinkName=...&id=<n> per date, and the dates whose location
+            # string is "Play Area" are mixed pairs (9 unmapped crawl_events
+            # in cr 122926 alone). A venue-shaped mismatch never reaches
+            # here - locations_compatible already rejected it.
+            if mixed:
+                # BL43: but a "<venue>, <street address>" session at a
+                # rival venue, on its own event URL, is another session
+                # (BCCLS "Novels at Night" at Bonefish Grill vs the Upper
+                # Saddle River library). Same-URL rows still group: a
+                # duplicate record that adds the room's address (Hunter's
+                # "Leubsdorf Gallery, 132 East 68th St") is one listing.
+                if (not _event_urls_compatible(row_url, self.urls.get(existing_key))
+                        and self.comma_rival_session(row_loc, existing_loc,
+                                                     row_name_loc, _group_loc_name(existing))):
+                    return False
+                # BL25 A2: nor is an online session on its own URL a
+                # date of the same-titled in-person event.
+                if (not _event_urls_compatible(row_url, self.urls.get(existing_key))
+                        and self.delivery_mode_split(row_name_loc, existing_key)):
+                    return False
+                # BL75: nor a street-named site on its own page whose
+                # streets are not the resolved venue's. A per-date URL of
+                # one series ("Play Area" dates of one nyc.gov record
+                # family) excuses a room or a bare street, but not a
+                # house-numbered address on another street: nyc.gov w1
+                # "Delivery Worker Outreach" at 246 Grand Avenue and at
+                # 22 Linden Blvd (Flatbush Library) are two sites whose
+                # ?permalinkName=…&id=<n> URLs share one stem (cr 148278,
+                # BL75(a) 2026-12-04).
+                if (row_url and self.urls.get(existing_key)
+                        and not _event_urls_compatible(row_url, self.urls.get(existing_key))
+                        and self.street_site_split(
+                            row_loc, existing_key, row_name_loc, row_sub,
+                            house_numbered_only=any(
+                                _same_series_url(row_url, u)
+                                for u in self.urls[existing_key]))):
+                    return False
+                return True
+            # Signal 2: the event URL. Two listings carrying different
+            # event URLs are different events — the same reasoning
+            # `_event_urls_compatible` already applies to the containment branch.
+            # Rows resolving to the SAME location id never reach here, so a
+            # series listed once per date with per-date URLs still collapses.
+            # Nor does one whose rows name no place at all, as long as the
+            # URLs themselves read as one series.
+            if inconclusive and not _event_urls_compatible(
+                    row_url, self.urls.get(existing_key)):
+                if row_loc is not None or existing_loc is not None or not any(
+                        _same_series_url(row_url, u)
+                        or _copied_page_urls(normalized_event, row_url, u)
+                        for u in self.urls[existing_key]):
+                    return False
+            return True
+        if len(normalized_event) >= 5 and len(normalized_existing) >= 5:
+            if normalized_event in normalized_existing or normalized_existing in normalized_event:
+                if not _event_urls_compatible(row_url, self.urls.get(existing_key)):
+                    return False
+                # BL25 A1: "<course> II" is not a date of "<course>".
+                if _trailing_sequence_marker_only(event_name, existing.get('name', '')):
+                    return False
+                return True
+        return False
+
+    def key_for(self, event_name, row_loc, row_url, row_name_loc='', row_profile=None, row_sub=''):
+        """The key of the first group that accepts the row, or a new one."""
+        normalized_event = _grouping_norm(event_name)
+        for existing_key in self.events:
+            if self.accepts(existing_key, event_name, normalized_event, row_loc, row_url,
+                            row_name_loc, row_profile, row_sub):
                 return existing_key
-            if len(normalized_event) >= 5 and len(normalized_existing) >= 5:
-                if normalized_event in normalized_existing or normalized_existing in normalized_event:
-                    if not urls_compatible(row_url, group_event_urls.get(existing_key)):
-                        continue
-                    # BL25 A1: "<course> II" is not a date of "<course>".
-                    if _trailing_sequence_marker_only(event_name, existing.get('name', '')):
-                        continue
-                    return existing_key
         # No location-compatible group matched. If the plain name is already a
         # key, it belongs to a location-INCOMPATIBLE group (a compatible one
         # would have matched above) — returning it here would silently merge two
         # distinct venues that share an event name (e.g. Puzzled Pint's identical
         # monthly theme running the same night at Farm.One and Beer Authority).
         # Return a location-scoped key so the two stay separate.
-        if event_name in grouped_events:
-            return (event_name, row_loc)
-        return event_name
+        if event_name not in self.events:
+            return event_name
+        # That scoped key can itself belong to a group this row was just refused
+        # by (another ticket page, format or class level at the same place), so
+        # a taken key gets a counter: filing the row there would fuse the very
+        # sessions the tests above kept apart, for the third row onwards only.
+        scoped_key, copies = (event_name, row_loc), 1
+        while scoped_key in self.events:
+            copies += 1
+            scoped_key = (event_name, row_loc, copies)
+        return scoped_key
 
-    grouped_events = {}
-    grouped_rows = {}
-    normalized_group_keys = {}
-    # Event-specific URLs per group (source_url excluded) — the containment
-    # branch consults these via urls_compatible.
-    group_event_urls = {}
-    # {group_key: {row_url: [occurrence, ...]}}: which dated session came from
-    # which permalink. Grouping keeps same-titled per-date pages together (the
-    # Boat Yard "Family Night" shape), and the merger needs this map to route a
-    # session whose page another event already owns (BL52).
-    group_url_sessions = {}
-    # A discrete exhibition run is broad only after several rows are seen.
-    # Inspect its complete same-title/venue evidence before the first date can
-    # be swallowed by an earlier reception card. Keep this separate from the
-    # per-row format guard: identical titles can still denote opposite formats.
-    input_evidence = {}
-    for row in rows:
-        key = (normalize_name_for_grouping(unescape_event_name(row.get('name') or '')),
-               loc_key(row))
-        formats, occurrences = input_evidence.setdefault(key, (set(), []))
-        formats.update(row.get('tags') or [])
-        occurrences.append((row.get('start_date'),
-                            _standardize_time(row.get('start_time', '')),
-                            row.get('end_date'),
-                            _standardize_time(row.get('end_time', ''))))
-    for row_dict in rows:
+    def add(self, row_dict):
+        """File one extracted row under its event, opening a group if none takes it."""
         event_name = row_dict.get('name')
         if not event_name:
-            continue
+            return
 
         # Decode HTML entities (&aacute; &amp; …) before any grouping or dedupe
         # comparison, so an entity-encoded name and its decoded twin collapse
@@ -4963,7 +5370,7 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             row_dict['name'] = event_name
 
         if event_name.upper().startswith(('CANCELED:', 'CANCELLED:', 'KIM:', 'KIM -')):
-            continue
+            return
 
         # Normalize mostly-caps names to title case
         event_name = normalize_event_name_caps(event_name)
@@ -4981,20 +5388,19 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             _standardize_time(row_dict.get('end_time', ''))
         ]
 
-        row_url = absolutize_url(row_dict.get('url'), source_url)
-        group_key = find_matching_group_key(
-            event_name, loc_key(row_dict), row_url, grouped_events,
-            normalized_group_keys, group_event_urls, loc_name(row_dict),
+        row_url = absolutize_url(row_dict.get('url'), self.source_url)
+        group_key = self.key_for(
+            event_name, _group_loc_key(row_dict), row_url, _group_loc_name(row_dict),
             program_profile(row_dict.get('tags', []), [occurrence]),
             (row_dict.get('sublocation') or '').strip())
-        grouped_rows.setdefault(group_key, []).append(row_dict)
+        self.rows.setdefault(group_key, []).append(row_dict)
         if row_url:
-            group_event_urls.setdefault(group_key, set()).add(row_url)
-            sessions = group_url_sessions.setdefault(group_key, {}).setdefault(row_url, [])
+            self.urls.setdefault(group_key, set()).add(row_url)
+            sessions = self.url_sessions.setdefault(group_key, {}).setdefault(row_url, [])
             if occurrence[0] and occurrence not in sessions:
                 sessions.append(list(occurrence))
 
-        if group_key not in grouped_events:
+        if group_key not in self.events:
             base_event = {k: v for k, v in row_dict.items()
                          if k not in ['start_date', 'start_time', 'end_date', 'end_time', 'sublocation', 'url',
                                       SYNTHESIZED_ENDPOINT_KEY]}
@@ -5006,39 +5412,55 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
 
             # Prefer event-specific URL over source_url (which is often generic)
             urls = []
-            url = absolutize_url(row_dict.get('url'), source_url)
+            url = absolutize_url(row_dict.get('url'), self.source_url)
             if url:
                 urls.append(url)
-            if source_url and source_url not in urls:
-                urls.append(source_url)
+            if self.source_url and self.source_url not in urls:
+                urls.append(self.source_url)
             base_event['urls'] = urls
 
-            grouped_events[group_key] = base_event
+            self.events[group_key] = base_event
             # Key off the event name, not group_key: the latter may be a
             # (name, loc) tuple for location-disambiguated groups, which
-            # normalize_name_for_grouping can't consume.
-            normalized_group_keys[group_key] = normalize_name_for_grouping(event_name)
+            # _grouping_norm can't consume.
+            self.names[group_key] = _grouping_norm(event_name)
         else:
-            existing_name = grouped_events[group_key]['name']
+            existing_name = self.events[group_key]['name']
             if len(event_name) < len(existing_name):
-                grouped_events[group_key]['name'] = event_name
+                self.events[group_key]['name'] = event_name
 
-            url = absolutize_url(row_dict.get('url'), source_url)
-            if url and url not in grouped_events[group_key]['urls']:
-                grouped_events[group_key]['urls'].append(url)
+            url = absolutize_url(row_dict.get('url'), self.source_url)
+            if url and url not in self.events[group_key]['urls']:
+                self.events[group_key]['urls'].append(url)
 
-        if occurrence not in grouped_events[group_key]['occurrences']:
-            grouped_events[group_key]['occurrences'].append(occurrence)
+        if occurrence not in self.events[group_key]['occurrences']:
+            self.events[group_key]['occurrences'].append(occurrence)
         if row_dict.get(SYNTHESIZED_ENDPOINT_KEY):
             # Copy: run-end cleanup below may rewrite the occurrence in place,
             # and a rewritten slot must not keep the marker.
-            grouped_events[group_key].setdefault(SYNTHESIZED_ENDPOINT_KEY, []).append(
+            self.events[group_key].setdefault(SYNTHESIZED_ENDPOINT_KEY, []).append(
                 (list(occurrence), row_dict[SYNTHESIZED_ENDPOINT_KEY]))
+
+
+def group_event_occurrences(rows, source_url=None, location_refs=None,
+                            location_addresses=None, _split_editions=True):
+    """Groups event rows by name and consolidates their occurrences.
+
+    `location_refs`: {location_id -> [reference strings]} (the resolved venue's
+    name, address, aliases) so a MIXED id-vs-name pair can ask whether the bare
+    string is a room of that venue or a rival venue (`_venue_shaped_mismatch`).
+    `location_addresses`: {location_id -> street address} for the BL75
+    street-site test (`_street_site_mismatch`).
+    """
+    rows = list(rows)
+    groups = _OccurrenceGroups(rows, source_url, location_refs, location_addresses)
+    for row_dict in rows:
+        groups.add(row_dict)
 
     # Post-process: detect and clear "run end dates"
     # If multiple occurrences have the same end_date but different start_dates,
     # the end_date is likely the show's run end date, not each occurrence's end
-    for event in grouped_events.values():
+    for event in groups.events.values():
         occurrences = event.get('occurrences', [])
         if len(occurrences) > 3:
             # Check if all occurrences have the same non-empty end_date
@@ -5056,17 +5478,17 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
     # merger collapses (date, start, end_date) for an existing event, but a new
     # event takes its occurrence list as-is, so both rows were stored (Art
     # Studio NY w6356, 2026-11-12). Drop the open-ended copy here.
-    for event in grouped_events.values():
+    for event in groups.events.values():
         event['occurrences'] = drop_open_ended_copies(event.get('occurrences', []))
 
     from session_details import (preserve_session_details, shared_session_emoji,
                                  shared_session_tags, split_editions)
     grouped = []
-    for key, event in grouped_events.items():
+    for key, event in groups.events.items():
         # Dates whose texts disagree on a price, age band or class count are
         # separate events (user ruling 2026-11-11): regroup each edition on
         # its own rows and mark it so the merger keeps the editions apart.
-        editions = split_editions(grouped_rows[key]) if _split_editions else None
+        editions = split_editions(groups.rows[key]) if _split_editions else None
         if editions:
             for edition_key, edition_rows in editions:
                 for edition in group_event_occurrences(
@@ -5075,11 +5497,11 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
                     edition['edition_key'] = edition_key
                     grouped.append(edition)
             continue
-        preserve_session_details(event, grouped_rows[key])
+        preserve_session_details(event, groups.rows[key])
         # One session's theme is not the series' (see shared_session_tags): the
         # fused record keeps the tags most sessions carry, and the emoji of the
         # sessions whose text became its description.
-        shared = shared_session_tags(grouped_rows[key])
+        shared = shared_session_tags(groups.rows[key])
         if shared is not None:
             _, root_tags = _load_tag_ancestor_map()
             if (root_tags and 'Other' not in shared
@@ -5087,11 +5509,11 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
                 shared.append('Other')
             event['tags'] = shared
             if event.get('session_details'):
-                event['emoji'] = shared_session_emoji(event, grouped_rows[key]) or event.get('emoji')
+                event['emoji'] = shared_session_emoji(event, groups.rows[key]) or event.get('emoji')
         # Only a group fused from two or more permalinks needs the map. The
         # run-end cleanup above may have blanked an end_date in the occurrence
         # list; the merger matches sessions by start_date, which it never edits.
-        url_sessions = {u: s for u, s in group_url_sessions.get(key, {}).items() if s}
+        url_sessions = {u: s for u, s in groups.url_sessions.get(key, {}).items() if s}
         if len(url_sessions) >= 2:
             event['url_sessions'] = url_sessions
         grouped.append(event)
@@ -5215,6 +5637,17 @@ def _within_metres(a, b, limit):
 # its Eli M. Black Lifelong Learning Center (11 E 89th St) is about 210 m; a
 # campus annex is a few blocks at most.
 _SUBLOCATION_ALIAS_MAX_METRES = 400
+# BL123(k), 2026-12-06: an OFF-SITE meeting place the organizer names in the
+# sublocation ("Hicksville Public Library" + "Broadway Mall", 1.4 km; Somerville
+# library programs at a church or coffee lounge) is not a room of the parent, so
+# the 400 m annex radius refused it. Within this radius the scoped alias still
+# routes when its target is NOT one of the website's own linked venues: an
+# organizer's room alias ("Main Hall" -> its own hall) can never drag a listing
+# at another of its buildings. Replay over 120 days of stored crawl_events
+# (18,500 location/sublocation pairs): 11 pairs newly route, all to the named
+# off-site venue (`.scratch/fix1206/crawl/hx_replay.py`); w316 "Off-Site" ->
+# Film Forum (4.4 km) and a 22 km alias stay refused.
+_SUBLOCATION_ALIAS_OFFSITE_MAX_METRES = 3000
 
 
 def _parent_qualified_feature_key(location_name_raw, locations_map):
@@ -5478,6 +5911,23 @@ def _significant_leftovers(tokens):
         if len(t) >= 3 or t.isdigit():
             sig.add(t)
     return sig
+
+
+def _leading_place_word(name, shared):
+    """{first word} when a generic venue word OPENS a multi-word name and the
+    other name lacks it: there it is part of a place name, not the venue type.
+
+    "Park Ridge Library" vs "Bay Ridge Library": `_significant_leftovers` drops
+    "park" as a venue-type word, leaving the NJ town nothing to set against
+    "bay", so the token tripwire pinned it to Brooklyn at 0.91 (2026-12-14).
+    Only the leading position counts — a trailing "Park"/"Garden" is still the
+    venue type ("Crotona Park Tennis House" / "Crotona Tennis House").
+    """
+    words = name.split()
+    if (len(words) > 1 and words[0] not in shared
+            and words[0] in GENERIC_LOCATION_WORDS and len(words[0]) >= 3):
+        return {words[0]}
+    return set()
 
 
 CROSS_SITE_ALT_MAX_NAME_SPREAD = 10
@@ -6446,6 +6896,9 @@ _ADDR_LONG_TO_SHORT = {
     'terrace': 'ter',
     # "Saint Marks Ave" → "St Marks Ave" (matches DB form "St Marks Ave")
     'saint': 'st',
+    # "Adam Clayton Powell Junior Boulevard" → "... Jr Blvd" (Google's form;
+    # loc 3584, run1208 address scan)
+    'junior': 'jr',
 }
 _ADDR_WORD_NUMS = {
     'first': '1st', 'second': '2nd', 'third': '3rd', 'fourth': '4th',
@@ -8048,7 +8501,7 @@ def _is_brand_family_name(locations_map, key):
 
 
 def build_websites_map(cursor):
-    """Builds a map for URL-to-extra_tags mapping from the database."""
+    """Builds the website_id -> default tags map from the database."""
     return db.get_websites_with_tags(cursor)
 
 
@@ -8091,42 +8544,19 @@ def _branch_address_probes(location_name_raw, normalized_loc, sublocation_name_r
     return probes
 
 
-def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, event_name_raw, locations_map, website_id=None, _retry_without_address=False):
-    """Finds the best matching location ID for an event.
+# A step's answer when the event must stay unmapped: no later step may guess.
+_UNMAPPED = object()
 
-    Matching cascade (checked in priority order, first match wins):
-      1. Website-scoped alternate names (highest priority — exact match for this website)
-      2. Exact name match (against names, alternate_names, short_names)
-      3. Address match (normalized street address comparison)
-      3.5. Single-venue website authority (a single-venue website's own venue wins
-           over arbitrary same-brand prefix/fuzzy matches when the name is generic)
-      3.6. "<venue> at <container>": the venue half exactly names a location that
-           sits inside the container ("Pier 97 at Hudson River Park" → Pier 97)
-      4. Prefix match (location name starts with known name, ≥PREFIX_MATCH_COVERAGE to avoid generics)
-      5. Fuzzy match (Levenshtein ratio ≥ FUZZY_MATCH_THRESHOLD)
-      5c. Cross-website exact match on a curated website-scoped alternate name
-          (last resort, unambiguous only — beats leaving the event unmapped)
-      5d. Parenthetical parent venue ("Main Pool (in Crotona Park)" → Crotona
-          Park) — last resort, exact + unambiguous only
-      5e. "<something> at <container>" where only the container resolves
-          ("Purslane Cafe at Prospect Park Boathouse" → the Boathouse) — same rules as 5d
-      6. Source site fallback (website name matches a location name)
-      7. Website-linked location fallback (single-venue website, empty/virtual location_name)
 
-    Each tier tries location_name, sublocation, and event_name variants.
-    Within a tier, results are scored and the best match is selected.
+def _first_match(match):
+    """Get first item if list, otherwise return as-is."""
+    return match[0] if isinstance(match, list) else match
 
-    Args:
-        location_name_raw: The location name from the event
-        sublocation_name_raw: The sublocation name from the event
-        source_site_name: The source website name
-        event_name_raw: The event name
-        locations_map: The locations map from build_locations_map()
-        website_id: Optional website ID for website-scoped alternate name matching
 
-    Returns:
-        Dict with id, emoji keys, or None if no match found.
-    """
+def _location_query(location_name_raw, sublocation_name_raw, source_site_name, event_name_raw,
+                    locations_map, website_id):
+    """What every step of `get_location_id` reads: the source strings, the keys
+    built from them, and the guards a candidate has to pass."""
     normalized_loc = _normalize_location_name(location_name_raw)
     raw_loc_lower = (location_name_raw or '').strip().lower()
     normalized_subloc = _normalize_location_name(sublocation_name_raw)
@@ -8301,14 +8731,59 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
             'step': step,
         }
 
-    def get_first(match):
-        """Get first item if list, otherwise return as-is."""
-        return match[0] if isinstance(match, list) else match
-
     # Keys the index only carries because normalization collapsed a longer name
     # onto them. Admitted to the EXACT tiers (Steps 1-2) and to nothing else —
     # see `short_index_keys` in build_locations_map.
     short_index_keys = locations_map.get('short_index_keys', frozenset())
+
+    # A single-venue site abbreviating itself must not be captured by an
+    # unrelated location that happens to own that acronym as its whole name.
+    # secretrisoclub.com emits "SRC"; an exact match on names["src"] handed six
+    # events to a DUMBO art space also called SRC, three miles from Bushwick.
+    # Only the extracted location name itself is checked (not the mangled
+    # variants or the event name), and only when the acronym expands to exactly
+    # the venue this website is linked to — so a genuinely different venue named
+    # in full still wins the exact match, as it should.
+    home_venue = _single_linked_venue(locations_map, website_id)
+    home_is_initialism = (
+        home_venue is not None
+        and _is_initialism_of(normalized_loc, home_venue.get('name') or '')
+    )
+
+    # The "<venue> at <container>" halves (Steps 3.6 and 5e).
+    venue_at = _split_venue_at_container(location_name_raw)
+    venue_text = f"{location_name_raw or ''} {sublocation_name_raw or ''}"
+
+    # Every name tier, for the steps that scan keys (5 and 6).
+    all_tiers = [
+        (0, locations_map.get('names', {})),
+        (1, locations_map.get('alternate_names', {})),
+        (2, locations_map.get('short_names', {}))
+    ]
+    # This website's own curated aliases (Step 1).
+    website_tier = (locations_map.get('website_scoped', {}).get(website_id) or {}
+                    if website_id else {})
+    if website_tier:
+        all_tiers.insert(0, (-1, website_tier))
+
+    return SimpleNamespace(
+        location_name_raw=location_name_raw, sublocation_name_raw=sublocation_name_raw,
+        source_site_name=source_site_name, locations_map=locations_map, website_id=website_id,
+        normalized_loc=normalized_loc, normalized_subloc=normalized_subloc,
+        normalized_name=normalized_name, full_loc=full_loc, raw_loc_lower=raw_loc_lower,
+        raw_geo_fields=raw_geo_fields, venue_text=venue_text, city_only=city_only,
+        area_classes=area_classes, location_keys=location_keys, short_exact_keys=short_exact_keys,
+        heuristic_keys=heuristic_keys, search_keys=search_keys,
+        primary_search_keys=primary_search_keys, website_alt_keys=website_alt_keys,
+        short_index_keys=short_index_keys, home_venue=home_venue,
+        home_is_initialism=home_is_initialism, venue_at=venue_at, website_tier=website_tier,
+        all_tiers=all_tiers, conflicts=conflicts, make_result=make_result)
+
+
+def _match_tba(q):
+    location_name_raw, sublocation_name_raw = q.location_name_raw, q.sublocation_name_raw
+    locations_map, website_id = q.locations_map, q.website_id
+    normalized_loc, raw_loc_lower, make_result = q.normalized_loc, q.raw_loc_lower, q.make_result
 
     # Step 0 (BL56): a not-yet-announced venue ("TBA", "TBA - Brooklyn",
     # "TBA - The Bakery"). What follows the "TBA" is a HINT, so it may only
@@ -8336,7 +8811,7 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         # borough, so "TBA (Queens)" collapses to the same "tba" key as RA's
         # curated "TBA Brooklyn" alias.
         pin = _area_pin(locations_map, tba_hint)
-        return make_result(pin, 'tba_area') if pin else None
+        return (pin and make_result(pin, 'tba_area')) or _UNMAPPED
     if tba_hint:
         hint_keys = [k for k in dict.fromkeys((
             raw_loc_lower, normalized_loc,
@@ -8355,7 +8830,15 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         if (match is not None and match is not _AMBIGUOUS_ADDRESS
                 and (result := make_result(match, 'tba_address'))):
             return result
-        return make_result(pin, 'tba_area') if (pin := _area_pin(locations_map, tba_hint)) else None
+        pin = _area_pin(locations_map, tba_hint)
+        return (pin and make_result(pin, 'tba_area')) or _UNMAPPED
+    return None
+
+
+def _match_branch_address(q):
+    location_name_raw, sublocation_name_raw = q.location_name_raw, q.sublocation_name_raw
+    locations_map, normalized_loc = q.locations_map, q.normalized_loc
+    make_result = q.make_result
 
     # Step 0b: a bare brand plus a unique branch address identifies that branch
     # more precisely than the unqualified primary name of another branch.
@@ -8404,112 +8887,146 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                     and branch.get('id') in family
                     and (result := make_result(branch, 'branch_address'))):
                 return result
+    return None
+
+
+def _match_website_alias(q):
+    location_name_raw, sublocation_name_raw = q.location_name_raw, q.sublocation_name_raw
+    locations_map, website_id = q.locations_map, q.website_id
+    website_alt_keys, website_tier, make_result = q.website_alt_keys, q.website_tier, q.make_result
 
     # Step 1: Website-scoped alternate names (highest priority, most specific).
     # Uses primary_search_keys, not heuristic variants — user-curated mappings
     # should win, and a per-website override deserves the original input.
-    if website_id and website_id in locations_map.get('website_scoped', {}):
-        website_tier = locations_map['website_scoped'][website_id]
-        for key in website_alt_keys:
-            if key in website_tier:
-                # The ONE thing curation cannot speak for: the key is the
-                # COLLAPSED form, so a curated "Downtown Manhattan" alias also
-                # answers to "Downtown Brooklyn" (both are the bare "downtown").
-                # That is the collapse overreaching, not a mapping anyone chose
-                # — MAS (w494) has exactly this alias, and all 36 of its
-                # "Downtown Brooklyn" rows resolve to Lower Manhattan. Only an
-                # area conflict is checked here; every other heuristic still
-                # yields to the curated mapping.
-                if _alias_names_anothers_address(
-                        locations_map, key, website_tier[key],
-                        f"{location_name_raw or ''} {sublocation_name_raw or ''}", website_id):
-                    continue
-                if (result := make_result(website_tier[key], 'website_alt', guard='area')):
-                    return result
-
-        # Step 1b: the FEATURE half of a "<Parent venue> — <specific feature>"
-        # string. Measured 2026-09-02: the more specific the source got, the
-        # worse the resolver did — "Brooklyn Bridge Park — Pier 3 Central Lawn"
-        # resolved to the whole 85-acre park (loc 140) while an earlier crawl of
-        # the same page, emitting the bare "Pier 3", resolved correctly to Pier
-        # 3 at Brooklyn Bridge Park. The qualifier was present and being thrown
-        # away, and Step 3.5 (single-venue website authority, w162 is linked to
-        # the park) answered with the parent before prefix/fuzzy saw anything.
-        #
-        # Three gates, because a bare feature key is the string that must never
-        # pick a venue on its own:
-        #   * `_parent_qualified_feature_key` requires an explicit delimiter and
-        #     a leading half that EXACTLY names a location;
-        #   * the lookup is confined to the website-scoped tier, which is
-        #     hand-curated per website — w162 curates "pier 3 central lawn",
-        #     "pier 2 turf", "greenway terrace" precisely for this site. The
-        #     global tiers never see the key: a bare feature name pulling an
-        #     event onto an unrelated venue that happens to share it is the
-        #     sibling-hijack risk documented on `composite_keys` below; and
-        #   * `_child_of_parent` requires the answer to actually sit inside the
-        #     parent, which is what makes the trailing half "more specific"
-        #     rather than merely "the other half".
-        #
-        # Runs AFTER the loop above, so every key the source itself supplied
-        # still wins; this can only ever convert a non-Step-1 result into a
-        # Step 1 one.
-        split = _parent_qualified_feature_key(location_name_raw, locations_map)
-        if split and split[1] in website_tier:
-            parent_key, feature_key = split
-            cand = get_first(website_tier[feature_key])
-            if (_child_of_parent(cand, parent_key)
-                    and (result := make_result(cand, 'website_alt_feature', guard='area'))):
+    for key in website_alt_keys:
+        if key in website_tier:
+            # The ONE thing curation cannot speak for: the key is the
+            # COLLAPSED form, so a curated "Downtown Manhattan" alias also
+            # answers to "Downtown Brooklyn" (both are the bare "downtown").
+            # That is the collapse overreaching, not a mapping anyone chose
+            # — MAS (w494) has exactly this alias, and all 36 of its
+            # "Downtown Brooklyn" rows resolve to Lower Manhattan. Only an
+            # area conflict is checked here; every other heuristic still
+            # yields to the curated mapping.
+            if _alias_names_anothers_address(
+                    locations_map, key, website_tier[key],
+                    f"{location_name_raw or ''} {sublocation_name_raw or ''}", website_id):
+                continue
+            if (result := make_result(website_tier[key], 'website_alt', guard='area')):
                 return result
+    return None
 
-        # Step 1c (BL105): the SUBLOCATION alone is a website-scoped alias of a
-        # different location, and the location_name exactly names the parent.
-        # Park Avenue Synagogue w6202 writes location_name "Park Avenue
-        # Synagogue" with sublocation "89th Street" for programs in its Eli M.
-        # Black Lifelong Learning Center (13050, 11 E 89th St). w6202 curates
-        # the alias "89th Street" -> 13050, but no search key is the bare
-        # sublocation, so Step 2 answered with the sanctuary row 12595 and every
-        # such listing needed a venue override. Step 1b does not cover it: there
-        # is no delimiter inside the location name, and 13050 is not named or
-        # addressed as inside 12595.
-        #
-        # The composite-key comment below explains why a sublocation is never
-        # a search key on its own ("Pier 6", "Studio A" would pull events onto
-        # unrelated venues). Three gates keep this inside that rule:
-        #   * the sublocation key is looked up in THIS website's curated tier
-        #     only — a person mapped exactly that string for exactly this site;
-        #   * the location_name must EXACTLY and unambiguously name a location
-        #     (the parent) that is one of THIS website's own linked venues
-        #     (`website_locations`). Measured 2026-11-24 over every stored
-        #     crawl_event with a sublocation: without the link gate the rule
-        #     moved 247 distinct rows, and the wrong ones were all a parent
-        #     the site merely lists, with an alias naming its CONTAINER or a
-        #     co-tenant: NYC Parks "Old Stone House" + "Washington Park" ->
-        #     J.J. Byrne Playground, Seaport Museum "Bowne & Co." + "Seaport
-        #     Museum" -> the museum, "The Attic" + "20 Meadow Street" ->
-        #     Hello Meadow;
-        #   * a delivery-only sublocation ("Online only", "Zoom") names no
-        #     place, so it never moves a listing off the venue it names
-        #     (NYPL "Stavros Niarchos Foundation Library (SNFL)" + "Online
-        #     only" would otherwise go to the w3 "Online only" alias);
-        #   * the alias target must be the parent's neighbour (within
-        #     `_SUBLOCATION_ALIAS_MAX_METRES`) or named/addressed as its child.
-        #     A site-wide room alias ("Main Hall" -> the organizer's hall) must
-        #     not drag a listing at a DIFFERENT named venue that has its own
-        #     "Main Hall" across town.
-        if (normalized_subloc and normalized_subloc in website_tier and normalized_loc
-                and not _delivery_only_location(sublocation_name_raw or '')):
-            target = get_first(website_tier[normalized_subloc])
-            parent = _exact_unambiguous(locations_map, normalized_loc, website_id,
-                                        ('website_scoped', 'names', 'alternate_names'))
-            linked_ids = {v.get('id') for v in
-                          locations_map.get('website_linked', {}).get(website_id, ())}
-            if (parent is not None and target is not None
-                    and parent.get('id') in linked_ids
-                    and target.get('id') != parent.get('id')
-                    and (_within_metres(target, parent, _SUBLOCATION_ALIAS_MAX_METRES)
-                         or _child_of_parent(target, normalized_loc))
-                    and (result := make_result(target, 'website_alt_sublocation', guard='area'))):
-                return result
+
+def _match_website_alias_feature(q):
+    location_name_raw, locations_map = q.location_name_raw, q.locations_map
+    website_tier, make_result = q.website_tier, q.make_result
+
+    # Step 1b: the FEATURE half of a "<Parent venue> — <specific feature>"
+    # string. Measured 2026-09-02: the more specific the source got, the
+    # worse the resolver did — "Brooklyn Bridge Park — Pier 3 Central Lawn"
+    # resolved to the whole 85-acre park (loc 140) while an earlier crawl of
+    # the same page, emitting the bare "Pier 3", resolved correctly to Pier
+    # 3 at Brooklyn Bridge Park. The qualifier was present and being thrown
+    # away, and Step 3.5 (single-venue website authority, w162 is linked to
+    # the park) answered with the parent before prefix/fuzzy saw anything.
+    #
+    # Three gates, because a bare feature key is the string that must never
+    # pick a venue on its own:
+    #   * `_parent_qualified_feature_key` requires an explicit delimiter and
+    #     a leading half that EXACTLY names a location;
+    #   * the lookup is confined to the website-scoped tier, which is
+    #     hand-curated per website — w162 curates "pier 3 central lawn",
+    #     "pier 2 turf", "greenway terrace" precisely for this site. The
+    #     global tiers never see the key: a bare feature name pulling an
+    #     event onto an unrelated venue that happens to share it is the
+    #     sibling-hijack risk documented on `composite_keys` below; and
+    #   * `_child_of_parent` requires the answer to actually sit inside the
+    #     parent, which is what makes the trailing half "more specific"
+    #     rather than merely "the other half".
+    #
+    # Runs AFTER the loop above, so every key the source itself supplied
+    # still wins; this can only ever convert a non-Step-1 result into a
+    # Step 1 one.
+    split = _parent_qualified_feature_key(location_name_raw, locations_map)
+    if split and split[1] in website_tier:
+        parent_key, feature_key = split
+        cand = _first_match(website_tier[feature_key])
+        if (_child_of_parent(cand, parent_key)
+                and (result := make_result(cand, 'website_alt_feature', guard='area'))):
+            return result
+    return None
+
+
+def _match_website_alias_sublocation(q):
+    sublocation_name_raw, locations_map = q.sublocation_name_raw, q.locations_map
+    website_id, normalized_loc = q.website_id, q.normalized_loc
+    normalized_subloc, website_tier, make_result = q.normalized_subloc, q.website_tier, q.make_result
+
+    # Step 1c (BL105): the SUBLOCATION alone is a website-scoped alias of a
+    # different location, and the location_name exactly names the parent.
+    # Park Avenue Synagogue w6202 writes location_name "Park Avenue
+    # Synagogue" with sublocation "89th Street" for programs in its Eli M.
+    # Black Lifelong Learning Center (13050, 11 E 89th St). w6202 curates
+    # the alias "89th Street" -> 13050, but no search key is the bare
+    # sublocation, so Step 2 answered with the sanctuary row 12595 and every
+    # such listing needed a venue override. Step 1b does not cover it: there
+    # is no delimiter inside the location name, and 13050 is not named or
+    # addressed as inside 12595.
+    #
+    # The composite-key comment below explains why a sublocation is never
+    # a search key on its own ("Pier 6", "Studio A" would pull events onto
+    # unrelated venues). Three gates keep this inside that rule:
+    #   * the sublocation key is looked up in THIS website's curated tier
+    #     only — a person mapped exactly that string for exactly this site;
+    #   * the location_name must EXACTLY and unambiguously name a location
+    #     (the parent) that is one of THIS website's own linked venues
+    #     (`website_locations`). Measured 2026-11-24 over every stored
+    #     crawl_event with a sublocation: without the link gate the rule
+    #     moved 247 distinct rows, and the wrong ones were all a parent
+    #     the site merely lists, with an alias naming its CONTAINER or a
+    #     co-tenant: NYC Parks "Old Stone House" + "Washington Park" ->
+    #     J.J. Byrne Playground, Seaport Museum "Bowne & Co." + "Seaport
+    #     Museum" -> the museum, "The Attic" + "20 Meadow Street" ->
+    #     Hello Meadow;
+    #   * a delivery-only sublocation ("Online only", "Zoom") names no
+    #     place, so it never moves a listing off the venue it names
+    #     (NYPL "Stavros Niarchos Foundation Library (SNFL)" + "Online
+    #     only" would otherwise go to the w3 "Online only" alias);
+    #   * the alias target must be the parent's neighbour (within
+    #     `_SUBLOCATION_ALIAS_MAX_METRES`) or named/addressed as its child.
+    #     A site-wide room alias ("Main Hall" -> the organizer's hall) must
+    #     not drag a listing at a DIFFERENT named venue that has its own
+    #     "Main Hall" across town. An off-site target (not one of the
+    #     website's linked venues) may sit up to
+    #     `_SUBLOCATION_ALIAS_OFFSITE_MAX_METRES` away (BL123(k)).
+    if (normalized_subloc and normalized_subloc in website_tier and normalized_loc
+            and not _delivery_only_location(sublocation_name_raw or '')):
+        target = _first_match(website_tier[normalized_subloc])
+        parent = _exact_unambiguous(locations_map, normalized_loc, website_id,
+                                    ('website_scoped', 'names', 'alternate_names'))
+        linked_ids = {v.get('id') for v in
+                      locations_map.get('website_linked', {}).get(website_id, ())}
+        if (parent is not None and target is not None
+                and parent.get('id') in linked_ids
+                and target.get('id') != parent.get('id')
+                and (_within_metres(target, parent, _SUBLOCATION_ALIAS_MAX_METRES)
+                     or _child_of_parent(target, normalized_loc)
+                     or (target.get('id') not in linked_ids
+                         and _within_metres(target, parent,
+                                            _SUBLOCATION_ALIAS_OFFSITE_MAX_METRES)))
+                and (result := make_result(target, 'website_alt_sublocation', guard='area'))):
+            return result
+    return None
+
+
+def _match_exact(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    normalized_loc, normalized_subloc = q.normalized_loc, q.normalized_subloc
+    full_loc, raw_loc_lower = q.full_loc, q.raw_loc_lower
+    city_only, location_keys = q.city_only, q.location_keys
+    short_exact_keys, heuristic_keys = q.short_exact_keys, q.heuristic_keys
+    search_keys, home_venue = q.search_keys, q.home_venue
+    home_is_initialism, make_result = q.home_is_initialism, q.make_result
 
     # Step 2: Exact matches in global tiers (names, alternate_names, short_names).
     # The 'names' tier is the location's own primary name (high confidence — a
@@ -8582,26 +9099,12 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         composite_keys = [k for k in exact_loc_keys if k == full_loc]
         exact_loc_keys = [k for k in exact_loc_keys if k != full_loc]
 
-    # A single-venue site abbreviating itself must not be captured by an
-    # unrelated location that happens to own that acronym as its whole name.
-    # secretrisoclub.com emits "SRC"; an exact match on names["src"] handed six
-    # events to a DUMBO art space also called SRC, three miles from Bushwick.
-    # Only the extracted location name itself is checked (not the mangled
-    # variants or the event name), and only when the acronym expands to exactly
-    # the venue this website is linked to — so a genuinely different venue named
-    # in full still wins the exact match, as it should.
-    home_venue = _single_linked_venue(locations_map, website_id)
-    home_is_initialism = (
-        home_venue is not None
-        and _is_initialism_of(normalized_loc, home_venue.get('name') or '')
-    )
-
     for key_group in (composite_keys, exact_loc_keys, variant_loc_keys, event_name_keys):
         for tier_name in ['names', 'alternate_names', 'short_names']:
             tier = locations_map.get(tier_name, {})
             for key in key_group:
                 if key in tier:
-                    cand = get_first(tier[key])
+                    cand = _first_match(tier[key])
                     # A derived bare key that names a whole family of venues
                     # ("smorgasburg", "green room") can't pick a member.
                     if _is_brand_family_key(locations_map, key, cand.get('id')):
@@ -8632,15 +9135,28 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                         continue
                     if (result := make_result(cand, f'exact_{tier_name}')):
                         return result
+    return None
+
+
+def _match_address(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    venue_text, search_keys = q.venue_text, q.search_keys
+    make_result = q.make_result
 
     # Step 3: Address matching (e.g., "347 Davis Ave" matches location at that address)
-    venue_text = f"{location_name_raw or ''} {sublocation_name_raw or ''}"
     for key in search_keys:
         street_addr = _extract_street_address(key)
         match = _address_tier_match(locations_map, street_addr, venue_text, website_id)
         if (match is not None and match is not _AMBIGUOUS_ADDRESS
                 and (result := make_result(match, 'address'))):
             return result
+    return None
+
+
+def _match_venue_at_container(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    raw_loc_lower, venue_at = q.raw_loc_lower, q.venue_at
+    make_result = q.make_result
 
     # Step 3.6: "<venue> at <container>" — the LEFT half exactly names a venue.
     #
@@ -8662,7 +9178,6 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
     # child, or within 1 km — otherwise "Jersey City Theater Center at White
     # Eagle Hall" (an organization AT a venue) would pin to the organization's
     # office; that case falls through to Step 5e, which answers the container.
-    venue_at = _split_venue_at_container(location_name_raw)
     if venue_at:
         venue_key = _normalize_location_name(venue_at[0])
         container_key = _normalize_location_name(venue_at[1])
@@ -8693,6 +9208,13 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                               or _within_metres(venue, container, 150))
                 if inside and (result := make_result(venue, 'venue_at_container')):
                     return result
+    return None
+
+
+def _match_single_venue_site(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    normalized_loc, home_venue = q.normalized_loc, q.home_venue
+    home_is_initialism, conflicts, make_result = q.home_is_initialism, q.conflicts, q.make_result
 
     # Step 3.5: Single-venue website authority.
     # When the source website is linked to exactly ONE venue, that venue is
@@ -8801,6 +9323,14 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 return result
         if consistent and (result := make_result(home_venue, 'single_venue_site')):
             return result
+    return None
+
+
+def _match_prefix(q):
+    locations_map, normalized_loc = q.locations_map, q.normalized_loc
+    raw_loc_lower, city_only = q.raw_loc_lower, q.city_only
+    location_keys, short_index_keys = q.location_keys, q.short_index_keys
+    conflicts, make_result = q.conflicts, q.make_result
 
     # Step 4: Prefix matching (e.g., "Devocíon" matches "Devocíon (Williamsburg)")
     # Only use location_keys here to avoid matching event names to unrelated locations
@@ -8890,16 +9420,19 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 # to another county, so reject the whole key and let the caller
                 # fall through to website-scoped/fuzzy resolution or NULL.
                 break
+    return None
+
+
+def _match_fuzzy(q):
+    locations_map, normalized_loc = q.locations_map, q.normalized_loc
+    normalized_subloc, normalized_name = q.normalized_subloc, q.normalized_name
+    full_loc, raw_loc_lower = q.full_loc, q.raw_loc_lower
+    raw_geo_fields, city_only = q.raw_geo_fields, q.city_only
+    area_classes, location_keys = q.area_classes, q.location_keys
+    short_index_keys, all_tiers = q.short_index_keys, q.all_tiers
+    conflicts, make_result = q.conflicts, q.make_result
 
     # Step 5: Fuzzy matching across all tiers
-    all_tiers = [
-        (0, locations_map.get('names', {})),
-        (1, locations_map.get('alternate_names', {})),
-        (2, locations_map.get('short_names', {}))
-    ]
-    if website_id and website_id in locations_map.get('website_scoped', {}):
-        all_tiers.insert(0, (-1, locations_map['website_scoped'][website_id]))
-
     best_result, best_score, best_priority = None, -1, 999
 
     # Token sets for the variants we're willing to fuzzy-compare against.
@@ -8969,7 +9502,7 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 # answering it is pure loss.
                 if _is_bare_room_phrase(locations_map, key, raw_loc_lower):
                     continue
-                entry = get_first(tier[key])
+                entry = _first_match(tier[key])
                 # A short_name two or more rows claim: the dict kept whichever
                 # row was written last, so pick among the claimants instead.
                 if priority == 2 and key in shared_short_names:
@@ -8988,10 +9521,27 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                     (name_is_long and key == normalized_name) or
                     (len(key) > 3 and key in full_loc) or
                     (loc_is_long and not loc_is_generic
-                     and _contains_at_word_end(key, normalized_loc)) or
-                    (subloc_is_long and not subloc_is_generic
-                     and _contains_at_word_end(key, normalized_subloc))
+                     and _contains_at_word_end(key, normalized_loc))
                 )
+                # A key reached ONLY because it contains the sublocation is
+                # scored on the whole "location sublocation" string, so a
+                # shared room phrase carries a different venue past the
+                # threshold: "Midland Park Library" + "Children's Room" scored
+                # 0.928 against "Seward Park Library, Children's Room" (a NJ
+                # library pinned to Manhattan), "Umpire Rock" + "Central Park"
+                # 0.917 against "Summit Rock, Central Park". Same distinctive-
+                # leftover veto as the token tripwire below: when the source
+                # and the key each keep an identifying word the other lacks
+                # and they don't reconcile, the room phrase is all they share.
+                if (not is_match and subloc_is_long and not subloc_is_generic
+                        and _contains_at_word_end(key, normalized_subloc)):
+                    key_all = _key_token_sets(key)[0]
+                    src_all = set(full_loc.split())
+                    sig_s = _significant_leftovers(src_all - key_all)
+                    sig_k = _significant_leftovers(key_all - src_all)
+                    is_match = not (sig_s and sig_k and not (
+                        all(_leftover_reconciles(a, sig_k) for a in sig_s)
+                        and all(_leftover_reconciles(b, sig_s) for b in sig_k)))
 
                 # Token-overlap tripwire: if a variant shares ≥2 long tokens
                 # with this key, fuzzy-compare against all matching variants.
@@ -9017,8 +9567,10 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                         # they don't reconcile (typo, abbreviation, or hyphen-
                         # join), they're different venues — reject.
                         shared_all = variant_all & key_all
-                        sig_v = _significant_leftovers(variant_all - shared_all)
-                        sig_k = _significant_leftovers(key_all - shared_all)
+                        sig_v = (_significant_leftovers(variant_all - shared_all)
+                                 | _leading_place_word(variant, shared_all))
+                        sig_k = (_significant_leftovers(key_all - shared_all)
+                                 | _leading_place_word(key, shared_all))
                         if sig_v and sig_k and not (
                             all(_leftover_reconciles(a, sig_k) for a in sig_v)
                             and all(_leftover_reconciles(b, sig_v) for b in sig_k)
@@ -9101,6 +9653,13 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
 
     if best_result and (result := make_result(best_result, 'fuzzy')):
         return result
+    return None
+
+
+def _match_sublocation_address(q):
+    sublocation_name_raw, locations_map = q.sublocation_name_raw, q.locations_map
+    website_id, normalized_subloc = q.website_id, q.normalized_subloc
+    venue_text, make_result = q.venue_text, q.make_result
 
     # Step 5b: Sublocation address matching
     # When name-based matching (steps 1-5) fails, try the sublocation as a street address.
@@ -9127,6 +9686,13 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         if (loose_match is not None and loose_match is not _AMBIGUOUS_ADDRESS
                 and (result := make_result(loose_match, 'sublocation_address_loose'))):
             return result
+    return None
+
+
+def _match_cross_site_alias(q):
+    location_name_raw, sublocation_name_raw = q.location_name_raw, q.sublocation_name_raw
+    locations_map, website_id = q.locations_map, q.website_id
+    primary_search_keys, make_result = q.primary_search_keys, q.make_result
 
     # Step 5c: Cross-website exact match on a curated website-scoped alternate name.
     #
@@ -9162,7 +9728,7 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                     continue  # already tried in Step 1
                 cand = tier.get(key)
                 if cand is not None:
-                    hits.append(get_first(cand))
+                    hits.append(_first_match(cand))
             if not hits:
                 continue
             # Do not simply filter out a blocked alias: its presence is evidence
@@ -9206,6 +9772,12 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 continue
             if (result := make_result(hits[0], 'cross_site_alt')):
                 return result
+    return None
+
+
+def _match_parenthetical_parent(q):
+    location_name_raw, sublocation_name_raw = q.location_name_raw, q.sublocation_name_raw
+    locations_map, make_result = q.locations_map, q.make_result
 
     # Step 5d: Parenthetical parent venue — "<feature> (in <Parent Venue>)".
     #
@@ -9241,8 +9813,14 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 # Same name at 2+ distinct locations — genuinely ambiguous.
                 if len({m.get('id') for m in match}) > 1:
                     continue
-            if (result := make_result(get_first(match), 'parenthetical_parent')):
+            if (result := make_result(_first_match(match), 'parenthetical_parent')):
                 return result
+    return None
+
+
+def _match_container_of_venue(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    venue_at, make_result = q.venue_at, q.make_result
 
     # Step 5e: "<something> at <container>" — only the CONTAINER half resolves.
     # The sibling of Step 3.6 and of Step 5d's "(in <Parent>)": "Purslane Cafe
@@ -9259,6 +9837,13 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                 ('website_scoped', 'names', 'alternate_names', 'short_names'))
             if container and (result := make_result(container, 'container_of_venue')):
                 return result
+    return None
+
+
+def _match_roving_area(q):
+    location_name_raw, locations_map = q.location_name_raw, q.locations_map
+    website_id, normalized_loc = q.website_id, q.normalized_loc
+    raw_loc_lower, make_result = q.raw_loc_lower, q.make_result
 
     # Step 5f (BL56): a bare AREA ("Brooklyn", "Queens, NY") under a roving
     # organizer is its area's placemarker, not the organizer's office. The
@@ -9272,7 +9857,14 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         area = _area_key(location_name_raw)
         if area and area not in _city_level_names():
             pin = _area_pin(locations_map, location_name_raw)
-            return make_result(pin, 'roving_area') if pin else None
+            return (pin and make_result(pin, 'roving_area')) or _UNMAPPED
+    return None
+
+
+def _match_source_site(q):
+    source_site_name, locations_map = q.source_site_name, q.locations_map
+    normalized_loc, all_tiers = q.normalized_loc, q.all_tiers
+    make_result = q.make_result
 
     # Step 6: Source site fallback (match website name to location)
     # Only fires when no real venue name was extracted — otherwise an event
@@ -9340,6 +9932,12 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
                         continue
                     if (result := make_result(match, 'source_site')):
                         return result
+    return None
+
+
+def _match_website_linked(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    normalized_loc, make_result = q.normalized_loc, q.make_result
 
     # Step 7: Website-linked location fallback
     # When the location name is virtual/generic (normalized to empty) and the website
@@ -9350,6 +9948,12 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
         linked = locations_map.get('website_linked', {}).get(website_id, [])
         if len(linked) == 1 and (result := make_result(linked[0], 'website_linked')):
             return result
+    return None
+
+
+def _match_website_linked_home(q):
+    locations_map, website_id = q.locations_map, q.website_id
+    normalized_loc, make_result = q.normalized_loc, q.make_result
 
     # Step 7b: the same policy for a MULTI-venue organizer. Step 7 gives up when a
     # website links more than one location, so an organizer's Zoom/"Not specified"
@@ -9382,10 +9986,76 @@ def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, e
             linked, locations_map.get('website_names', {}).get(website_id))
         if home is not None and (result := make_result(home, 'website_linked_home')):
             return result
+    return None
 
-    # (The former single-venue brand-name fallback is now Step 3.5, which runs
-    # before prefix/fuzzy so the authoritative venue wins over arbitrary
-    # same-brand prefix matches.)
+
+# The cascade, in priority order. Each step takes the query and returns a result,
+# `_UNMAPPED`, or None to let the next one try.
+_LOCATION_STEPS = (
+    _match_tba,
+    _match_branch_address,
+    _match_website_alias,
+    _match_website_alias_feature,
+    _match_website_alias_sublocation,
+    _match_exact,
+    _match_address,
+    _match_venue_at_container,
+    _match_single_venue_site,  # before prefix/fuzzy: beats arbitrary same-brand matches
+    _match_prefix,
+    _match_fuzzy,
+    _match_sublocation_address,
+    _match_cross_site_alias,
+    _match_parenthetical_parent,
+    _match_container_of_venue,
+    _match_roving_area,
+    _match_source_site,
+    _match_website_linked,
+    _match_website_linked_home,
+)
+
+
+def get_location_id(location_name_raw, sublocation_name_raw, source_site_name, event_name_raw, locations_map, website_id=None, _retry_without_address=False):
+    """Finds the best matching location ID for an event.
+
+    Matching cascade (checked in priority order, first match wins):
+      1. Website-scoped alternate names (highest priority — exact match for this website)
+      2. Exact name match (against names, alternate_names, short_names)
+      3. Address match (normalized street address comparison)
+      3.5. Single-venue website authority (a single-venue website's own venue wins
+           over arbitrary same-brand prefix/fuzzy matches when the name is generic)
+      3.6. "<venue> at <container>": the venue half exactly names a location that
+           sits inside the container ("Pier 97 at Hudson River Park" → Pier 97)
+      4. Prefix match (location name starts with known name, ≥PREFIX_MATCH_COVERAGE to avoid generics)
+      5. Fuzzy match (Levenshtein ratio ≥ FUZZY_MATCH_THRESHOLD)
+      5c. Cross-website exact match on a curated website-scoped alternate name
+          (last resort, unambiguous only — beats leaving the event unmapped)
+      5d. Parenthetical parent venue ("Main Pool (in Crotona Park)" → Crotona
+          Park) — last resort, exact + unambiguous only
+      5e. "<something> at <container>" where only the container resolves
+          ("Purslane Cafe at Prospect Park Boathouse" → the Boathouse) — same rules as 5d
+      6. Source site fallback (website name matches a location name)
+      7. Website-linked location fallback (single-venue website, empty/virtual location_name)
+
+    Each tier tries location_name, sublocation, and event_name variants.
+    Within a tier, results are scored and the best match is selected.
+
+    Args:
+        location_name_raw: The location name from the event
+        sublocation_name_raw: The sublocation name from the event
+        source_site_name: The source website name
+        event_name_raw: The event name
+        locations_map: The locations map from build_locations_map()
+        website_id: Optional website ID for website-scoped alternate name matching
+
+    Returns:
+        Dict with id, emoji keys, or None if no match found.
+    """
+    query = _location_query(location_name_raw, sublocation_name_raw, source_site_name,
+                            event_name_raw, locations_map, website_id)
+    for step in _LOCATION_STEPS:
+        result = step(query)
+        if result is not None:
+            return None if result is _UNMAPPED else result
 
     # Step 8: retry with a trailing postal address stripped off the venue name.
     # Sources that render "<Venue>, <full street address ... ZIP>" — posh.vip's
@@ -9427,6 +10097,215 @@ def extract_url_from_content(content):
 # =============================================================================
 # Parsing Functions
 # =============================================================================
+
+# Pre-recorded video listings (2026-12-12, BL126 e). Libraries publish a
+# YouTube release or an on-demand recording as a dated, all-day calendar card
+# ("YouTube - Building an Empire with Ron Brown - John D. Rockefeller",
+# "Interview Like a Rockstar (YouTube)", "Reading with Bernadette - Best
+# Holiday Reads 2026 - (YouTube)"). Nothing happens at a time or a place, and
+# every one reached the merge and was suppressed as UNKNOWN at classification
+# (Sachem 354943, 268297, 268409, …).
+#
+# The platform word must be the title's own label: a prefix followed by a
+# delimiter, a bracketed tag, or a delimited suffix. A title that merely
+# mentions it ("YouTube Class (Spanish/English)", "Let's Make: A YouTube
+# Thumbnail in Canva", "YouTube in the round", "Andrea McArdle's Broadway On
+# Demand") is a class or a show and survives. "Live" / livestream / premiere /
+# watch party / screening / in-person in the title veto. The row must also have
+# NO clock time: "On Demand | Unsupervised and Unruly" at 4pm is a scheduled
+# 24-hour stream and stays.
+#
+# Measured 2026-12-12 over all events (70 names with youtube / pre-recorded /
+# on-demand): 9 matches, all Sachem pre-recorded videos, all untimed; 0 active
+# (the 9 are archived or suppressed). crawl_events: the same 9 titles plus
+# "YouTube - Reading with Bernadette - Best Books We're Looking Forward To 2027
+# Part 1". Timed or merely mentioning rows: 0 matched.
+_PRERECORDED_LABEL = (
+    r'(?:youtube(?:\s+video)?'
+    r'|pre-?recorded(?:\s+(?:video|program|lecture|talk|session|class))?'
+    r'|on[\s-]?demand(?:\s+(?:video|program|lecture|talk|session|class))?'
+    r'|video\s+on[\s-]?demand)')
+_PRERECORDED_VIDEO_NAME_RE = re.compile(
+    r'^\s*(?:[(\[]\s*' + _PRERECORDED_LABEL + r'\s*[)\]]|' + _PRERECORDED_LABEL + r'\s*[:|\-–—])\s*\S'
+    r'|(?:[(\[]\s*' + _PRERECORDED_LABEL + r'\s*[)\]]|[|\-–—:]\s*' + _PRERECORDED_LABEL + r')\W*$',
+    re.IGNORECASE)
+_PRERECORDED_LIVE_VETO_RE = re.compile(
+    r'\blive\b|\blive[\s-]?stream|\bpremiere|\bwatch[\s-]+party|\bscreening|\bin[\s-]person\b',
+    re.IGNORECASE)
+
+
+def is_prerecorded_video_listing(name, start_time=None):
+    """True for an untimed "YouTube - …" / "… (pre-recorded)" video release row."""
+    if not name or (start_time or '').strip():
+        return False
+    if not _PRERECORDED_VIDEO_NAME_RE.search(name):
+        return False
+    return not _PRERECORDED_LIVE_VETO_RE.search(name)
+
+
+# Daily operating-hours rows (2026-12-12, BL126 e). A park calendar lists its
+# attractions every day with their opening window: Bryant Park's "Ice Skating"
+# (8am-11:59pm) and "Le Carrousel" (9am-10pm), one row per day for seven weeks,
+# no description. They never say "hours", so the open-hours rules above cannot
+# see them, and they merged into real events (229236 Meetup skate, 141477 Le
+# Carrousel Extravaganza). The shape is only visible across the rows of one
+# capture, so this is a group test, not a `_JUNK_RULES` row:
+#   - a bare name: at most three words, no digits or delimiters, no program
+#     word (`_OPEN_HOURS_VETO_RE`) and no market/fair/shop word;
+#   - every row of that name in the capture has a blank or title-echo body;
+#   - every row is a single-day window of at least 6 hours;
+#   - at least 14 distinct dates and no day missing between the first and last.
+# Measured 2026-12-12 over 400 days of crawl_events: only the two Bryant Park
+# attractions match (21-49 days per capture, 10 captures). At 7 days two
+# NYCxDESIGN festival showrooms ("Florim", "Frette", 7 days each) also matched,
+# hence 14. Without the name gate the date test also caught exhibitions, a
+# scavenger hunt and a 4-word "Toddler Time April Weekend".
+OPERATING_HOURS_MIN_DAYS = 14
+OPERATING_HOURS_MIN_MINUTES = 6 * 60
+_OPERATING_HOURS_NAME_RE = re.compile(r"^[^\W\d_][^\W\d_'’.&\s]*(?:\s+[^\W\d_][\w'’.&]*){0,2}$")
+_OPERATING_HOURS_NAME_VETO_RE = re.compile(
+    r'\b(?:market|greenmarket|fair|bazaar|shops?|sale|village|voting|camp|clinic|club|night)\b',
+    re.IGNORECASE)
+
+
+def _clock_to_minutes(value):
+    match = _TWELVE_HOUR_RE.fullmatch(_standardize_time(value or ''))
+    if not match:
+        return None
+    hour, minute = int(match[1]), int(match[2] or 0)
+    if not (1 <= hour <= 12 and 0 <= minute < 60):
+        return None
+    return (hour % 12 + (12 if match[3] == 'pm' else 0)) * 60 + minute
+
+
+def _is_bare_attraction_name(name):
+    text = (name or '').strip()
+    return bool(text and _OPERATING_HOURS_NAME_RE.match(text)
+                and not _OPEN_HOURS_VETO_RE.search(text)
+                and not _OPERATING_HOURS_NAME_VETO_RE.search(text))
+
+
+def daily_operating_hours_rows(rows):
+    """Row indexes of a capture's daily attraction opening-hours listings.
+
+    Returns {row index: detail}. Rows are grouped by (name, location); see the
+    comment above for the four conditions a group must meet.
+    """
+    groups = {}
+    for index, row in enumerate(rows):
+        key = ((row.get('name') or '').strip().lower(), (row.get('location') or '').strip().lower())
+        groups.setdefault(key, []).append(index)
+    found = {}
+    for indexes in groups.values():
+        name = rows[indexes[0]].get('name') or ''
+        if not _is_bare_attraction_name(name):
+            continue
+        days = set()
+        for index in indexes:
+            row = rows[index]
+            if not _description_adds_nothing(name, row.get('description')):
+                break
+            start_date = row.get('start_date') or ''
+            if not start_date or (row.get('end_date') and row['end_date'] != start_date):
+                break
+            start, end = _clock_to_minutes(row.get('start_time')), _clock_to_minutes(row.get('end_time'))
+            if start is None or end is None or end - start < OPERATING_HOURS_MIN_MINUTES:
+                break
+            try:
+                days.add(datetime.strptime(start_date, '%Y-%m-%d').date())
+            except ValueError:
+                break
+        else:
+            if len(days) < OPERATING_HOURS_MIN_DAYS:
+                continue
+            ordered = sorted(days)
+            if (ordered[-1] - ordered[0]).days + 1 != len(ordered):
+                continue
+            detail = (f'{len(ordered)} consecutive daily opening-hours rows '
+                      f'{ordered[0].isoformat()}..{ordered[-1].isoformat()}')
+            for index in indexes:
+                found[index] = detail
+    return found
+
+
+# LibraryCalendar room reservations (2026-12-12, BL126 e). The LibraryCalendar
+# pager plugin prints every card's node type into the capture
+# ("status: node--type-lc-reservation; public-event"). A reservation node is a
+# room booked by an outside group: troop meetings, rehearsals, "Makerspace
+# Appointment Hold" x61, school visits, club board meetings. On Half Hollow
+# Hills they were 461 of 1,136 cards (run1211) and 35 of the run's 36 "upcoming
+# archived" rows. The js strip that removes these nodes on a browser crawl never
+# runs on the pager path, so the capture still carries them.
+#
+# The node type alone is not a private-booking verdict (decisions.md,
+# "Five-library review rulings 2026-09-20": Ferguson's reservations are written
+# public programs; 2026-12-12: Toastmasters 354497 under a named organization
+# is kept). So a reservation card is dropped only on a booking signal of its
+# own, and never when its card description invites the public:
+#   - a bare card: blank description, or one that only repeats the title
+#     ("Makerspace Appointment Hold", "RESERVED (DS)" with no text, "Bonnie");
+#   - a booking word in the title or description: troop / scout / brownie /
+#     cub / den / pack N, rehearsal / practice, appointment / hold / reserved,
+#     evaluation, school or class visit, tutoring, private, staff, podcast,
+#     planning / membership / general / annual meeting, PTA, BOCES, precinct;
+#   - a game table (mahjong, canasta, bridge, cards, "Game Play - <name>"):
+#     the 2026-12-12 ruling found every one of these on HHH to be a room
+#     booking ("This is not a library sponsored event"), open play included.
+# Programs the library runs are `node--type-lc-event` and never reach this test.
+# Measured 2026-12-12 on the latest pager capture of all 29 LibraryCalendar
+# sites: reservation cards on 6 (HHH 218 groups, Massapequa 45, Port
+# Washington 11, Ferguson 5, YPL/Fort Lee/Commack 1 each); see RESULT.md of
+# .scratch/fix1212/engine-proc for the kept and dropped lists.
+_LC_SECTION_RE = re.compile(
+    r'^### \[(?P<name>[^\]\n]*)\]\((?P<url>[^)\s]+)\)\n(?P<body>.*?)(?=^### \[|\Z)',
+    re.MULTILINE | re.DOTALL)
+_LC_STATUS_LINE_RE = re.compile(r'^status:\s*(.*)$', re.MULTILINE)
+_LC_DESCRIPTION_LINE_RE = re.compile(r'^description:\s*(.*)$', re.MULTILINE)
+# Schedule bullets link each dated card as "[name](url)"; the card's own
+# description links are printed bare, so only bracketed links are taken.
+_LC_BULLET_URL_RE = re.compile(r'\]\((https?://[^)\s]+)\)')
+_LC_RESERVATION_PUBLIC_RE = re.compile(
+    r'\bopen\s+to\s+(?:the\s+)?(?:public|all|everyone|community)\b|\ball\s+(?:are\s+)?welcome\b'
+    r'|\beveryone\s+(?:is\s+)?welcome\b|\b(?:public|community)\s+(?:is\s+)?(?:invited|welcome)\b'
+    r'|\bnewcomers\b|\bnew\s+members\s+(?:are\s+)?welcome\b|\bguests?\s+(?:are\s+)?welcome\b'
+    r'|\bvisitors\s+welcome\b|\bjoin\s+us\b|\bfree\s+and\s+open\b|\bregist(?:er|ration)\b|\brsvp\b',
+    re.IGNORECASE)
+_LC_BOOKING_SIGNAL_RE = re.compile(
+    r'\btroops?\b|\bscouts?\b|\bbrownies?\b|\bcub\b|\bden\b|\bpack\s*#?\s*\d'
+    r'|\brehears\w*|\bpractice\b|\bappointments?\b|\bhold\b|\breserved\b|\bevaluation\b'
+    r'|\b(?:school|class)\s+visit\b|\btutor\w*|\bprivate\b|\bstaff\b|\bpodcast\b'
+    r'|\b(?:planning|membership|general|annual)\s+(?:\w+\s+)?meeting\b|\bpta\b|\bboces\b|\bprecinct\b'
+    r'|\bmah[\s-]*j\w*|\bcanasta\b|\bbridge\b|\bcards?\b|\bgames?\s+(?:play|event)\b|\bgames?\s*-',
+    re.IGNORECASE)
+
+
+def _lc_reservation_is_private(name, description):
+    text = (description or '').strip()
+    if _LC_RESERVATION_PUBLIC_RE.search(text):
+        return False
+    if _description_adds_nothing(name, text):
+        return True
+    return bool(_LC_BOOKING_SIGNAL_RE.search(f'{name} {text}'))
+
+
+def librarycalendar_reservation_urls(crawled_content):
+    """Event URLs of private LibraryCalendar room-reservation cards in a capture."""
+    if not crawled_content or 'node--type-lc-reservation' not in crawled_content:
+        return set()
+    urls = set()
+    for section in _LC_SECTION_RE.finditer(crawled_content):
+        body = section.group('body')
+        status = _LC_STATUS_LINE_RE.search(body)
+        if not status or 'node--type-lc-reservation' not in status.group(1):
+            continue
+        description = _LC_DESCRIPTION_LINE_RE.search(body)
+        if not _lc_reservation_is_private(section.group('name'),
+                                          description.group(1) if description else ''):
+            continue
+        urls.add(section.group('url').rstrip('/'))
+        urls.update(u.rstrip('/') for u in _LC_BULLET_URL_RE.findall(body))
+    return urls
+
 
 def _parse_json_events(extracted_content):
     """Parse JSON structured output into list of row dicts with occurrences expanded."""
@@ -9759,7 +10638,9 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
         cursor.execute("SELECT blocked_location_names FROM websites WHERE id = %s", (website_id,))
         row = cursor.fetchone()
         if row and row[0]:
-            blocked_location_names = {name.strip().lower() for name in row[0].split(',')}
+            # An empty part (a stray comma) would match every location.
+            blocked_location_names = {name.strip().lower() for name in row[0].split(',')
+                                      if name.strip()}
 
     safe_filename = create_safe_filename(website_name)
 
@@ -9774,6 +10655,8 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
         return 0
 
     redundant_stub_urls = _redundant_extraction_stub_urls(parsed_rows, crawled_content)
+    operating_hours_rows = daily_operating_hours_rows(parsed_rows)
+    lc_reservation_urls = librarycalendar_reservation_urls(crawled_content)
 
     # Sanity-fix 12pm/12am misreads before downstream processing.
     for row in parsed_rows:
@@ -9861,6 +10744,27 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
             _reject('cancelled_url_slug', 'URL slug marks the event canceled/postponed')
             continue
 
+        # Untimed pre-recorded video release ("YouTube - <title>", "<title>
+        # (pre-recorded)"): nothing happens at a time or a place.
+        if is_prerecorded_video_listing(row_dict.get('name', ''), row_dict.get('start_time')):
+            _reject('non_event_junk', 'Matched non-event junk rule: prerecorded_video')
+            continue
+
+        # A park attraction's daily opening window ("Ice Skating" 8am-11:59pm on
+        # every day for weeks, no description): opening hours, not an event.
+        if row_index in operating_hours_rows:
+            _reject('non_event_junk', 'Matched non-event junk rule: daily_operating_hours: '
+                    + operating_hours_rows[row_index])
+            continue
+
+        # LibraryCalendar room reservation by an outside group, read from the
+        # card's own node type in the capture (see librarycalendar_reservation_urls).
+        if (lc_reservation_urls and event_url
+                and {event_url.rstrip('/'), (absolutize_url(event_url, source_url) or '').rstrip('/')}
+                & lc_reservation_urls):
+            _reject('non_event_junk', 'Matched non-event junk rule: library_room_reservation')
+            continue
+
         # Listing-level metadata read as an event (a Luma calendar's own
         # `tags[]`/`name`, say). `group_event_occurrences` falls back to
         # `source_url` when a row has no URL of its own, so the effective URL is
@@ -9891,12 +10795,7 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
                     _reject(reason)
                 continue
 
-        # Get extra_tags
-        extra_tags_list = []
-        if source_url and websites_map:
-            extra_tags_list = websites_map.get(source_url.rstrip('/').lower(), [])
-
-        processed_row = process_tags(row_dict, tag_rules, extra_tags=extra_tags_list,
+        processed_row = process_tags(row_dict, tag_rules, extra_tags=websites_map.get(website_id),
                                      ancestor_map=ancestor_map, root_tags=root_tags,
                                      disambiguation_rules=disambiguation_rules)
         reviewed_venue = venue_overrides.for_event(
@@ -10211,7 +11110,7 @@ def _without_sibling_slots(occurrences, foreign):
 
 
 def apply_crawled_details(cursor, connection, ce_id, data, tag_context,
-                          locations_map=None, event_name=None):
+                          locations_map=None, event_name=None, default_tags=None):
     """Apply detail-crawl data to a crawl_event row.
 
     Updates description, emoji, location, sublocation, occurrences, and tags
@@ -10227,18 +11126,28 @@ def apply_crawled_details(cursor, connection, ce_id, data, tag_context,
             page supplies a NEW location/sublocation we must re-run location
             matching on it. Unresolved replacements retain the existing ID
             and its text together and log the detail candidate for review.
+        default_tags: the website's default tags (build_websites_map). The tags
+            written here replace the listing's, which already carried them.
 
     Returns True when an unresolved detail location change was retained for
     review, so the caller can include its count in the run summary.
     """
     tag_rules, ancestor_map, root_tags, disambiguation_rules = tag_context
 
+    # Detail answers are source text like the listing's (see process_events).
+    data = dict(data, **{field: sanitize_text(data[field])
+                         for field in ('description', 'location', 'sublocation')
+                         if data.get(field)})
+
     # Process tags through pipeline rules. Name and description are the
     # audience evidence the eligibility-only Family guard reads.
     row_dict = {'hashtags': data['hashtags'], 'name': event_name or data.get('name'),
                 'description': data.get('description')}
+    if default_tags:
+        cursor.execute("SELECT description FROM crawl_events WHERE id = %s", (ce_id,))
+        row_dict['listing_description'] = (cursor.fetchone() or (None,))[0]
     process_tags(
-        row_dict, tag_rules,
+        row_dict, tag_rules, extra_tags=default_tags,
         ancestor_map=ancestor_map, root_tags=root_tags,
         disambiguation_rules=disambiguation_rules,
     )
@@ -10517,11 +11426,17 @@ def apply_crawled_details(cursor, connection, ce_id, data, tag_context,
                 )
                 db.insert_crawl_event_occurrences(cursor, ce_id, surviving)
 
-    # Replace tags
-    cursor.execute(
-        "DELETE FROM crawl_event_tags WHERE crawl_event_id = %s",
-        (ce_id,),
-    )
+    # Replace tags. `[]` is a valid answer from a page that describes the event
+    # (ruling 2026-10-09: it becomes Other), but a page that gave no description
+    # either said nothing about what the event is, so like the emoji above it
+    # does not overrule the tags the listing's own text supported.
+    if data.get('hashtags') or data.get('description'):
+        cursor.execute(
+            "DELETE FROM crawl_event_tags WHERE crawl_event_id = %s",
+            (ce_id,),
+        )
+    else:
+        processed_tags = []
     if processed_tags:
         cursor.executemany(
             "INSERT INTO crawl_event_tags (crawl_event_id, tag) VALUES (%s, %s)",
@@ -10710,6 +11625,7 @@ async def crawl_event_details(cursor, connection, candidates, num_workers=10,
 
     # Load tag processing context
     tag_context = load_tag_context(cursor)
+    websites_map = build_websites_map(cursor)
 
     # Location map for re-resolving location_id when a detail page supplies a
     # different (usually cleaner) venue name than the listing page did.
@@ -10751,13 +11667,12 @@ async def crawl_event_details(cursor, connection, candidates, num_workers=10,
 
     attempted_ids = []  # Only finalized fetch/extraction attempts consume retries.
 
-    # Stall detection: each completed crawl bumps the heartbeat. A watchdog
-    # task aborts the step if no progress is made for STALL_TIMEOUT seconds,
+    # Stall detection: each completed crawl bumps the heartbeat, and
+    # crawler.gather_with_watchdog aborts a batch that makes no progress,
     # so a systemic hang (e.g. a wedged browser) fails fast instead of sitting
     # idle for hours. Individual hung pages are already bounded by the
     # per-crawl timeout in crawler.crawl_event_url(); this is the safety net
     # for failures that escape it.
-    STALL_TIMEOUT = 300  # 5 minutes with zero progress => kill browser & abort
     EXTRACT_TIMEOUT = 120  # ceiling for reading/validating a local agent response
     heartbeat = {'last': time.monotonic(), 'done': 0}
     total_candidates = len(candidates)
@@ -10852,26 +11767,13 @@ async def crawl_event_details(cursor, connection, candidates, num_workers=10,
         async with crawler.site_browser_context(web_crawler, f'detail-w{ws_id}'):
             await process_website(web_crawler, ws_id)
 
-    async def watchdog(gather_task):
-        """Abort the detail crawl if no progress is made for STALL_TIMEOUT.
-
-        Cancelling the gather alone cannot unblock a wedged Playwright browser
-        (the awaits are stuck below the asyncio layer), so we also SIGKILL the
-        crawl4ai chromium — that forces the wedged ``arun`` awaits to raise and
-        lets ``await gather_task`` actually return.
-        """
-        while not gather_task.done():
-            await asyncio.sleep(30)
-            idle = time.monotonic() - heartbeat['last']
-            if idle > STALL_TIMEOUT and not gather_task.done():
-                print(
-                    f"  ⚠️ WATCHDOG: detail crawl stalled — no progress for "
-                    f"{int(idle)}s ({heartbeat['done']}/{total_candidates} crawled). "
-                    f"Killing wedged browser and pausing Step 5 with saved sources."
-                )
-                gather_task.cancel()
-                _kill_crawl_browsers()
-                return
+    def on_stall(idle):
+        print(
+            f"  ⚠️ WATCHDOG: detail crawl stalled — no progress for "
+            f"{int(idle)}s ({heartbeat['done']}/{total_candidates} crawled). "
+            f"Killing wedged browser and pausing Step 5 with saved sources."
+        )
+        _kill_crawl_browsers()
 
     for (text_mode, light_mode, use_stealth, headed, user_agent), ws_ids in browser_batches.items():
         if len(browser_batches) > 1:
@@ -10887,19 +11789,17 @@ async def crawl_event_details(cursor, connection, candidates, num_workers=10,
         )
         try:
             async with managed_crawler(browser_config) as web_crawler:
-                tasks = [process_website_isolated(web_crawler, ws_id) for ws_id in ws_ids]
-                gather_task = asyncio.gather(*tasks, return_exceptions=True)
-                watchdog_task = asyncio.create_task(watchdog(gather_task))
                 try:
-                    outcomes = await gather_task
+                    outcomes = await crawler.gather_with_watchdog(
+                        [process_website_isolated(web_crawler, ws_id) for ws_id in ws_ids],
+                        idle_seconds=lambda: time.monotonic() - heartbeat['last'],
+                        on_stall=on_stall)
                     errors.extend(outcome for outcome in outcomes
                                   if isinstance(outcome, BaseException))
-                except asyncio.CancelledError:
+                except (crawler.CrawlStalled, asyncio.CancelledError):
                     # Saved sources survive the watchdog; defer all DB writes.
                     print("  Detail crawl batch aborted; fetched sources are saved for resume.")
                     errors.append(RuntimeError('Detail crawl batch stalled; resume this run'))
-                finally:
-                    watchdog_task.cancel()
         except Exception as e:
             # managed_crawler bounds startup/teardown (and SIGKILLs a wedged
             # browser); this catches a re-raised startup failure so remaining
@@ -10922,10 +11822,11 @@ async def crawl_event_details(cursor, connection, candidates, num_workers=10,
         connection.commit()  # Discard the pre-lock read snapshot, not a pending write.
         if _detail_candidate_identities(cursor, candidates) != candidate_identities:
             raise ValueError('Detail events changed before applying agent responses; start a fresh run')
+        website_by_event = {ce_id: ws_id for ce_id, _, _, ws_id in candidates}
         for ce_id, name, data in results:
             location_warnings += bool(apply_crawled_details(
                 cursor, connection, ce_id, data, tag_context, locations_map=locations_map,
-                event_name=name))
+                event_name=name, default_tags=websites_map.get(website_by_event[ce_id])))
             enriched += 1
             location_info = f" @ {data['location']}" if data.get('location') else ""
             print(f"    + {name}{location_info}: {(data.get('description') or '(no description; kept existing)')[:80]}...")

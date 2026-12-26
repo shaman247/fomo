@@ -35,6 +35,13 @@ class ScreeningVersionTests(unittest.TestCase):
                      'A Lecture (Subcultures and Dub Music)'):
             self.assertFalse(merger._screening_language_modes(name))
 
+    def test_empty_parentheses_do_not_crash(self):
+        # run1211: a title with "()" crashed the merge (group[1] == '', group[2] None).
+        for name in ('Film () Night', 'Anime [] Club', 'Movie ()'):
+            self.assertFalse(merger._screening_language_modes(name))
+        self.assertFalse(merger._screening_versions_differ('Movie (Dub)', 'Movie ()'))
+        self.assertTrue(merger.are_names_similar('Movie ()', 'Movie'))
+
     def test_dateless_match_checks_versions_even_when_normalized_names_equal(self):
         existing = {'id': 1, 'name': 'Totoro (Dub)', 'location_id': 10}
         self.assertEqual(merger.normalize_name_for_dedup(existing['name']),

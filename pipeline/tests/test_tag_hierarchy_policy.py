@@ -100,6 +100,7 @@ class HierarchyPolicyTests(unittest.TestCase):
         with patch.object(backfill, 'validate_hierarchy'), \
                 patch.object(backfill, 'get_tag_hierarchy_for_export', return_value=[]), \
                 patch.object(backfill, 'build_tag_ancestor_map', return_value=({}, set())), \
+                patch.object(backfill, 'topic_roots', return_value={}), \
                 redirect_stdout(io.StringIO()):
             backfill._backfill(conn, True, False, None)
         inserts = [c.args for c in cur.execute.call_args_list if 'INSERT INTO tags' in c.args[0]]

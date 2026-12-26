@@ -40,6 +40,22 @@ class MetadataPlanTests(unittest.TestCase):
         self.event['reviewed'] = 1
         self.assertEqual(self.plan(), {'sublocation': '15th floor'})
 
+    def test_a_cancellation_notice_the_site_dropped_goes_from_reviewed_text_too(self):
+        old = 'This event has been cancelled. Join other adults who are learning to speak English.'
+        new = 'Join other adults who are learning to speak English. This is a drop-in program.'
+        self.event.update(reviewed=1, description=old)
+        self.prior['description'] = old
+        self.incoming['description'] = new
+        self.assertEqual(self.plan()['description'], new)
+        self.prior['raw_data'] = json.dumps({'session_details': [{'description': old}]})
+        self.assertEqual(self.plan()['description'], new)  # the notice of one session in a grouped listing
+        for text in (old.replace('Join', 'Meet'), 'The class has been canceled.'):  # the site still says so
+            self.incoming['description'] = text
+            self.assertNotIn('description', self.plan())
+        self.prior['description'] = 'Another text.'  # what is stored was written by hand
+        self.incoming['description'] = new
+        self.assertNotIn('description', self.plan())
+
     def test_manual_unreviewed_text_is_not_source_owned(self):
         self.event['description'] = 'Editorial text.'
         self.assertEqual(self.plan(), {'sublocation': '15th floor'})

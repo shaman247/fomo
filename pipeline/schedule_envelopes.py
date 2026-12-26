@@ -6,7 +6,7 @@ from source_rows import ORDER_COLUMNS, in_source_order, placeholders, source_ce_
 
 # These formats describe scheduled attendance. Browsable runs, festivals,
 # camps and unknown types can contain sessions without replacing their span.
-SESSION_TYPES = frozenset({'Talk', 'Reading', 'Workshop', 'Class', 'Concert',
+SESSION_TYPES = frozenset({'Talk', 'Reading', 'Storytime', 'Workshop', 'Class', 'Concert',
                           'Theater Show', 'Comedy Show', 'Screening', 'Service'})
 
 

@@ -16,7 +16,7 @@ import extractor
 class FailedRetryTests(unittest.TestCase):
     def incomplete_row(self, crid, status, chars, superseded=False, filename='venue.md'):
         return (crid, status, 7, 3, 'Venue', '', date(2026, 9, 16),
-                'crawled' if status == 'failed' else status, None, chars, int(superseded), filename)
+                'crawled' if status == 'failed' else status, chars, int(superseded), filename)
 
     def saved_row(self, crid=11, status='failed', content='x' * 700, superseded=False):
         return (crid, status, 7, 3, 'Venue', '', date(2026, 9, 16),

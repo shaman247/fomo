@@ -10,7 +10,7 @@ listed in the city config's `tag_hierarchy.medium_splits`.
 
 Which variant an event carries is decided in this order:
   1. the event's own `event_type` (Screening -> Film, Theater Show -> Theater,
-     Reading -> Literature). A media type without a variant in the family
+     Reading and Storytime -> Literature). A media type without a variant in the family
      gets the bare tag, never another medium's variant; so does a type listed
      as the bare tag's own home (`medium_split_home_types`: Comedy Show);
   2. otherwise, a co-tag that implies exactly one of the family's roots
@@ -40,7 +40,8 @@ from collections import Counter
 
 from tag_canonicalization import normalize_tag_key as _key
 
-MEDIUM_ROOT_BY_TYPE = {'Screening': 'Film', 'Theater Show': 'Theater', 'Reading': 'Literature'}
+MEDIUM_ROOT_BY_TYPE = {'Screening': 'Film', 'Theater Show': 'Theater', 'Reading': 'Literature',
+                       'Storytime': 'Literature'}
 MEDIA_ROOTS = ('Film', 'Theater', 'Literature')
 
 

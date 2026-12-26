@@ -82,10 +82,22 @@ class DetailResponseTests(unittest.TestCase):
 
 class ChallengeMarkersTests(unittest.TestCase):
     def test_recaptcha_challenge_is_recognized(self):
-        for text in ('This site is exceeding reCAPTCHA Enterprise free quota.',
+        for text in ('This site is exceeding reCAPTCHA Enterprise free quota.\n'
+                     'Select all images with motorcycles',
                      'Select all images with motorcycles',
                      'Slide right to secure your access'):
             self.assertTrue(crawler._is_bot_challenge(text))
+
+    def test_recaptcha_quota_footer_is_not_a_challenge(self):
+        # w1381 Patchogue Theatre detail page: a short event body followed by a
+        # newsletter form whose reCAPTCHA badge prints the quota notice.
+        page = ('# Spyro Gyra\nBUY TICKETS\n#### EVENT DATE\nThursday, Mar 04\n8:00PM\n'
+                + 'Jazz fusion band celebrating fifty years. ' * 40
+                + '\n#### JOIN OUR MAILING LIST\nEmail\nSUBMIT\nRecaptcha requires verification.\n'
+                'protected by **reCAPTCHA**\nThis site is exceeding reCAPTCHA Enterprise free quota.\n'
+                '# Please Wait...\nVerify')
+        self.assertLess(len(page), crawler.BOT_CHALLENGE_MAX_CHARS)
+        self.assertFalse(crawler._is_bot_challenge(page))
 
     def test_signed_challenge_image_urls_do_not_defeat_size_guard(self):
         tiles = ('![](https://www.google.com/recaptcha/api2/payload?p=' + 'x' * 1000 + ')\n') * 9

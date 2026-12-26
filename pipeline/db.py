@@ -234,7 +234,7 @@ def get_websites_due_for_crawling(cursor, website_ids=None):
             'name': row[1],
             'crawl_frequency': row[2] or 7,
             'selector': row[3],
-            'num_clicks': row[4] or 2,
+            'num_clicks': row[4],
             'keywords': row[5],
             'max_pages': row[6] or MAX_PAGES_DEFAULT,
             'max_batches': row[7],
@@ -646,9 +646,13 @@ def copy_crawl_events(cursor, connection, src_crawl_result_id, dst_crawl_result_
     against a shared listing URL — and it would pay for a fresh extraction rather
     than use the good half of the cached one.
 
+    Tags are copied too (2026-12-23). The merge reads a source without tags as
+    "this listing says nothing", so a copied title-only listing replaced its
+    event's tags with Other and a copied described one diluted the tag vote.
+
     Returns the number of crawl_events copied.
     """
-    # Map old crawl_event ids → new ones so we can copy occurrences
+    # Map old crawl_event ids → new ones so we can copy occurrences and tags
     cursor.execute("""
         SELECT id, name, short_name, description, emoji, location_name, sublocation,
                location_id, url, raw_data, content_hash
@@ -750,6 +754,18 @@ def copy_crawl_events(cursor, connection, src_crawl_result_id, dst_crawl_result_
         for target_id, rows in rows_by_target.items():
             insert_crawl_event_occurrences(cursor, target_id, rows)
 
+        cursor.execute(f"""
+            SELECT crawl_event_id, tag FROM crawl_event_tags
+            WHERE crawl_event_id IN ({placeholders})
+            ORDER BY id
+        """, tuple(id_map.keys()))
+        tag_rows = [(row['crawl_event_id'], row['tag']) if isinstance(row, dict) else row
+                    for row in cursor.fetchall()]
+        if tag_rows:
+            cursor.executemany(
+                "INSERT INTO crawl_event_tags (crawl_event_id, tag) VALUES (%s, %s)",
+                [(id_map[src_event_id], tag) for src_event_id, tag in tag_rows])
+
     connection.commit()
     return len(src_events)
 
@@ -777,7 +793,9 @@ def insert_crawl_event_occurrences(cursor, crawl_event_id, rows):
     """Insert occurrence rows for one crawl_event, canonicalizing times.
 
     Rows are written one at a time so a single malformed row (a date MySQL
-    rejects, say) is reported and skipped rather than failing the batch.
+    rejects, say) is reported and skipped rather than failing the batch. Only
+    the row's own content is forgiven: a lost connection or a deadlock is
+    raised, or the event would be stored without its dates.
     Returns the number of rows written.
     """
     written = 0
@@ -790,7 +808,10 @@ def insert_crawl_event_occurrences(cursor, crawl_event_id, rows):
                 (crawl_event_id, start_date, start_time, end_date, end_time, sort_order),
             )
             written += 1
-        except Exception as e:
+        except mysql.connector.Error as e:
+            if not (isinstance(e, mysql.connector.DataError)
+                    or e.errno == mysql.connector.errorcode.ER_BAD_NULL_ERROR):
+                raise
             print(f"    - Warning: failed to insert occurrence "
                   f"{(start_date, start_time, end_date, end_time)!r} "
                   f"for crawl_event {crawl_event_id}: {e}")
@@ -836,50 +857,6 @@ def promote_event_occurrence_end_time(cursor, event_id, start_date, start_time,
             "AND end_date = %s AND COALESCE(end_time, '') = ''",
             (end_time, event_id, start_date, start_time, end_date),
         )
-
-
-def set_batch_job_name(cursor, connection, crawl_result_ids, batch_job_name):
-    """Tag crawl results with their Gemini batch job name for crash recovery."""
-    if not crawl_result_ids:
-        return
-    placeholders = ','.join(['%s'] * len(crawl_result_ids))
-    cursor.execute(
-        f"UPDATE crawl_results SET batch_job_name = %s WHERE id IN ({placeholders})",
-        (batch_job_name, *crawl_result_ids)
-    )
-    connection.commit()
-
-
-def clear_batch_job_name(cursor, connection, crawl_result_ids):
-    """Clear batch job name after results have been processed."""
-    if not crawl_result_ids:
-        return
-    placeholders = ','.join(['%s'] * len(crawl_result_ids))
-    cursor.execute(
-        f"UPDATE crawl_results SET batch_job_name = NULL WHERE id IN ({placeholders})",
-        tuple(crawl_result_ids)
-    )
-    connection.commit()
-
-
-def get_pending_batch_jobs(cursor):
-    """Find crawl results with in-flight batch jobs (for crash recovery).
-
-    Returns dict of {batch_job_name: [crawl_result_id, ...]} for crawl results
-    that have a batch_job_name set but haven't been extracted yet.
-    """
-    cursor.execute("""
-        SELECT batch_job_name, GROUP_CONCAT(id) as crid_list
-        FROM crawl_results
-        WHERE batch_job_name IS NOT NULL
-          AND status IN ('crawled', 'failed')
-          AND extracted_content IS NULL
-        GROUP BY batch_job_name
-    """)
-    result = {}
-    for row in cursor.fetchall():
-        result[row[0]] = [int(x) for x in row[1].split(',')]
-    return result
 
 
 def update_website_last_crawled(cursor, connection, website_id):
@@ -960,7 +937,6 @@ def get_incomplete_crawl_results(cursor, website_ids=None):
                    WHEN cr.status = 'failed' AND cr.extracted_content IS NOT NULL THEN 'extracted'
                    ELSE cr.status
                END as effective_status,
-               cr.batch_job_name,
                CHAR_LENGTH(COALESCE(cr.crawled_content, '')),
                {FAILED_CRAWL_SUPERSEDED_SQL}, cr.filename
         FROM crawl_results cr
@@ -982,7 +958,7 @@ def get_incomplete_crawl_results(cursor, website_ids=None):
 
     results = []
     for row in cursor.fetchall():
-        if failed_crawl_retry_reason(row[1], row[9], bool(row[10])):
+        if failed_crawl_retry_reason(row[1], row[8], bool(row[9])):
             continue
         results.append({
             'crawl_result_id': row[0],
@@ -993,10 +969,9 @@ def get_incomplete_crawl_results(cursor, website_ids=None):
             'name': row[4],
             'notes': row[5],
             'run_date': row[6],
-            'batch_job_name': row[8],
-            'content_chars': row[9],
-            'superseded_by_success': bool(row[10]),
-            'filename': row[11],
+            'content_chars': row[8],
+            'superseded_by_success': bool(row[9]),
+            'filename': row[10],
         })
 
     return results
@@ -1011,6 +986,11 @@ def get_stranded_merge_summary(cursor, website_ids=None):
     run or lost lock race). These are exactly the rows the next merge pass picks
     up; this just makes them visible (and lets --merge-only report its scope).
 
+    A site's latest crawl_result that is linked but has no `merged_at` is
+    reported with 0 unmerged events: its merge stopped before archival, which
+    the next merge resumes (merger._interrupted_archival_results), or it holds a
+    source pending identity review.
+
     Two deliberate scope bounds keep by-design skips out of the report:
     - last 7 days only (older unmerged residue would already have been retried
       by the nightly merges — it isn't "stranded", it's declined);
@@ -1023,28 +1003,34 @@ def get_stranded_merge_summary(cursor, website_ids=None):
     unmerged_event_count) tuples.
     """
     query = """
-        SELECT cr.id, cr.website_id, w.name, cr.processed_at, COUNT(DISTINCT ce.id)
+        SELECT cr.id, cr.website_id, w.name, cr.processed_at,
+               COUNT(DISTINCT CASE WHEN es.id IS NULL AND EXISTS (
+                   SELECT 1 FROM crawl_event_occurrences ceo
+                   WHERE ceo.crawl_event_id = ce.id
+                     AND ceo.start_date <= DATE_ADD(CURDATE(), INTERVAL %s DAY)
+                     AND (ceo.start_date >= CURDATE()
+                          OR (ceo.end_date IS NOT NULL AND ceo.end_date >= CURDATE()))
+               ) THEN ce.id END) AS unmerged
         FROM crawl_results cr
         JOIN websites w ON cr.website_id = w.id
         JOIN crawl_events ce ON ce.crawl_result_id = cr.id
         LEFT JOIN event_sources es ON es.crawl_event_id = ce.id
         WHERE cr.status = 'processed'
           AND cr.processed_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
-          AND es.id IS NULL
-          AND EXISTS (
-              SELECT 1 FROM crawl_event_occurrences ceo
-              WHERE ceo.crawl_event_id = ce.id
-                AND ceo.start_date <= DATE_ADD(CURDATE(), INTERVAL %s DAY)
-                AND (ceo.start_date >= CURDATE()
-                     OR (ceo.end_date IS NOT NULL AND ceo.end_date >= CURDATE()))
-          )
     """
     params = [FUTURE_WINDOW_DAYS]
     if website_ids:
         placeholders = ','.join(['%s'] * len(website_ids))
         query += f" AND cr.website_id IN ({placeholders})"
         params.extend(website_ids)
-    query += " GROUP BY cr.id, cr.website_id, w.name, cr.processed_at ORDER BY cr.processed_at"
+    query += """
+        GROUP BY cr.id, cr.website_id, w.name, cr.processed_at
+        HAVING unmerged > 0
+            OR (MAX(cr.merged_at) IS NULL AND COUNT(es.id) > 0
+                AND cr.id = (SELECT MAX(cr2.id) FROM crawl_results cr2
+                             WHERE cr2.website_id = cr.website_id
+                               AND cr2.status IN ('processed', 'extracted')))
+        ORDER BY cr.processed_at"""
     cursor.execute(query, params)
     return cursor.fetchall()
 
@@ -3504,27 +3490,23 @@ def get_tag_rules(cursor):
 
 def get_websites_with_tags(cursor):
     """
-    Get all websites with their URLs and extra tags.
+    Get the default tags of every enabled website that has any.
 
-    Returns a dict mapping URL (lowercase, no trailing slash) to list of extra tags.
+    Returns a dict mapping website_id to list of tags. `website_tags` belong to
+    the site, not to a crawl URL: keyed by URL they were lost whenever a crawl's
+    text named no URL, or not the stored one (62 of 332 sites on 2026-12-25).
     """
     cursor.execute("""
-        SELECT wu.url, wt.tag
-        FROM website_urls wu
-        JOIN websites w ON wu.website_id = w.id
-        LEFT JOIN website_tags wt ON w.id = wt.website_id
+        SELECT wt.website_id, wt.tag
+        FROM website_tags wt
+        JOIN websites w ON w.id = wt.website_id
         WHERE w.disabled = FALSE
-        ORDER BY wu.website_id, wu.sort_order
+        ORDER BY wt.website_id, wt.id
     """)
 
     websites_map = {}
-    for row in cursor.fetchall():
-        url, tag = row
-        normalized_url = url.rstrip('/').lower()
-        if normalized_url not in websites_map:
-            websites_map[normalized_url] = []
-        if tag:
-            websites_map[normalized_url].append(tag)
+    for website_id, tag in cursor.fetchall():
+        websites_map.setdefault(website_id, []).append(tag)
 
     return websites_map
 
@@ -3720,20 +3702,19 @@ def enforce_event_tag_blocks(cursor, event_id):
 
 
 def upsert_event_tags(cursor, event_id, tag_names, replace=False):
-    """Set tags for an event. If replace=True, deletes existing tags first.
+    """Set tags for an event. If replace=True, other existing tags are removed.
 
     Pairs in event_tag_blocks are never (re-)inserted — a judged audit removed
     them as mis-applied, and that decision is binding across re-crawls. A
     blocked pair the event already holds is deleted too (BL24: blocks copied
-    onto a merge keeper used to leave its existing row in place)."""
+    onto a merge keeper used to leave its existing row in place).
+
+    Only rows that change are written: a re-crawled event mostly keeps its tags."""
     cursor.execute("SELECT tag_id FROM event_tag_blocks WHERE event_id = %s", (event_id,))
     blocked = {row[0] for row in cursor.fetchall()}
-    if replace:
-        cursor.execute("DELETE FROM event_tags WHERE event_id = %s", (event_id,))
-    elif blocked:
-        ids = sorted(blocked)
-        cursor.execute("DELETE FROM event_tags WHERE event_id = %s AND tag_id IN (%s)"
-                       % ('%s', ','.join(['%s'] * len(ids))), [event_id, *ids])
+    cursor.execute("SELECT tag_id FROM event_tags WHERE event_id = %s", (event_id,))
+    current = {row[0] for row in cursor.fetchall()}
+    wanted = set() if replace else set(current)
     for tag in tag_names:
         if not tag:
             continue
@@ -3746,13 +3727,22 @@ def upsert_event_tags(cursor, event_id, tag_names, replace=False):
             # (see scripts/promote_tag.py and tag_hierarchy_policy.py).
             cursor.execute("INSERT INTO tags (name, type) VALUES (%s, 'keyword')", (tag[:100],))
             tag_id = cursor.lastrowid
-        if tag_id in blocked:
-            continue
+        wanted.add(tag_id)
+    _write_event_tags(cursor, event_id, current,
+                      _with_format_tags(cursor, event_id, wanted - blocked, blocked))
+
+
+def _write_event_tags(cursor, event_id, current, wanted):
+    """Change an event's stored tag ids from `current` to `wanted`."""
+    stale = sorted(current - wanted)
+    if stale:
+        cursor.execute("DELETE FROM event_tags WHERE event_id = %s AND tag_id IN (%s)"
+                       % ('%s', ','.join(['%s'] * len(stale))), [event_id, *stale])
+    for tag_id in sorted(wanted - current):
         cursor.execute(
             "INSERT IGNORE INTO event_tags (event_id, tag_id) VALUES (%s, %s)",
             (event_id, tag_id)
         )
-    sync_event_format_tags(cursor, event_id, blocked)
 
 
 _format_tag_id_cache = None
@@ -3773,6 +3763,104 @@ def _format_tag_ids(cursor):
     return ids
 
 
+_topic_root_cache = None
+
+
+def topic_roots(cursor):
+    """name -> id of the topic roots: curated event tags without a topic parent.
+
+    Facets such as Free, Age and Occasion are left out (tag_facets.NON_TOPIC_ROOTS):
+    an event that holds only those has no topic yet. Cached for the process."""
+    global _topic_root_cache
+    if _topic_root_cache is not None:
+        return _topic_root_cache
+    from tag_facets import FORMAT_EXCLUSIVE, NON_TOPIC_ROOTS, OTHER_TAG
+    marks = ','.join(['%s'] * len(FORMAT_EXCLUSIVE))
+    cursor.execute(f"""
+        SELECT t.name, t.id FROM tags t
+        WHERE t.scope = 'event' AND t.type = 'tag' AND t.name NOT IN ({marks})
+          AND NOT EXISTS (SELECT 1 FROM tag_hierarchy th JOIN tags p ON p.id = th.parent_tag_id
+                          WHERE th.child_tag_id = t.id AND p.name NOT IN ({marks}))
+    """, sorted(FORMAT_EXCLUSIVE) * 2)
+    roots = {_col(r, 'name', 0): _col(r, 'id', 1) for r in cursor.fetchall()}
+    _topic_root_cache = {n: i for n, i in roots.items() if n not in NON_TOPIC_ROOTS | {OTHER_TAG}}
+    return _topic_root_cache
+
+
+_other_tag_id_cache = None
+
+
+def _other_tag_id(cursor):
+    """Id of the event keyword `Other`, or None."""
+    global _other_tag_id_cache
+    if _other_tag_id_cache is None:
+        cursor.execute("SELECT id FROM tags WHERE name = 'Other' AND scope = 'event'")
+        row = cursor.fetchone()
+        _other_tag_id_cache = _col(row, 'id', 0) if row else None
+    return _other_tag_id_cache
+
+
+def _with_type_topic(cursor, event_type, tag_ids, blocked):
+    """`tag_ids` where an event without a topic takes the one its type names
+    (tag_facets.TYPE_TOPIC), and `Other` stands only on events without a topic."""
+    from tag_facets import TYPE_TOPIC, type_topic
+    other = _other_tag_id(cursor)
+    if event_type not in TYPE_TOPIC and other not in tag_ids:
+        return tag_ids
+    roots = topic_roots(cursor)
+    names = {i: n for n, i in roots.items()}
+    topic = type_topic({names[i] for i in tag_ids if i in names}, event_type, roots,
+                       {names[i] for i in blocked if i in names})
+    if topic:
+        tag_ids = tag_ids | {roots[topic]}
+    return tag_ids - {other} if tag_ids & set(names) else tag_ids
+
+
+def sync_type_topics(cursor, event_ids=None, apply=True):
+    """Apply _with_type_topic to every active event, or to `event_ids`.
+
+    Event types are assigned after the merge (/classify-event-types), so the
+    writer cannot see the type of a new event; scripts/sync_format_tags.py runs
+    this once types are in. Returns ([(event_id, topic)], [ids that lost a stale
+    Other]). Caller holds the write lock and commits."""
+    from tag_facets import TYPE_TOPIC
+    roots, other = topic_roots(cursor), _other_tag_id(cursor)
+    if not roots:
+        return [], []
+    scope, params = '', []
+    if event_ids is not None:
+        event_ids = sorted(set(event_ids))
+        if not event_ids:
+            return [], []
+        scope, params = ' AND e.id IN (%s)' % ','.join(['%s'] * len(event_ids)), event_ids
+    root_ids = sorted(roots.values())
+    marks = ','.join(['%s'] * len(root_ids))
+    held = ("EXISTS (SELECT 1 FROM event_tags et WHERE et.event_id = e.id "
+            f"AND et.tag_id IN ({marks}))")
+    filled = []
+    for event_type, topic in TYPE_TOPIC.items():
+        if topic not in roots:
+            continue
+        cursor.execute(
+            "SELECT e.id FROM events e WHERE e.archived = 0 AND e.suppressed = 0 AND e.event_type = %s"
+            f"{scope} AND NOT {held} AND NOT EXISTS (SELECT 1 FROM event_tag_blocks b "
+            "WHERE b.event_id = e.id AND b.tag_id = %s) ORDER BY e.id",
+            [event_type, *params, *root_ids, roots[topic]])
+        filled += [(_col(r, 'id', 0), topic) for r in cursor.fetchall()]
+    if apply and filled:
+        cursor.executemany("INSERT IGNORE INTO event_tags (event_id, tag_id) VALUES (%s, %s)",
+                           [(event_id, roots[topic]) for event_id, topic in filled])
+    cursor.execute(
+        "SELECT e.id FROM events e JOIN event_tags o ON o.event_id = e.id AND o.tag_id = %s "
+        f"WHERE e.archived = 0 AND e.suppressed = 0{scope} AND {held} ORDER BY e.id",
+        [other, *params, *root_ids])
+    stale = [_col(r, 'id', 0) for r in cursor.fetchall()]
+    if apply and stale:
+        cursor.executemany("DELETE FROM event_tags WHERE event_id = %s AND tag_id = %s",
+                           [(event_id, other) for event_id in stale])
+    return filled, stale
+
+
 def sync_event_format_tags(cursor, event_id, blocked=None):
     """Make one event's Format membership exactly what its event_type implies.
 
@@ -3780,31 +3868,35 @@ def sync_event_format_tags(cursor, event_id, blocked=None):
     event_type are removed, wherever they came from (crawl history, topic
     edges); the implied leaf/category/root are added unless blocked. Shared
     leaves are never removed here (content membership); only the union leaves
-    Concert and Sports are added for their type, while Workshop, Reading, ...
+    (tag_facets.UNION_LEAVES) are added for their type, while Workshop, Reading, ...
     topic chips stay content-only (BL23), matching scripts/sync_format_tags.py.
+    An event without a topic also takes the one its type names (_with_type_topic).
     A merge therefore no longer drops or re-derives the Format mirror between
     pipeline syncs.
     """
+    if blocked is None:
+        cursor.execute("SELECT tag_id FROM event_tag_blocks WHERE event_id = %s", (event_id,))
+        blocked = {_col(row, 'tag_id', 0) for row in cursor.fetchall()}
+    cursor.execute("SELECT tag_id FROM event_tags WHERE event_id = %s", (event_id,))
+    current = {_col(row, 'tag_id', 0) for row in cursor.fetchall()}
+    _write_event_tags(cursor, event_id, current,
+                      _with_format_tags(cursor, event_id, current, blocked))
+
+
+def _with_format_tags(cursor, event_id, tag_ids, blocked):
+    """`tag_ids` with the Format membership of sync_event_format_tags, and the
+    topic of the event's type when it holds none (_with_type_topic)."""
     from tag_facets import FORMAT_EXCLUSIVE, format_membership
     ids = _format_tag_ids(cursor)
     if not ids:
-        return
-    if blocked is None:
-        cursor.execute("SELECT tag_id FROM event_tag_blocks WHERE event_id = %s", (event_id,))
-        blocked = {row[0] for row in cursor.fetchall()}
+        return tag_ids
     cursor.execute("SELECT event_type FROM events WHERE id = %s", (event_id,))
     row = cursor.fetchone()
-    want = {ids[n] for n in format_membership(_col(row, 'event_type', 0) if row else None)
-            if n in ids} - set(blocked)
-    stale = sorted(ids[n] for n in FORMAT_EXCLUSIVE if n in ids and ids[n] not in want)
-    if stale:
-        cursor.execute("DELETE FROM event_tags WHERE event_id = %s AND tag_id IN (%s)"
-                       % ('%s', ','.join(['%s'] * len(stale))), [event_id, *stale])
-    for tag_id in sorted(want):
-        cursor.execute(
-            "INSERT IGNORE INTO event_tags (event_id, tag_id) VALUES (%s, %s)",
-            (event_id, tag_id)
-        )
+    event_type = _col(row, 'event_type', 0) if row else None
+    implied = {ids[n] for n in format_membership(event_type) if n in ids}
+    exclusive = {ids[n] for n in FORMAT_EXCLUSIVE if n in ids}
+    return _with_type_topic(cursor, event_type,
+                            (tag_ids - exclusive) | (implied - set(blocked)), set(blocked))
 
 
 def is_country_flag_emoji(s):

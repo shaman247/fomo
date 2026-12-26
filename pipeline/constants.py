@@ -7,6 +7,7 @@ to prevent drift and improve discoverability.
 
 import os
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -36,15 +37,19 @@ def get_user_agent():
 FUTURE_WINDOW_DAYS = 90
 
 
-def get_active_date_window():
+def get_active_date_window(timezone=None):
     """Return (current_date, future_limit_date) for the active event window.
 
     Both dates derive from a single datetime.now() call so they can never
     straddle midnight relative to each other. Equivalent to the previous
     per-module `datetime.now().date()` / `(datetime.now() + timedelta(...)).date()`
     pair (adding whole days then truncating to date == truncating then adding).
+
+    With the city's `timezone`, the date is the one there, and until 4am still the
+    day before: for the export, which this computer may make while it is another
+    day in the city, and which has to hold what is on tonight.
     """
-    now = datetime.now().date()
+    now = (datetime.now(ZoneInfo(timezone)) - timedelta(hours=4) if timezone else datetime.now()).date()
     return now, now + timedelta(days=FUTURE_WINDOW_DAYS)
 
 

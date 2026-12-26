@@ -42,6 +42,34 @@ def _holder_tag():
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
+def acquire(conn, timeout=DEFAULT_TIMEOUT, name=LOCK_NAME, label=None):
+    """Wait up to `timeout` seconds for the lock; True once `conn` holds it.
+
+    Released by `release`, or when the connection closes.
+    """
+    cur = conn.cursor()
+    # Exempt the wait from the session's max_statement_time (db.create_connection).
+    cur.execute(LOCK_WAIT_PREFIX + "SELECT GET_LOCK(%s, %s)", (name, timeout))
+    if cur.fetchone()[0] != 1:
+        return False
+    # Record who holds it so other sessions can see it in diagnostics.
+    try:
+        _set_holder(conn, name, label or _holder_tag())
+    except Exception:
+        pass
+    return True
+
+
+def release(conn, name=LOCK_NAME):
+    try:
+        _set_holder(conn, name, None)
+    except Exception:
+        pass
+    cur = conn.cursor()
+    cur.execute("SELECT RELEASE_LOCK(%s)", (name,))
+    cur.fetchall()
+
+
 @contextlib.contextmanager
 def write_lock(conn, timeout=DEFAULT_TIMEOUT, name=LOCK_NAME, label=None):
     """Acquire the shared write lock for the duration of the block.
@@ -51,39 +79,17 @@ def write_lock(conn, timeout=DEFAULT_TIMEOUT, name=LOCK_NAME, label=None):
     This context manages the lock, not the transaction: pending work remains
     pending on both normal and exceptional exit until the caller decides its fate.
     """
-    cur = conn.cursor()
-    who = label or _holder_tag()
-    # Exempt the wait from the session's max_statement_time (db.create_connection).
-    cur.execute(LOCK_WAIT_PREFIX + "SELECT GET_LOCK(%s, %s)", (name, timeout))
-    got = cur.fetchone()[0]
-    if got != 1:
+    if not acquire(conn, timeout, name, label):
         holder = acquired_by(conn, name)
         raise TimeoutError(
             f"Could not acquire DB write lock '{name}' within {timeout}s "
             f"(held by {holder or 'another session'}). Aborting to avoid a "
             f"concurrent-write conflict; retry when the other session is idle."
         )
-    # Record who holds it so other sessions can see it in diagnostics.
-    try:
-        _set_holder(conn, name, who)
-    except Exception:
-        pass
     try:
         yield
     finally:
-        try:
-            _set_holder(conn, name, None)
-        except Exception:
-            pass
-        rc = conn.cursor()
-        rc.execute("SELECT RELEASE_LOCK(%s)", (name,))
-        rc.fetchall()
-
-
-def release(conn, name=LOCK_NAME):
-    cur = conn.cursor()
-    cur.execute("SELECT RELEASE_LOCK(%s)", (name,))
-    cur.fetchall()
+        release(conn, name)
 
 
 def is_locked(conn, name=LOCK_NAME):
@@ -111,8 +117,7 @@ def _ensure_holder_table(conn):
 def _set_holder(conn, name, who):
     """Publish diagnostics independently of the caller's mutation transaction.
 
-    Keep the connection argument for the manual acquisition path in main.py,
-    but never use it for metadata DML, DDL, or transaction control.
+    `conn` is never used for metadata DML, DDL, or transaction control.
     """
     from db import create_connection
 
@@ -160,6 +165,9 @@ if __name__ == "__main__":
     import sys
     from db import create_connection
     conn = create_connection()
+    if conn is None:
+        print("unknown — cannot connect to the database")
+        sys.exit(2)
     if is_locked(conn):
         print(f"LOCKED — held by {acquired_by(conn)}")
         sys.exit(1)

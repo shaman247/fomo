@@ -1,5 +1,5 @@
-"""Tests for extractor.py reliability guards (variance retry, max_batches
-auto-bump), the estimate_event_count page-size estimator, and the
+"""Tests for extractor.py reliability guards (variance retry), the
+estimate_event_count page-size estimator, and the
 fix_recurring_spans course-shape classifier."""
 
 import asyncio
@@ -26,15 +26,12 @@ from extractor import (
     SimpleOccurrence,
     _variance_retry_reason,
     _fingerprint_copy_is_suspect,
-    _maybe_auto_bump_max_batches,
     _normalize_extraction_response,
     chunk_content,
     chunk_content_by_events,
     chunk_content_by_size,
     estimate_event_count,
     has_event_evidence,
-    AUTO_MAX_BATCHES_CEILING,
-    DEFAULT_MAX_BATCHES,
     LARGE_PAGE_THRESHOLD,
     MAX_CHUNK_CHARS,
 )
@@ -63,14 +60,6 @@ class FakeCursor:
 
     def fetchall(self):
         return self.history_rows
-
-
-class FakeConnection:
-    def __init__(self):
-        self.commits = 0
-
-    def commit(self):
-        self.commits += 1
 
 
 class TestVarianceRetryReason(unittest.TestCase):
@@ -232,46 +221,6 @@ class TestFingerprintCopyIsSuspect(unittest.TestCase):
             def execute(self, *a, **k):
                 raise RuntimeError("boom")
         self.assertFalse(_fingerprint_copy_is_suspect(BoomCursor(), prior_id=1))
-
-
-class TestMaybeAutoBumpMaxBatches(unittest.TestCase):
-    def _prep(self, max_batches, website_id=99):
-        return PreparedExtraction(
-            crawl_result_id=1, website_name="Test Site", extraction_type='chunked',
-            max_batches=max_batches, website_id=website_id,
-        )
-
-    def test_bumps_default_capped_site(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        new_cap = _maybe_auto_bump_max_batches(cur, conn, self._prep(3), batches_needed=10)
-        self.assertEqual(new_cap, 11)
-        self.assertEqual(conn.commits, 1)
-        self.assertIn("UPDATE websites SET max_batches", cur.executed[0][0])
-        self.assertEqual(cur.executed[0][1], (11, 99))
-
-    def test_respects_deliberate_throttle_below_default(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        self.assertIsNone(_maybe_auto_bump_max_batches(cur, conn, self._prep(2), batches_needed=10))
-        self.assertEqual(cur.executed, [])
-
-    def test_clamps_to_ceiling(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        new_cap = _maybe_auto_bump_max_batches(cur, conn, self._prep(DEFAULT_MAX_BATCHES), batches_needed=100)
-        self.assertEqual(new_cap, AUTO_MAX_BATCHES_CEILING)
-
-    def test_no_bump_when_already_at_ceiling(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        self.assertIsNone(_maybe_auto_bump_max_batches(
-            cur, conn, self._prep(AUTO_MAX_BATCHES_CEILING), batches_needed=100))
-
-    def test_no_bump_without_website_id(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        self.assertIsNone(_maybe_auto_bump_max_batches(
-            cur, conn, self._prep(3, website_id=None), batches_needed=10))
-
-    def test_no_bump_when_not_needed(self):
-        cur, conn = FakeCursor(None, []), FakeConnection()
-        self.assertIsNone(_maybe_auto_bump_max_batches(cur, conn, self._prep(10), batches_needed=8))
 
 
 class TestEstimateEventCount(unittest.TestCase):
@@ -1436,26 +1385,6 @@ class ChunkedNameBudgetTests(unittest.TestCase):
             with self.assertRaises(extractor.ChunkedExtractionFailure):
                 self._run([chunk], chunks=10)
 
-    def test_auto_bump_is_driven_by_names_not_records(self):
-        # 120 records, 4 distinct names, 3-batch cap. Records would demand 4
-        # batches and bump the site; names need 1 and must not.
-        chunk = self._chunk(*[(f'Event {i % 4}', f'2026-08-{i % 28 + 1:02d}')
-                              for i in range(120)])
-        bumps = []
-
-        async def _noop_enrich(names, website_name, content=None):
-            return {}
-
-        with mock.patch.object(extractor.llm_providers, 'generate_structured',
-                               _FakeProviderCall([chunk])), \
-             mock.patch.object(extractor, 'genai_client', object()), \
-             mock.patch.object(extractor, 'enrich_events_batch', _noop_enrich), \
-             mock.patch.object(extractor, '_maybe_auto_bump_max_batches',
-                               lambda *a, **k: bumps.append(a) or None):
-            asyncio.run(extractor._execute_chunked_sync(
-                self._prep(1), cursor=object(), connection=object()))
-        self.assertEqual(bumps, [], "a grouping-style change is not site growth")
-
 
 class TestVisionPromptCarriesTheFullPageText(unittest.TestCase):
     """The vision prompt used to end with `{text_content[:2000]}`, which threw
@@ -1631,95 +1560,9 @@ class TestExtractEventsMarksTheCrawlFailed(unittest.TestCase):
         self.assertNotIn('extracted', recorded)
 
 
-class TestRemoteBatchIsRemoved(unittest.TestCase):
-    def test_legacy_entry_point_fails_without_external_calls(self):
-        with self.assertRaisesRegex(RuntimeError, "removed"):
-            asyncio.run(extractor.run_batch_extraction([]))
-
-
-class TestPerProfileMaxContentChars(unittest.TestCase):
-    """`MAX_CONTENT_CHARS` guards against runaway extraction on HTML pages that
-    carry years of archives. A structured API source builds its own payload, so
-    the same truncation just silently drops real events: RA's 90-day NYC feed is
-    ~620K chars (977 events) and was cut to 300K, losing half - and ~22% even at
-    the old 30-day window. The override lets such a source raise it without
-    weakening the default for everyone else.
-    """
-
-    def test_default_applies_to_unknown_host(self):
-        self.assertEqual(
-            site_profiles.max_content_chars_for('https://example.org/events', 300000), 300000)
-
-    def test_none_url_falls_back_to_default(self):
-        self.assertEqual(site_profiles.max_content_chars_for(None, 300000), 300000)
-
-    def test_profile_override_wins(self):
-        prof = site_profiles.SiteProfile(
-            name='t', host_re=re.compile(r'^bigfeed\.test$'), max_content_chars=900000)
-        site_profiles.PROFILES.append(prof)
-        try:
-            self.assertEqual(
-                site_profiles.max_content_chars_for('https://bigfeed.test/x', 300000), 900000)
-        finally:
-            site_profiles.PROFILES.remove(prof)
-
-    def test_profile_without_override_uses_default(self):
-        prof = site_profiles.SiteProfile(
-            name='t2', host_re=re.compile(r'^plainfeed\.test$'))
-        site_profiles.PROFILES.append(prof)
-        try:
-            self.assertEqual(
-                site_profiles.max_content_chars_for('https://plainfeed.test/x', 300000), 300000)
-        finally:
-            site_profiles.PROFILES.remove(prof)
-
-
-class TestPerWebsiteMaxContentChars(unittest.TestCase):
-    """Plain `websites` rows (no source plugin) hit the same silent loss: BPL,
-    NYC Parks, NYPL and New York Cares all crawl past 300K and had their tails —
-    real event cards — dropped before Gemini ever saw them. `websites.
-    max_content_chars` is the per-site override for those, and it wins over the
-    plugin default because it is the more specific decision. It may also be set
-    BELOW the default (a payload that duplicates itself is not worth paying for
-    twice).
-    """
-
-    def test_website_override_raises_the_default(self):
-        self.assertEqual(
-            site_profiles.max_content_chars_for('https://example.org/events', 300000, 800000),
-            800000)
-
-    def test_website_override_can_lower_the_default(self):
-        self.assertEqual(
-            site_profiles.max_content_chars_for('https://example.org/events', 300000, 120000),
-            120000)
-
-    def test_website_override_beats_profile_override(self):
-        prof = site_profiles.SiteProfile(
-            name='t3', host_re=re.compile(r'^bothfeed\.test$'), max_content_chars=700000)
-        site_profiles.PROFILES.append(prof)
-        try:
-            self.assertEqual(
-                site_profiles.max_content_chars_for('https://bothfeed.test/x', 300000, 450000),
-                450000)
-        finally:
-            site_profiles.PROFILES.remove(prof)
-
-    def test_null_website_override_falls_back_to_profile_then_default(self):
-        prof = site_profiles.SiteProfile(
-            name='t4', host_re=re.compile(r'^feedonly\.test$'), max_content_chars=700000)
-        site_profiles.PROFILES.append(prof)
-        try:
-            # NULL column (the common case) leaves the profile in charge...
-            self.assertEqual(
-                site_profiles.max_content_chars_for('https://feedonly.test/x', 300000, None),
-                700000)
-            # ...and a plain site with neither keeps the global default.
-            self.assertEqual(
-                site_profiles.max_content_chars_for('https://example.org/x', 300000, None),
-                300000)
-        finally:
-            site_profiles.PROFILES.remove(prof)
+class TestLongContentIsRetained(unittest.TestCase):
+    """`websites.max_content_chars` once cut a long page and lost its tail; the
+    column still exists and must not drop anything."""
 
     def test_prepare_extraction_retains_content_past_legacy_column(self):
         """End-to-end wiring: the column travels from `websites` to the cut."""

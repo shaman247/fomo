@@ -8,6 +8,11 @@ import sync_format_tags as sync
 
 
 class TargetedFormatSyncTests(unittest.TestCase):
+    def setUp(self):
+        # Topics from the type have their own tests (test_type_topics.py).
+        self.topics = patch.object(sync, 'sync_type_topics', return_value=([], [])).start()
+        self.addCleanup(patch.stopall)
+
     def test_targeted_sync_stays_inside_callers_transaction(self):
         cur, conn = MagicMock(), MagicMock()
         cur.fetchall.return_value = [(17, 'Talk')]
@@ -19,6 +24,7 @@ class TargetedFormatSyncTests(unittest.TestCase):
         self.assertIn('AND id IN (%s)', calls[1].args[0])
         self.assertEqual(calls[1].args[1][-1], 17)
         self.assertEqual({row[0] for row in cur.executemany.call_args.args[1]}, {17})
+        self.topics.assert_called_once_with(cur, [17])
         conn.commit.assert_not_called()
 
     def test_content_only_shared_leaf_is_not_added_from_event_type(self):

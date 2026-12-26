@@ -94,14 +94,17 @@ REPROBE_INTERVAL_DAYS = 7
 CONCURRENCY = 8
 FETCH_TIMEOUT = 60           # per-URL ceiling (seconds)
 TIME_BUDGET = 900            # stop launching new fetches after this many seconds
+STALL_TIMEOUT = 120          # nothing returned for two fetch ceilings: the browser is
+                             # wedged below asyncio and FETCH_TIMEOUT cannot fire
 SOFT_404_MAX_CHARS = 8000    # a tombstone page is short; real detail pages can be too,
                              # which is why a title marker is also required for 200s
 
-# Title fragments that name a "this page is gone" template. Matched on the
-# rendered <title> only (lower-cased), never on the body, so an event that
-# merely mentions "not found" in its description cannot trip it. Deliberately
+# Phrases that name a "this page is gone" template. Matched on the rendered
+# <title> only (lower-cased), never on the body, so an event that merely
+# mentions "not found" in its description cannot trip it. Deliberately
 # generic — the mechanism is site-agnostic; a new tombstone phrasing is one
-# entry here, the same way crawler.SOFT_404_MARKERS grows.
+# entry here, the same way crawler.SOFT_404_MARKERS grows. See _not_found_title
+# for how much of the title a phrase has to fill.
 NOT_FOUND_TITLE_MARKERS = (
     "page not found",
     "not found",
@@ -116,6 +119,14 @@ NOT_FOUND_TITLE_MARKERS = (
     "can't be found",
     "page missing",
 )
+
+# Words a tombstone title puts around a marker ("Oops, lost your way?",
+# "404 Error", "Sorry, this event is no longer available").
+_TOMBSTONE_FILLER = frozenset(
+    "a an and are been but by code error event exist exists file for gone has have http i is it "
+    "item link listing looking oh oops page post product removed requested seems show sorry that the "
+    "there this to uh url was we were what whoops with you you're your".split())
+_TITLE_SEGMENT_RE = re.compile(r'[|:·•»«–—]|\s-\s')
 
 # Host-specific tombstones that answer HTTP 200 under a title no marker above
 # can catch: (host suffix, title regex or None, body regex, reason). Both
@@ -153,6 +164,32 @@ def _host_tombstone(url, lowered_title, content):
 NEVER_PROBE_HOSTS = ("instagram.com", "facebook.com", "fb.com")
 
 _APOSTROPHES = str.maketrans({'’': "'", '‘': "'", 'ʼ': "'", '´': "'"})
+
+
+def _not_found_title(title, event_names=()):
+    """The marker that makes `title` a tombstone, or None.
+
+    A marker that says "page" does so anywhere in the title. The others are also
+    ordinary words, so one segment of the title ("404 Not Found – Venue") has to
+    hold nothing but markers and filler: "Studio 404 Open Mic" and "Lost and Not
+    Found: A Comedy Hour" are real pages. A marker the event carries in its own
+    name is never evidence against it.
+    """
+    lowered = (title or '').lower().translate(_APOSTROPHES)
+    names = [(n or '').lower().translate(_APOSTROPHES) for n in event_names]
+    markers = [m for m in NOT_FOUND_TITLE_MARKERS
+               if m in lowered and not any(m in n for n in names)]
+    for marker in markers:
+        if 'page' in marker:
+            return marker
+    for segment in _TITLE_SEGMENT_RE.split(lowered) if markers else ():
+        found = [m for m in markers if m in segment]
+        rest = segment
+        for marker in found:
+            rest = rest.replace(marker, ' ')
+        if found and _TOMBSTONE_FILLER.issuperset(re.findall(r"[^\W_]+(?:'[^\W_]+)*", rest)):
+            return found[0]
+    return None
 
 
 # ── Candidate selection ─────────────────────────────────────────────────────
@@ -467,14 +504,17 @@ def get_control_urls(cursor, website_ids, exclude_urls):
 
 # ── Fetch + classify ────────────────────────────────────────────────────────
 
-def classify(result_url, status, title, content, redirected_url, error=None):
-    """Return (verdict, reason) for one fetched page. Pure; unit-testable."""
+def classify(result_url, status, title, content, redirected_url, error=None, event_names=()):
+    """Return (verdict, reason) for one fetched page. Pure; unit-testable.
+
+    `event_names`: names of the events this URL belongs to (see _not_found_title).
+    """
     if error:
         return 'unknown', f'fetch error: {error}'[:200]
     if status in (404, 410):
         return 'dead', f'http {status}'
     lowered_title = (title or '').lower().translate(_APOSTROPHES)
-    title_hit = next((m for m in NOT_FOUND_TITLE_MARKERS if m in lowered_title), None)
+    title_hit = _not_found_title(title, event_names)
     if content and crawler._is_bot_challenge(content):
         return 'unknown', 'bot challenge'
     if title_hit and (status is None or status >= 400 or len(content or '') <= SOFT_404_MAX_CHARS):
@@ -521,9 +561,11 @@ async def probe_urls(plan):
     """plan: {website_id: {'settings': {...}, 'urls': [..]}} → {url: fetch dict}.
 
     Network only — no DB access, so it can run on a private event loop in a
-    worker thread when the caller is already inside a running loop.
+    worker thread when the caller is already inside a running loop. The publish
+    tail holds the DB write lock meanwhile, so a wedged browser is killed by the
+    same watchdog as Step 2's; the batch's unfetched URLs come back as errors.
     """
-    from processor import managed_crawler
+    import processor
     out = {}
     started = time.monotonic()
     sem = asyncio.Semaphore(CONCURRENCY)
@@ -542,16 +584,27 @@ async def probe_urls(plan):
             use_stealth=use_stealth, headed=headed, user_agent=user_agent)
 
         async def one(ws_id, url):
+            nonlocal last_fetch
             async with sem:
                 if time.monotonic() - started > TIME_BUDGET:
                     out[url] = {'url': url, 'error': 'time budget exhausted'}
                     return
                 cfg = crawler.build_event_crawl_config(plan[ws_id]['settings'])
                 out[url] = await _fetch(web_crawler, url, cfg)
+                last_fetch = time.monotonic()
+
+        def on_stall(idle):
+            print(f"    ⚠️ WATCHDOG: liveness probe stalled — no fetch returned for {int(idle)}s. "
+                  f"Killing wedged browser.")
+            processor._kill_crawl_browsers()
 
         try:
-            async with managed_crawler(browser_config) as web_crawler:
-                await asyncio.gather(*(one(w, u) for w, u in urls), return_exceptions=True)
+            async with processor.managed_crawler(browser_config) as web_crawler:
+                last_fetch = time.monotonic()
+                await crawler.gather_with_watchdog(
+                    [one(w, u) for w, u in urls],
+                    idle_seconds=lambda: time.monotonic() - last_fetch,
+                    on_stall=on_stall, stall_limit=lambda: STALL_TIMEOUT)
         except Exception as e:
             print(f"    ⚠️ probe browser batch failed ({type(e).__name__}: {e}); skipping batch")
             for _, u in urls:
@@ -653,10 +706,15 @@ def run(cursor, connection, event_ids=None, limit=MAX_EVENTS_PER_RUN, dry_run=Fa
     fetched = _run_coro(probe_urls(plan)) if plan else {}
     stats['probed'] = len(fetched)
 
+    names_by_url = {}
+    for c in candidates:
+        for u in c['urls']:
+            names_by_url.setdefault(u, []).append(c['name'])
     verdicts = {}
     for url, f in fetched.items():
         verdicts[url] = classify(url, f.get('status'), f.get('title'), f.get('content'),
-                                 f.get('redirected_url'), f.get('error'))
+                                 f.get('redirected_url'), f.get('error'),
+                                 event_names=names_by_url.get(url, ()))
 
     # Control gate: a website whose known-live page did not come back alive is
     # walled for this run — none of its dead verdicts can be trusted.

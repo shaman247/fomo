@@ -318,6 +318,8 @@ def run_fused_merge(guard=True):
         for f in ('archive_dead_source_events', 'prune_superseded_dates', 'prune_superseded_times', 'archive_sourceless_events'):
             getattr(db, f).return_value = (0, [])
         st.enter_context(patch.object(merger, '_merge_occurrences_into_event', side_effect=fake_merge_occ))
+        # The stored schedule is not modelled: the indexes keep their seeded dates.
+        st.enter_context(patch.object(merger.MergeIndex, 'refresh_occurrences'))
         for h in ('_merge_grouped_event_urls', 'refresh_source_metadata', 'refresh_source_session_details'):
             st.enter_context(patch.object(merger, h))
         if not guard:

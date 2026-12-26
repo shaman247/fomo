@@ -64,6 +64,17 @@ _LOCATIONS = [
     # The organizer's own room alias, far from another linked venue.
     (7001, 'Far Branch Library', None,
      '1 Main St, Yonkers, NY 10701, USA', 40.9312, -73.8988, '📚'),
+    # BL123(k): a library program meeting off site, 1.4 km away.
+    (10046, 'Hicksville Public Library', None,
+     '169 Jerusalem Ave, Hicksville, NY 11801', 40.762234, -73.523057, '📖'),
+    (12561, 'Broadway Commons', None,
+     '358 N Broadway, Hicksville, NY 11801, USA', 40.772708, -73.531437, '🛍️'),
+    # Another of the library's own linked buildings, 1.4 km away.
+    (7002, 'Hicksville Library Annex', None,
+     '1 Annex Rd, Hicksville, NY 11801, USA', 40.772708, -73.531437, '📚'),
+    # An off-site venue 4.4 km away (beyond the off-site radius).
+    (7003, 'Bethpage Hall', None,
+     '1 Far Rd, Bethpage, NY 11714, USA', 40.7442, -73.4797, '🏛'),
 ]
 
 # location_id, alternate_name, website_id
@@ -72,11 +83,16 @@ _ALTERNATES = [
     (426, 'Washington Park', 2),
     (12595, 'Online only', 6202),
     (7001, 'Main Hall', 6202),
+    (12561, 'Broadway Mall', 5244),
+    (7002, 'Annex', 5244),
+    (7003, 'Far Hall', 5244),
 ]
 
 # website_id, location_id, name, lat, lng, emoji
 _WEBSITE_LOCATIONS = [
     (6202, 12595, 'Park Avenue Synagogue', 40.781304, -73.958278, '🕍'),
+    (5244, 10046, 'Hicksville Public Library', 40.762234, -73.523057, '📖'),
+    (5244, 7002, 'Hicksville Library Annex', 40.772708, -73.531437, '📚'),
 ]
 
 
@@ -123,6 +139,25 @@ class SublocationScopedAliasTest(unittest.TestCase):
 
     def test_unknown_location_name_is_not_a_parent(self):
         got = self.resolve('Some Other Synagogue', '89th Street')
+        self.assertNotEqual('website_alt_sublocation', got and got[1])
+
+
+    # BL123(k): off-site meeting places within 3 km.
+    def test_offsite_sublocation_alias_routes_within_offsite_radius(self):
+        """Hicksville Walk & Talk: the library names Broadway Mall (its own
+        alias for Broadway Commons, 1.4 km away) as the meeting place."""
+        self.assertEqual((12561, 'website_alt_sublocation'),
+                         self.resolve('Hicksville Public Library', 'Broadway Mall',
+                                      website_id=5244))
+
+    def test_own_linked_building_beyond_annex_radius_is_refused(self):
+        """A room-style alias to another of the site's own buildings keeps
+        the 400 m annex radius."""
+        got = self.resolve('Hicksville Public Library', 'Annex', website_id=5244)
+        self.assertNotEqual('website_alt_sublocation', got and got[1])
+
+    def test_offsite_alias_beyond_offsite_radius_is_refused(self):
+        got = self.resolve('Hicksville Public Library', 'Far Hall', website_id=5244)
         self.assertNotEqual('website_alt_sublocation', got and got[1])
 
 

@@ -82,13 +82,21 @@ class PostMergeScopeDatabaseTests(unittest.TestCase):
         schemas = {
             'events': ('id INT PRIMARY KEY, name VARCHAR(255), website_id INT, '
                        'location_id INT, location_name VARCHAR(255), '
-                       'archived INT DEFAULT 0, suppressed INT DEFAULT 0'),
+                       'archived INT DEFAULT 0, suppressed INT DEFAULT 0, '
+                       'sublocation VARCHAR(255), description TEXT, emoji VARCHAR(50), '
+                       'event_type VARCHAR(100)'),
             'event_occurrences': ('id INT AUTO_INCREMENT PRIMARY KEY, event_id INT, '
                                   'start_date DATE, start_time VARCHAR(20), end_date DATE, '
                                   'end_time VARCHAR(20), sort_order INT DEFAULT 0'),
-            'event_merge_redirects': 'duplicate_id INT PRIMARY KEY, survivor_id INT, survivor_name VARCHAR(500)',
+            'event_merge_redirects': ('duplicate_id INT PRIMARY KEY, survivor_id INT, survivor_name VARCHAR(500), '
+                                     "source_identities TEXT DEFAULT '[]'"),
             'event_sources': 'event_id INT, crawl_event_id INT, UNIQUE(event_id,crawl_event_id)',
-            'event_urls': 'event_id INT, url VARCHAR(255), UNIQUE(event_id,url)',
+            'event_urls': ('event_id INT, url VARCHAR(255), id INT AUTO_INCREMENT UNIQUE, '
+                           'sort_order INT DEFAULT 0, UNIQUE(event_id,url)'),
+            'event_source_identities': 'event_id INT, crawl_event_id INT, identity TEXT',
+            'event_url_exclusions': ('event_id INT, url_hash CHAR(64), url VARCHAR(255), '
+                                     'replacement_url VARCHAR(255), event_snapshot TEXT'),
+            'event_venue_overrides': 'website_id INT, event_name VARCHAR(255), location_id INT, enabled INT',
             'event_tags': 'event_id INT, tag_id INT, UNIQUE(event_id,tag_id)',
             'event_tag_blocks': 'event_id INT, tag_id INT, reason TEXT, UNIQUE(event_id,tag_id)',
             'website_urls': 'website_id INT, url VARCHAR(255)',
@@ -116,7 +124,7 @@ class PostMergeScopeDatabaseTests(unittest.TestCase):
                              '(event_id,start_date,start_time,end_time) VALUES (%s,%s,%s,%s)',
                              (eid, self.DAY, '3pm', '4pm'))
             self.cur.execute('INSERT INTO event_sources VALUES (%s,%s)', (eid, 100 + eid))
-            self.cur.execute('INSERT INTO event_urls VALUES (%s,%s)',
+            self.cur.execute('INSERT INTO event_urls(event_id,url) VALUES (%s,%s)',
                              (eid, f'https://example.test/{website_id}/walk'))
             self.cur.execute('INSERT INTO event_tags VALUES (%s,10)', (eid,))
             self.cur.execute("INSERT INTO event_tag_blocks VALUES (%s,20,'reviewed')", (eid,))
@@ -299,7 +307,7 @@ class PostMergeScopeDatabaseTests(unittest.TestCase):
 
     def test_cleanup_rehomes_previously_reviewed_redirect_targets(self):
         self.cur.execute("INSERT INTO events(id,name,website_id,location_id,suppressed) VALUES (5,'Old Alias',101,10,1)")
-        self.cur.execute("INSERT INTO event_merge_redirects VALUES (5,2,'Guided Walk')")
+        self.cur.execute("INSERT INTO event_merge_redirects(duplicate_id,survivor_id,survivor_name) VALUES (5,2,'Guided Walk')")
         self.assertEqual(self.cleanup([101]),1)
         self.cur.execute('SELECT survivor_id,survivor_name FROM event_merge_redirects WHERE duplicate_id=5')
         self.assertEqual(self.cur.fetchone(),(1,'Guided Walk'))

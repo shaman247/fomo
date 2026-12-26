@@ -492,6 +492,18 @@ SKIP_LOCATION_NAMES = {
     'parking lot (cars follow park drive to the end)', "st. mary's playground west",
     #   A precinct trunk-or-treat held in a municipal garage (pinned to the garage, not the station house).
     'nypd 103rd precinct',
+    # 2026-12-14 unmapped/generic sweep. Each event was researched against its source page and is
+    # already pinned to the best row that will exist.
+    #   Online programs from orgs with no public venue (PO box / mailbox only): borough generic.
+    'arteeast', 'temporary distortion', "emily chertow's journaling classes",
+    #   Private residences / residential buildings / unnamed rooms (no public venue).
+    'wedlick-devito home', 'local nursing home (not specified)', 'one love community fridge hq',
+    '282 convent ave, new york, ny 10031', 'manhattan east village',
+    #   Meeting points for walks / tours, and an unpublished toy-drive site.
+    'q train subway station, 96th street and 2nd avenue', '10th avenue & west 27th street',
+    'toy drive site',
+    #   City calendar names only the city (Yonkers, ZIP 10701); detail page names no venue.
+    'city of yonkers',
 }
 
 # Websites whose feed emits the HOST/PARTNER ORG as `location_name` for every

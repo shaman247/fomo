@@ -16,6 +16,8 @@ class EnvelopePlanTests(unittest.TestCase):
             sources if sources is not None else [source(1,4766,[SPAN]),source(2,1507,SESSIONS)])
     def test_independent_publisher_complete_sessions_supersede_range(self):
         self.assertEqual(self.plan(),{SPAN})
+        for typ in ['Reading','Storytime']:
+            with self.subTest(typ=typ):self.assertEqual(self.plan(event=dict(EVENT,event_type=typ)),{SPAN})
     def test_incomplete_days_are_not_filled_from_cadence(self):
         self.assertFalse(self.plan(sources=[source(1,4766,[SPAN]),source(2,1507,SESSIONS[:1])]))
     def test_completeness_cannot_be_assembled_across_crawls(self):

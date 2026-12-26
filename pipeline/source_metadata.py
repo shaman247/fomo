@@ -35,6 +35,20 @@ def _substantive_description(value):
     return _description(value) and re.fullmatch(metadata, label) is None
 
 
+_CANCELLED_NOTICE_RE = re.compile(
+    r'\b(?:event|program|class|session|meeting|workshop) (?:has been|have been|is|was) cancell?ed\b', re.IGNORECASE)
+
+
+def _drops_cancelled_notice(old, new):
+    """The stored text says "This event has been cancelled" and the site's newer text does not.
+
+    The notice was about one date of a series (Brooklyn Public Library, October 2026) and stayed
+    for months on dates that take place. This replaces a reviewed event's text too: the review
+    was of the event, not of that sentence.
+    """
+    return bool(_CANCELLED_NOTICE_RE.search(old or '')) and not _CANCELLED_NOTICE_RE.search(new or '')
+
+
 def _abridges(old, new):
     """A shorter same-source refresh must not discard substantive program text.
 
@@ -221,8 +235,9 @@ def plan_source_metadata_refresh(event, incoming, sources, occurrences,
                                  incoming_occurrences, today=None):
     """Return independent field changes; never replace a specific room.
 
-    A canonical description may refresh only if unreviewed and still an exact
-    copy of this publisher's older source. A lost online/hybrid location label
+    A canonical description may refresh only if unreviewed (or it holds a
+    cancellation notice the site has dropped) and still an exact copy of this
+    publisher's older source. A lost online/hybrid location label
     may refresh under the same constraints; absence is not in-person evidence.
     Require one publisher, the same
     known venue, a strictly newer crawl, and evidence covering every remaining
@@ -267,10 +282,12 @@ def plan_source_metadata_refresh(event, incoming, sources, occurrences,
 
     old, new = event.get('description'), incoming.get('description')
     owners = [s for s in prior if s.get('description') == old]
-    if (not event.get('reviewed') and _description(old) and _substantive_description(new)
+    is_notice = _drops_cancelled_notice(old, new)
+    if ((not event.get('reviewed') or is_notice) and _description(old) and _substantive_description(new)
             and old != new and owners and not _abridges(old, new)
             and not _less_specific(old, new, event.get('name'))
-            and not any(_grouped(s.get('raw_data')) for s in prior)
+            # Such a notice is one session's note in a grouped listing, taken for the whole series
+            and (is_notice or not any(_grouped(s.get('raw_data')) for s in prior))
             # A re-extraction of the page that supplied the stored text,
             # reworded, says nothing new (BL21).
             and not (any(_same_page(s.get('url'), incoming.get('url')) for s in owners)
@@ -301,7 +318,8 @@ def refresh_source_metadata(cursor, event_id, crawl_event_id, today=None,
     # Most matches bring no usable change; avoid history/occurrence queries.
     room_candidate = (_empty_room(event['sublocation'], event['location_name'])
                       and not _empty_room(incoming['sublocation'], incoming['location_name']))
-    description_candidate = (not event['reviewed'] and _substantive_description(incoming['description'])
+    description_candidate = ((not event['reviewed'] or _drops_cancelled_notice(event['description'], incoming['description']))
+                             and _substantive_description(incoming['description'])
                              and _description(event['description'])
                              and incoming['description'] != event['description'])
     delivery_candidate = _delivery_candidate(event, incoming)

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'pipeline'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 from db import create_connection
-from find_duplicate_events import merge_pair, merge_exact_duplicates
+from find_duplicate_events import classify_pairs, merge_pair, merge_exact_duplicates
 
 
 @unittest.skipUnless(os.environ.get('FOMO_TEST_TEMP_DB') == '1',
@@ -43,11 +43,45 @@ class DuplicateMergeOccurrenceTests(unittest.TestCase):
             'event_tags': 'event_id INT, tag_id INT, UNIQUE(event_id,tag_id)',
             'event_sources': 'event_id INT, crawl_event_id INT, UNIQUE(event_id,crawl_event_id)',
             'event_tag_blocks': 'event_id INT, tag_id INT, reason TEXT, UNIQUE(event_id,tag_id)',
+            'edits': ('id INT AUTO_INCREMENT PRIMARY KEY, edit_uuid CHAR(36), table_name VARCHAR(50), record_id INT, '
+                      'field_name VARCHAR(100), action VARCHAR(10), old_value TEXT, new_value TEXT, source VARCHAR(10), '
+                      'user_id INT, editor_ip VARCHAR(45), editor_user_agent VARCHAR(500), editor_info VARCHAR(255), '
+                      'applied_at DATETIME'),
         }
         for table, schema in schemas.items():
             self.cur.execute(f'CREATE TEMPORARY TABLE {table} ({schema})')
         self.cur.execute('INSERT INTO events(id) VALUES (1),(2)')
         self.cur.execute('INSERT INTO event_sources VALUES (1,101),(2,202)')
+
+    def test_hiding_the_duplicate_is_logged(self):
+        self.merge([], [])
+        self.cur.execute('SELECT suppressed, reviewed FROM events WHERE id = 2')
+        self.assertEqual(self.cur.fetchall(), [(1, 1)])
+        log = 'SELECT table_name, record_id, field_name, old_value, new_value, source, editor_info FROM edits ORDER BY id'
+        self.cur.execute(log)
+        rows = self.cur.fetchall()
+        self.assertEqual(rows, [('events', 2, 'suppressed', '0', '1', 'local', 'merge_pair into 1'),
+                                ('events', 2, 'reviewed', '0', '1', 'local', 'merge_pair into 1')])
+        with patch('event_icon_assignments.merge_assignments'):
+            merge_pair(self.cur, 1, 2)
+        self.cur.execute(log)
+        self.assertEqual(self.cur.fetchall(), rows)
+
+    def test_moved_links_follow_the_keepers_primary_link(self):
+        self.cur.execute("INSERT INTO event_urls VALUES (1,'https://a.test/main',0),(1,'https://a.test/tickets',1),"
+                         "(2,'https://b.test/main',0),(2,'https://a.test/tickets',1),(2,'https://b.test/more',2)")
+        self.merge([], [])
+        self.cur.execute('SELECT url FROM event_urls WHERE event_id = 1 ORDER BY sort_order')
+        self.assertEqual([url for url, in self.cur.fetchall()],
+                         ['https://a.test/main', 'https://a.test/tickets', 'https://b.test/main', 'https://b.test/more'])
+        self.cur.execute('SELECT COUNT(*), COUNT(DISTINCT sort_order), MIN(sort_order) FROM event_urls WHERE event_id = 1')
+        self.assertEqual(self.cur.fetchone(), (4, 4, 0))
+
+    def test_a_keeper_without_links_takes_the_duplicates_order(self):
+        self.cur.execute("INSERT INTO event_urls VALUES (2,'https://b.test/more',1),(2,'https://b.test/main',0)")
+        self.merge([], [])
+        self.cur.execute('SELECT url, sort_order FROM event_urls WHERE event_id = 1 ORDER BY sort_order')
+        self.assertEqual(self.cur.fetchall(), [('https://b.test/main', 0), ('https://b.test/more', 1)])
 
     def merge(self, kept, incoming):
         for eid, rows in [(1, kept), (2, incoming)]:
@@ -133,6 +167,27 @@ class DuplicateMergeOccurrenceTests(unittest.TestCase):
         self.assertEqual(self.cur.fetchall(), [(1,), (2,)])
         self.cur.execute('SELECT crawl_event_id FROM event_sources WHERE event_id=1 ORDER BY 1')
         self.assertEqual(self.cur.fetchall(), [(101,), (303,)])
+
+
+class GenericPinTests(unittest.TestCase):
+    """Two events on a borough's pin are not at one venue."""
+
+    def tiers(self, ws2=7, shared=(), same_time=(), location=10):
+        pair = (1, 2, 'Open Mic Night', 'Open Mic Night', location, 'Borough', 7, ws2)
+        tiers = classify_pairs([pair], set(shared), set(same_time), set(), {10})
+        return [name for name, pairs in zip(('exact', 'url', 'cross_time', 'same_time', 'similar'), tiers) if pairs]
+
+    def test_the_same_name_alone_goes_to_review(self):
+        self.assertEqual(self.tiers(), ['similar'])
+        self.assertEqual(self.tiers(ws2=8), ['similar'])
+        self.assertEqual(self.tiers(ws2=8, same_time=[(1, 2)]), ['cross_time'])
+
+    def test_a_shared_url_or_one_websites_same_time_is_still_automatic(self):
+        self.assertEqual(self.tiers(ws2=8, shared=[(1, 2)]), ['exact'])
+        self.assertEqual(self.tiers(same_time=[(1, 2)]), ['exact'])
+
+    def test_a_real_venue_is_unchanged(self):
+        self.assertEqual(self.tiers(ws2=8, location=11), ['exact'])
 
 
 if __name__ == '__main__':

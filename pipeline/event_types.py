@@ -25,6 +25,11 @@ EVENT_TYPES_BY_CATEGORY = {
         "Screening",
         "Sports",
         "Reading",
+        # A leader reads aloud to children, usually with songs, rhymes or
+        # movement: storytime, toddler time, baby lapsit, bilingual storytime,
+        # Drag Story Hour, books-and-babies. An author event is `Reading`; adult
+        # storytelling is `Reading` or `Theater Show`.
+        "Storytime",
     ],
     # Participatory — attendee is the active subject
     "Participatory": [
@@ -138,7 +143,7 @@ CATEGORY_TAG = {
 # Per-type emoji for the Format leaf tags (curated tags must carry an emoji).
 TYPE_EMOJI = {
     "Concert": "🎤", "Theater Show": "🎭", "Comedy Show": "😂", "Screening": "🎬",
-    "Sports": "🏟️", "Reading": "📖",
+    "Sports": "🏟️", "Reading": "📖", "Storytime": "🧸",
     "Class": "🎓", "Workshop": "🛠️", "Tasting": "🍷", "Camp": "🏕️", "Fitness": "🏋️", "Game": "🎲",
     "Open Practice": "🔄", "Volunteer": "🤝", "Drop-In Service": "🩺", "Exam": "📝",
     "Self-Paced Challenge": "🎯", "Voting": "🗳️",
@@ -149,6 +154,16 @@ TYPE_EMOJI = {
     "Talk": "🗣️", "Conference": "🪪", "Service": "🙏", "Ceremony": "🎖️", "Civic Meeting": "🏛️",
     "Discussion Group": "💬",
     "Tour": "🧭", "Outing": "🥾",
+}
+
+# What people read for a type whose stored name misleads on its own ("Service" is
+# worship, "Drop-In Service" is help you receive). Only the shown name changes:
+# events.event_type, links, saved filters and the exports keep the stored label.
+# The exporter publishes this as `format_labels` in tag_hierarchy.json.
+TYPE_LABELS = {
+    "Open Practice": "Drop-In Activity",
+    "Service": "Worship Service",
+    "Drop-In Service": "Walk-In Help",
 }
 
 
@@ -163,12 +178,13 @@ def category_for(event_type):
 
 # Existing topic identities that also name an event format. Sports is a topic
 # root, so it cannot be detected just by looking for non-Format parents.
-# tag_facets splits them: Concert/Sports/Conference chips keep format-only members
-# (union), the other six are content-only topic chips (BL23). Conference was an
-# Education topic tag before it became a type (2026-10-22).
+# tag_facets splits them: Concert/Sports/Conference/Storytime chips keep format-only
+# members (union), the other six are content-only topic chips (BL23). Conference was
+# an Education topic tag before it became a type (2026-10-22), Storytime a Family one
+# (2026-12-25).
 FORMAT_TOPIC_NAMES = frozenset({
-    'Concert', 'Sports', 'Conference', 'Reading', 'Workshop', 'Fitness', 'Volunteer', 'Party',
-    'Festival',
+    'Concert', 'Sports', 'Conference', 'Storytime', 'Reading', 'Workshop', 'Fitness',
+    'Volunteer', 'Party', 'Festival',
 })
 
 

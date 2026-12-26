@@ -147,6 +147,8 @@ class Replay:
                        'prune_superseded_times', 'archive_sourceless_events',
                        'archive_outdated_events'):
                 getattr(database, fn).return_value = (0, [])
+            # The stored schedule is not modelled: the indexes keep their seeded dates.
+            stack.enter_context(patch.object(merger.MergeIndex, 'refresh_occurrences'))
             stack.enter_context(patch.object(merger, '_merge_occurrences_into_event',
                                              return_value=None))
             for helper in ('_merge_grouped_event_urls', 'refresh_source_metadata',

@@ -102,7 +102,7 @@ class ProbeTransactionTests(unittest.TestCase):
             return {'https://example.test/event': dict(status=404),
                     'https://example.test/control': dict(status=200)}
 
-        def verdict(url, status, *args):
+        def verdict(url, status, *args, **kwargs):
             return ('dead' if status == 404 else 'alive', 'fixture')
 
         with patch.object(db, 'create_connection', side_effect=self.connect), \

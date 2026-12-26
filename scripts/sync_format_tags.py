@@ -8,23 +8,26 @@ Two phases (run both by default):
   --build   Ensure the tag nodes + hierarchy edges exist:
               Format (root)
                 └─ Performance / Participatory / Browsable / Social / Gathering / Excursions
-                     └─ the 38 event-type leaves
+                     └─ the 40 event-type leaves
             Promotes keyword tags to curated (type='tag'), fills missing emojis,
             and wires edges. Idempotent.
 
   --sync    Rebuild event_tags membership for the Format family from event_type
             (authoritative). For every active event, its event_type leaf +
             category + Format root are (re)applied; stale Format-axis rows are
-            cleared first so reclassifications are reflected.
+            cleared first so reclassifications are reflected. A Concert, Comedy
+            Show, Theater Show, Screening or Reading without any topic then takes
+            the one its type names (db.sync_type_topics).
 
-Authoritative vs shared: 30 of the 38 leaves are Format-only nodes — their
-membership becomes EXACTLY event_type. The other 8 (Concert, Sports, Reading,
-Workshop, Fitness, Volunteer, Party, Festival) also exist as content-genre nodes
-with their own subtrees, so they are multi-parented (kept under their genre root
-AND added under Format) and their content-applied instances are preserved
-(additive, not wiped) to avoid orphaning the genre subtrees. Only Concert and
-Sports are added from event_type (union); the other six topic chips are
-content-only (BL23), so sync adds just their category + Format root.
+Authoritative vs shared: 30 of the 40 leaves are Format-only nodes — their
+membership becomes EXACTLY event_type. The other 10 (Concert, Sports, Conference,
+Storytime, Reading, Workshop, Fitness, Volunteer, Party, Festival) also exist as
+content-genre nodes with their own subtrees, so they are multi-parented (kept
+under their genre root AND added under Format) and their content-applied instances
+are preserved (additive, not wiped) to avoid orphaning the genre subtrees. Only
+Concert, Sports, Conference and Storytime are added from event_type (union); the
+other six topic chips are content-only (BL23), so sync adds just their category +
+Format root.
 
 The canonical taxonomy + emojis + category names live in pipeline/event_types.py.
 """
@@ -32,7 +35,7 @@ import argparse
 import sys
 
 sys.path.insert(0, "pipeline")
-from db import create_connection  # noqa: E402
+from db import create_connection, sync_type_topics  # noqa: E402
 import event_types as et  # noqa: E402
 from tag_facets import format_membership  # noqa: E402
 
@@ -182,8 +185,11 @@ def sync_event_tags(cur, conn, event_ids=None, commit=True):
             "INSERT IGNORE INTO event_tags (event_id, tag_id) VALUES (%s,%s)",
             ins[i:i + CHUNK],
         )
+    filled, stale_other = sync_type_topics(cur, event_ids)
     if commit:
         conn.commit()
+    print(f"  topics from the event type: {len(filled)} event(s) without a topic; "
+          f"'Other' dropped beside a topic on {len(stale_other)}")
     print(f"  sync: wiped {wiped} stale Format rows; applied to {len(rows)} active events "
           f"({len(ins)} tag rows inserted in chunks of {CHUNK}, dupes ignored)")
 

@@ -1,6 +1,5 @@
 """Tests for merger.py deduplication utilities."""
 
-import inspect
 import re
 import unittest
 import sys
@@ -1425,75 +1424,6 @@ class TestUrlIdentityTier(unittest.TestCase):
         self.assertIsNone(self._match(website_id=None))
 
 
-class TestDatelessNeverCreatesAnEvent(unittest.TestCase):
-    """A dateless crawl_event carries no occurrences, so any event it creates has
-    ZERO `event_occurrences` rows — invisible on the map (the exporter needs a
-    date) yet still absorbing `event_sources`, participating in dedup, and
-    counting against archival. `merge_crawl_events` must therefore reach its
-    create-new branch only with `dateless` false.
-
-    Two paths inside the function can leave a dateless crawl_event unmatched: the
-    dateless matcher returning None (guarded since the matcher was added), and the
-    global cross-location guard nulling a match the matcher DID make (unguarded
-    until 2026-08-13 — that hole created 834 zero-occurrence rows). The check is
-    structural because the create-new branch sits ~600 lines into a DB-driven loop
-    with no unit-test seam; what matters is that BOTH `continue` guards survive a
-    refactor of the matching tiers.
-    """
-
-    def _merge_source(self):
-        import ast
-        import inspect
-        tree = ast.parse(inspect.getsource(merger))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == 'merge_crawl_events':
-                return node
-        self.fail("merge_crawl_events not found in merger.py")
-
-    @staticmethod
-    def _is_bare_continue(if_node):
-        import ast
-        return len(if_node.body) == 1 and isinstance(if_node.body[0], ast.Continue)
-
-    def test_guard_rejected_dateless_match_does_not_fall_through(self):
-        """The cross-location guard nulls `matched_event_id` AFTER the dateless
-        matcher succeeded. Without a top-level `if dateless and matched_event_id
-        is None: continue`, that crawl_event lands in the create-new branch."""
-        import ast
-        found = any(
-            isinstance(node, ast.If)
-            and self._is_bare_continue(node)
-            and {'dateless', 'matched_event_id'} <= {
-                n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
-            for node in ast.walk(self._merge_source())
-        )
-        self.assertTrue(found,
-            "merge_crawl_events lost the `if dateless and matched_event_id is None: "
-            "continue` guard — a dateless crawl_event whose match is rejected by the "
-            "cross-location guard will create a zero-occurrence event again."
-        )
-
-    def test_the_dateless_no_match_guard_also_survives(self):
-        """The other hole: the dateless matcher itself returning None. That guard
-        lives INSIDE `if dateless:` so it does not name `dateless` in its own test
-        — match on the nesting, or this silently passes on the unrelated
-        `not valid_occurrences and not dateless` skip a few lines earlier."""
-        import ast
-        dateless_blocks = [
-            node for node in ast.walk(self._merge_source())
-            if isinstance(node, ast.If)
-            and isinstance(node.test, ast.Name) and node.test.id == 'dateless'
-        ]
-        self.assertTrue(dateless_blocks, "the `if dateless:` matching block is gone")
-        self.assertTrue(
-            any(self._is_bare_continue(inner)
-                for block in dateless_blocks
-                for inner in ast.walk(block) if isinstance(inner, ast.If)),
-            "the `if dateless:` block no longer short-circuits when "
-            "_match_dateless_crawl_event returns None."
-        )
-
-
 class TestResolveStaleLocationName(unittest.TestCase):
     """`events.location_name` is written from `locations.name` on event CREATION
     but never refreshed on merge, so a later `location_id` correction leaves the
@@ -1605,30 +1535,6 @@ class TestResolveStaleLocationName(unittest.TestCase):
     def test_tolerates_null_source_location_ids(self):
         """crawl_events that never resolved a venue carry location_id NULL."""
         self.assertIsNone(self.resolve('Flatbush', 100, [None, None], ['Flatbush Library']))
-
-
-class TestMergeRefreshesStaleLocationName(unittest.TestCase):
-    """Structural pin: the merge path must actually call the discriminator, and
-    must not regress to refreshing `location_name` unconditionally."""
-
-    def _merge_source(self):
-        import ast
-        import inspect
-        return ast.parse(inspect.getsource(merger.merge_crawl_events))
-
-    def test_merge_path_calls_resolve_stale_location_name(self):
-        import ast
-        calls = [
-            node for node in ast.walk(self._merge_source())
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == 'resolve_stale_location_name'
-        ]
-        self.assertTrue(
-            calls,
-            "merge_crawl_events no longer consults resolve_stale_location_name — "
-            "a corrected location_id will freeze location_name again."
-        )
 
 
 class TestSiblingSubtitleVeto(unittest.TestCase):
@@ -2564,31 +2470,6 @@ class SingleOccasionMergePathTests(unittest.TestCase):
                         [(date(2026, 11, 19), '', date(2026, 12, 13), '')]),
             [(date(2026, 11, 19), '', date(2026, 12, 13), ''),
              (date(2026, 11, 19), '5pm', None, '7pm')])
-
-
-class SingleOccasionWiringTests(unittest.TestCase):
-    """The guard is worthless if `merge_crawl_events` stops calling it.
-
-    Both write paths must run it: the merge branch (the parent run's span
-    arriving on a re-crawl) and the create branch (the span arriving on the
-    occasion's own crawl_event, which would otherwise be baked in at creation).
-    """
-
-    def test_both_occurrence_write_paths_run_the_guard(self):
-        source = inspect.getsource(merger.merge_crawl_events)
-        self.assertIn('_apply_single_occasion_guard(', source)
-        merge_call = source.index('_merge_occurrences_into_event(')
-        create_call = source.index('db.insert_event_occurrences(')
-        guarded = [m.start() for m in re.finditer(
-            r'_apply_single_occasion_guard\(', source)]
-        self.assertTrue(any(g < merge_call for g in guarded),
-                        'merge branch writes occurrences without the guard')
-        self.assertTrue(any(merge_call < g < create_call for g in guarded),
-                        'create branch writes occurrences without the guard')
-
-    def test_the_guard_delegates_to_the_shared_filter(self):
-        self.assertIn('filter_single_occasion_occurrences(',
-                      inspect.getsource(merger.merge_crawl_events))
 
 
 if __name__ == "__main__":

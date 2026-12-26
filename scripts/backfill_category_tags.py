@@ -17,10 +17,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'pipeline'))
-from db import create_connection, build_tag_ancestor_map, get_tag_hierarchy_for_export
+from db import create_connection, build_tag_ancestor_map, get_tag_hierarchy_for_export, topic_roots
 from dblock import write_lock
 from tag_hierarchy_policy import validate_hierarchy
-from tag_facets import UNION_LEAVES
+from tag_facets import UNION_LEAVES, type_topic
 
 
 def backfill(apply=False, verbose=False, event_ids=None):
@@ -47,6 +47,7 @@ def _backfill(conn, apply, verbose, event_ids):
 
     # Load ancestor map from database hierarchy
     ancestor_map, root_tags = build_tag_ancestor_map(cursor)
+    topics = topic_roots(cursor)
     print(f"Loaded hierarchy: {len(ancestor_map)} tags with ancestors, {len(root_tags)} root tags")
 
     # Get all active events with their tags (optionally scoped to explicit ids)
@@ -106,8 +107,13 @@ def _backfill(conn, apply, verbose, event_ids):
             a.lower().replace(' ', '') in root_tags for a in ancestors_to_add
         )
 
-        # Add "Other" fallback if no root tag
-        if not has_root:
+        # Without a topic, the one the event type names; else the "Other" fallback
+        topic = type_topic(set(existing_tags) | ancestors_to_add, event['event_type'], topics,
+                           {t for t in topics if t.lower().replace(' ', '')
+                            in blocked_by_event.get(event['id'], ())})
+        if topic:
+            ancestors_to_add.add(topic)
+        elif not has_root:
             if 'other' not in existing_normalized:
                 ancestors_to_add.add('Other')
             events_no_category.append((event['id'], event['name'], existing_tags[:5]))

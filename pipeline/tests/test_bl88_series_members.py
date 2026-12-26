@@ -34,7 +34,7 @@ TODAY = date.today()
 
 
 def run_merge(listings, events=(), *, redirects=(), dismissed=(), holders=None,
-              archived=(), website=WEBSITE, listing_urls=(), event_urls=None):
+              archived=(), website=WEBSITE, listing_urls=(), event_urls=None, venue_name='Library'):
     """Merge `listings` = [(ce_id, name, url, [day offsets], time)] of capture RESULT.
 
     `events` = [(event_id, name, suppressed, [day offsets], time)] at VENUE;
@@ -78,7 +78,7 @@ def run_merge(listings, events=(), *, redirects=(), dismissed=(), holders=None,
         elif 'FROM event_merge_redirects' in query:
             rows = [(dup, surv, None) for dup, surv in redirects]
         elif 'SELECT id, name, emoji, lat, lng FROM locations' in query:
-            rows = [(VENUE, 'Library', '🎬', None, None)]
+            rows = [(VENUE, venue_name, '🎬', None, None)]
         elif 'FROM crawl_event_occurrences' in query:
             rows = [(ce, day(d), clock, None, None, 0)
                     for ce, _n, _u, days, clock in listings for d in days]
@@ -122,8 +122,8 @@ def run_merge(listings, events=(), *, redirects=(), dismissed=(), holders=None,
                    'prune_superseded_times', 'archive_sourceless_events',
                    'archive_outdated_events'):
             getattr(database, fn).return_value = (0, [])
-        # None: the stored schedule is unchanged, so the in-memory date
-        # indexes keep the seeded dates for later listings of the pass.
+        # The stored schedule is not modelled: the indexes keep their seeded dates.
+        stack.enter_context(patch.object(merger.MergeIndex, 'refresh_occurrences'))
         stack.enter_context(patch.object(merger, '_merge_occurrences_into_event',
                                          return_value=None))
         for helper in ('_merge_grouped_event_urls', 'refresh_source_metadata',

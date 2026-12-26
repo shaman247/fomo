@@ -44,6 +44,15 @@ DRIFT_RULES = [
      r"\b(yoga|pilates|zumba|spin class|run club|hiit)\b", {"Fitness", "Class"}),
     ("book club -> Discussion Group",
      r"\bbook club\b", {"Discussion Group"}),
+    # Fitness is allowed for "Storytime Yoga"; "Short Story Hour" is a discussion group.
+    ("storytime/story hour -> Storytime",
+     r"\b(story[- ]?times?|(?<!short )story[- ]?hours?)\b", {"Storytime", "Fitness"}),
+    # Play sessions and parent-and-child courses share these names, so only a type
+    # that fits neither them nor a read-aloud is drift (mostly the old Reading).
+    ("lapsit/toddler time/books & babies -> Storytime",
+     r"\b(lap[- ]?sits?|(toddler|baby|tot)[- ]?time|mother goose|"
+     r"(babies|toddlers|tots) (and|&) books|books (and|&) (babies|toddlers|tots))\b",
+     {"Storytime", "Open Practice", "Class", "Fitness", "Mixer"}),
     ("walking/garden/boat tour -> Tour",
      r"\b(walking tour|garden tour|boat tour|guided tour|birding|bird walk)\b", {"Tour"}),
     ("trivia-style 'comedy' guard (informational)",

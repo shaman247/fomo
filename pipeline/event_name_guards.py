@@ -1,4 +1,5 @@
 """Small name-identity guards shared by source grouping and canonical matching."""
+import functools
 import re
 import unicodedata
 
@@ -228,3 +229,45 @@ def participatory_program_variant_mismatch(left, right):
 
     ea, eb = equipment(a), equipment(b)
     return bool(ea and eb and ea != eb)
+
+
+# Chinese names the family, so it stays compatible with either of its
+# varieties; Mandarin and Cantonese tours are separate sessions.
+_LANGUAGE_KEYS = {
+    'chinese': {'mandarin', 'cantonese'},
+    'espanol': {'spanish'}, 'castellano': {'spanish'},
+    'creole': {'haitian'}, 'kreyol': {'haitian'},
+    'filipino': {'tagalog'}, 'persian': {'farsi'}, 'bangla': {'bengali'},
+    **{word: {word} for word in (
+        'mandarin', 'cantonese', 'english', 'spanish', 'haitian', 'korean',
+        'japanese', 'french', 'russian', 'italian', 'german', 'portuguese',
+        'arabic', 'hindi', 'bengali', 'urdu', 'polish', 'yiddish', 'hebrew',
+        'greek', 'tagalog', 'vietnamese', 'ukrainian', 'turkish', 'farsi', 'asl')},
+}
+_SUBTITLE_LANGUAGE = re.compile(
+    r'\b\w+\s+(?:sub(?:s|bed|titles?|titled)?|captions?|captioned)\b')
+
+
+@functools.lru_cache(maxsize=131072)
+def _named_languages(name):
+    value = unicodedata.normalize('NFKD', (name or '').casefold())
+    value = ''.join(c for c in value if not unicodedata.combining(c))
+    words = re.findall(r'[a-z]+', _SUBTITLE_LANGUAGE.sub(' ', value))
+    if {'bilingual', 'multilingual'} & set(words):
+        return frozenset()
+    languages = set().union(*(_LANGUAGE_KEYS.get(word, ()) for word in words))
+    # Interpretation is offered beside the spoken language, not instead of it.
+    return frozenset(languages - {'asl'} or languages)
+
+
+def language_variant_mismatch(left, right):
+    """The same program offered in two languages is two listings.
+
+    "Saturday Guided Tours in English Language" and "... in Mandarin Chinese
+    Language" share every other word, which is just what the containment tiers
+    accept. Fires only when both names name a language and share none; a
+    bilingual title fits either, and the language of the subtitles says nothing
+    (dubbed against subtitled is merger._screening_versions_differ).
+    """
+    a, b = _named_languages(left), _named_languages(right)
+    return bool(a and b and a.isdisjoint(b))

@@ -10,7 +10,7 @@ Ballet", Hunterdon w5240). The visible canonical then lost all its sources and
 was archived, and the series rendered nowhere.
 
 `find_best_match` / `_safe_website_match` are closures inside
-`merge_crawl_events`, so these tests rebuild them from the enclosing function's
+`merger._merge_pass`, so these tests rebuild them from the enclosing function's
 code object with synthetic closure cells. That keeps the assertions on the real
 matcher instead of a copy of it; if the closure's free variables change, the
 rebuild fails loudly rather than silently testing nothing.
@@ -34,19 +34,23 @@ def _cell(value):
 
 
 def _nested_code(outer, name):
-    for const in outer.__code__.co_consts:
-        if isinstance(const, types.CodeType) and const.co_name == name:
-            return const
+    pending = [outer.__code__]
+    while pending:
+        for const in pending.pop().co_consts:
+            if isinstance(const, types.CodeType):
+                if const.co_name == name:
+                    return const
+                pending.append(const)
     raise AssertionError(f'{name} is no longer a nested function of {outer.__name__}')
 
 
 def _rebuild(name, freevars, argdefs=None):
-    """Rebuild a closure of merge_crawl_events with the given free variables.
+    """Rebuild a closure of _merge_pass with the given free variables.
 
     Argument defaults live on the *function* object, not the code object, so
     they are restated here (and asserted below) rather than recovered.
     """
-    code = _nested_code(merger.merge_crawl_events, name)
+    code = _nested_code(merger._merge_pass, name)
     missing = set(code.co_freevars) - set(freevars)
     assert not missing, f'{name} needs free variables not provided: {sorted(missing)}'
     closure = tuple(_cell(freevars[fv]) for fv in code.co_freevars)
@@ -72,9 +76,10 @@ class _MatcherHarness:
         return {
             '_dates_overlap': lambda eid: eid in self.overlapping_ids,
             '_sibling_veto': lambda existing: existing['id'] in self.vetoed_ids,
+            '_weak_match_veto': lambda existing: existing['id'] in self.vetoed_ids,
             '_program_veto': lambda existing: False,
             'crawl_event_slots': {('2026-09-20', '19:00')},
-            'event_slots': self.event_slots,
+            'index': types.SimpleNamespace(slots=self.event_slots),
             'location_id': self.location_id,
             'name': self.crawl_name,
             'norm_name': normalize_name_for_dedup(self.crawl_name),
@@ -95,9 +100,6 @@ class _MatcherHarness:
         freevars.pop('location_id')
         freevars['crawl_loc_norm'] = self.crawl_loc_norm
         freevars['crawl_loc_is_generic'] = self.crawl_loc_is_generic
-        freevars['generic_locs'] = {
-            '', 'online', 'virtual', 'zoom', 'tba', 'tbd', 'in person',
-            'various', 'multiple locations', 'not specified', 'na', 'n a'}
         fn = _rebuild('_safe_website_match', freevars)
         return fn(candidates)
 
@@ -111,18 +113,17 @@ def _candidate(event_id, name, suppressed=None, **extra):
 
 
 class TestIndexCarriesSuppressedFlag(unittest.TestCase):
-    """_index_existing_event must stamp the flag onto every index entry."""
+    """MergeIndex must stamp the flag onto every candidate entry."""
 
     def _index(self, suppressed=None):
-        indexes = ({}, {}, {}, {})
+        index = merger.MergeIndex(None, None, None)
         kwargs = {} if suppressed is None else {'suppressed': suppressed}
-        merger._index_existing_event(
-            indexes, 101, 'Ballet Storytime', 77, 40.7, -74.0,
-            'Hunterdon Art Museum', 5240, **kwargs)
-        return indexes
+        index._add_candidate(
+            101, 'Ballet Storytime', 77, 40.7, -74.0, 'Hunterdon Art Museum', 5240, **kwargs)
+        return index.by_location_id, index.by_coords, index.by_location_name, index.by_website
 
     def test_flag_reaches_all_four_indexes(self):
-        by_loc_id, by_coords, by_location, by_website = self._index(suppressed=1)
+        by_loc_id, by_coords, by_location, by_website = self._index(suppressed=True)
         entries = [by_loc_id[77][0], by_coords[merger._coord_key(40.7, -74.0)][0],
                    by_location[normalize_name_for_dedup('Hunterdon Art Museum')][0],
                    by_website[5240][0]]
@@ -135,7 +136,7 @@ class TestIndexCarriesSuppressedFlag(unittest.TestCase):
         self.assertIs(by_loc_id[77][0]['suppressed'], False)
 
     def test_loader_selects_and_forwards_the_column(self):
-        source = inspect.getsource(merger.merge_crawl_events)
+        source = inspect.getsource(merger.MergeIndex.load)
         self.assertIn('e.website_id, e.suppressed', source)
         self.assertIn('suppressed=bool(suppressed)', source)
 

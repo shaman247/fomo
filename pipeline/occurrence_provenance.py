@@ -208,7 +208,7 @@ def bind_event(event, index, capture):
             continue
         slot = _slot(occ)
         end_day = slot[2] or slot[0]
-        candidates = [r for key in url_keys
+        candidates = [r for key in sorted(url_keys)
                       for r in index.get((key, slot[0], end_day), ())]
         if not candidates:
             continue

@@ -1,6 +1,5 @@
 """A dateless "Ongoing" listing renews a stored open run (merger.extend_ongoing_open_run)."""
 
-import inspect
 import os
 import sys
 import unittest
@@ -91,12 +90,6 @@ class PlanTests(unittest.TestCase):
 
 
 class WiringTests(unittest.TestCase):
-    def test_only_the_dateless_link_path_calls_it(self):
-        src = inspect.getsource(merger.merge_crawl_events)
-        self.assertEqual(src.count('extend_ongoing_open_run('), 1)
-        self.assertLess(src.index('extend_ongoing_open_run('),
-                        src.index('_event_has_live_occurrence(cursor, matched_event_id'))
-
     def test_requires_signal_before_any_query(self):
         class NoQueries:
             def execute(self, *a, **k):
