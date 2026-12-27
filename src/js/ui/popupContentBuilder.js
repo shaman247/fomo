@@ -43,6 +43,7 @@ const PopupContentBuilder = (() => {
 
     const state = {
         createInteractiveTagButton: null,
+        getFound: () => undefined,
         hierarchyTagsSet: new Set(),
         tagEmojiMap: {},
         tagIconMap: {},
@@ -64,9 +65,6 @@ const PopupContentBuilder = (() => {
         button.addEventListener('click', onClick);
         return button;
     }
-
-    const venueStar = venue => PreferenceUI.createFavoriteButton('place', DiscoveryRanking.placeKey(venue),
-        [venue.name, venue.address].filter(Boolean).join(' — '));
 
     // ========================================
     // TAG HELPERS
@@ -130,11 +128,23 @@ const PopupContentBuilder = (() => {
     /**
      * An event's format, then its tags; or a venue's tags. Null without any. Only curated
      * tags (from the tag hierarchy), not keywords, unless in debug mode.
+     * @param {{tags: string[], words: string[], paperOf?: function(string): string}} [found] - What it has of the interests that are on. That comes first, in
+     *   the color of the pressed button of the row
      */
-    function createTags(tags, format = null) {
+    function createTags(tags, format = null, found = { tags: [], words: [] }) {
+        const wantedFor = tag => found.tags.find(wanted => wanted === tag || Utils.isTagBelow(tag, wanted)), isWanted = tag => wantedFor(tag) !== undefined;
         const shown = (tags || []).filter(tag => tag !== format // the format's own chip says it
             && (!state.hierarchyTagsSet.size || state.getDebugMode() || state.hierarchyTagsSet.has(tag)));
-        const chips = [format && createFormatChip(format), ...shown.map(createTagElement)].filter(Boolean);
+        // The card has only the narrowest tags, and what was wanted can be above them
+        const wanted = [...found.tags.filter(tag => !shown.some(other => other === tag || Utils.isTagBelow(other, tag))), ...shown.filter(isWanted)];
+        const mark = (chip, wanted) => {
+            chip.dataset.wanted = '';
+            const paper = found.paperOf?.(wanted);
+            if (paper) chip.style.setProperty('--own', paper);
+            return chip;
+        };
+        const chips = [format && createFormatChip(format), ...wanted.map(tag => mark(createTagElement(tag), wantedFor(tag))),
+            ...found.words.map(words => mark(create('span', 'tag-button', words), words)), ...shown.filter(tag => !isWanted(tag)).map(createTagElement)].filter(Boolean);
         return chips.length ? create('div', 'tag-tags-container popup-tags-container', ...chips) : null;
     }
 
@@ -554,8 +564,7 @@ const PopupContentBuilder = (() => {
         state.time = { el: time, paint };
 
         const text = Utils.formatPlain(event.name || ''), name = create('h2', 'event-card-name', text);
-        name.append('\u00a0', PreferenceUI.createFavoriteButton('event', String(event.id),
-            [event.name, event.location].filter(Boolean).join(' — ')));
+        name.append('\u00a0', PreferenceUI.createStar(event));
         if (text.length > LONG_NAME) name.classList.add(text.length > LONGER_NAME ? 'is-longer' : 'is-long');
         name.tabIndex = -1;
         return create('div', 'event-card-head', IconManager.createElement(event, { className: 'event-card-art' }), time, name);
@@ -620,7 +629,7 @@ const PopupContentBuilder = (() => {
     /** The venue: its name, how to get there, and what is known about it on request. */
     function createVenueSection(venue, displayTags, card) {
         const name = Utils.formatPlain(venueName(venue));
-        const heading = create('h3', 'event-card-venue-name', name, '\u00a0', venueStar(venue));
+        const heading = create('h3', 'event-card-venue-name', name, ' ', PreferenceUI.createFollowButton(venue));
         const row = create('div', 'event-card-venue-head', IconManager.createElement(venue, { className: 'event-card-venue-icon' }), heading);
         const section = create('section', 'event-card-venue', row);
         if (hasDirections(venue)) section.append(createDirectionsLink(venue));
@@ -644,7 +653,7 @@ const PopupContentBuilder = (() => {
         return section;
     }
 
-    /** One of the other events at the venue. Pressing it turns the card to it. */
+    /** One of the other events at the venue, with its star. Pressing it turns the card to it. */
     function createEventRow(event, onOpen) {
         const { rest, lead, text } = EventTimes.words(event);
         // An hour alone is today's, and the hours of what is on for days are in the text already
@@ -652,50 +661,55 @@ const PopupContentBuilder = (() => {
         const words = create('span', 'event-row-text', create('b', '', Utils.formatPlain(event.name || '')),
             create('span', '', [when, often].filter(Boolean).join(' · ')));
         const row = createButton('event-row', '', () => onOpen(event));
-        row.dataset.eventId = event.id;
         row.append(IconManager.createElement(event, { className: 'event-row-icon' }), words);
-        return row;
+        const item = create('div', 'event-row-item', row, PreferenceUI.createStar(event));
+        item.dataset.eventId = event.id;
+        return item;
+    }
+
+    /** The first of these rows, and a button for the rest. */
+    function cutRows(rows, card) {
+        if (rows.length <= LISTED_EVENTS + 1 || isOpened(card, 'events')) return rows;
+        const all = createButton('list-part-more', `Show all ${rows.length}`, () => {
+            markOpened(card, 'events');
+            all.replaceWith(...rows.slice(LISTED_EVENTS));
+            rows[LISTED_EVENTS].firstElementChild.focus({ preventScroll: true });
+        });
+        return [...rows.slice(0, LISTED_EVENTS), all];
     }
 
     /** What else is on at the venue, on the dates and by the filters chosen. */
     function createEventsSection(events, card, onOpen) {
-        const rows = events.map(event => createEventRow(event, onOpen));
-        const section = create('section', 'event-card-more', create('h3', '', `${events.length} more here`));
-        const isCut = rows.length > LISTED_EVENTS + 1 && !isOpened(card, 'events');
-        section.append(...(isCut ? rows.slice(0, LISTED_EVENTS) : rows));
-        if (isCut) {
-            const all = createButton('list-part-more', `Show all ${events.length}`, () => {
-                markOpened(card, 'events');
-                all.replaceWith(...rows.slice(LISTED_EVENTS));
-                rows[LISTED_EVENTS].focus({ preventScroll: true });
-            });
-            section.append(all);
-        }
-        return section;
+        return create('section', 'event-card-more', create('h3', '', `${events.length} more here`),
+            ...cutRows(events.map(event => createEventRow(event, onOpen)), card));
     }
 
     /**
      * The venue's events that the dates and filters leave out: a button that says how many
      * there are, and the events once it is pressed, soonest first.
-     * @param {{events: Event[], isShown: boolean, isFiltered: boolean, onShow: function()}} others
+     * @param {{events: Event[], isShown: boolean, isFiltered: boolean, isSavedView: boolean, onShow: function()}} others
+     *   isSavedView: they are left out because they are not saved
      */
-    function createOtherEvents({ events, isShown, isFiltered, onShow }, onOpen) {
+    function createOtherEvents({ events, isShown, isFiltered, isSavedView, onShow }, onOpen, card) {
         const section = create('section', 'event-card-more');
+        const where = isSavedView ? 'here' : isFiltered ? 'outside these dates and filters' : 'at other times';
         function show() {
-            const heading = create('h3', '', isFiltered ? 'Outside these dates and filters' : 'At other times');
+            const heading = create('h3', '', isSavedView ? 'Also here' : where[0].toUpperCase() + where.slice(1));
             // By the next date; one that is over, by its last
             const now = new Date();
             const dated = events.map(event => {
                 const next = event.occurrences.find(occurrence => !Utils.isOccurrenceOver(occurrence, now)) || event.occurrences.at(-1);
                 return { event, start: next.start.getTime() };
             });
-            section.replaceChildren(heading, ...dated.sort((a, b) => a.start - b.start).map(({ event }) => createEventRow(event, onOpen)));
+            const rows = dated.sort((a, b) => a.start - b.start).map(({ event }) => createEventRow(event, onOpen));
+            // Asked for with a button that says how many there are, they are all shown
+            section.replaceChildren(heading, ...(isSavedView ? cutRows(rows, card) : rows));
             return heading;
         }
 
         if (isShown) { show(); return section; }
         section.append(createButton('list-part-more popup-other-events-button',
-            `Show ${events.length} more ${events.length === 1 ? 'event' : 'events'} ${isFiltered ? 'outside these dates and filters' : 'at other times'}`, () => {
+            `Show ${events.length} more ${events.length === 1 ? 'event' : 'events'} ${where}`, () => {
                 onShow();
                 // The button goes away: hand its focus to what it revealed
                 const heading = show();
@@ -723,13 +737,13 @@ const PopupContentBuilder = (() => {
             body.append(create('p', 'event-card-place', create('b', '', name), area && !name.includes(area) ? ` · ${area}` : ''));
         }
         body.append(...createDates(event, card), createEventActions(event, venue), ...createDescription(event, card));
-        const tags = createTags(event.display_tags || event.tags, event.event_type);
+        const tags = createTags(event.display_tags || event.tags, event.event_type, state.getFound(event));
         if (tags) body.append(tags);
         if (!isArea(venue)) scroll.append(createVenueSection(venue, displayTags, card));
 
         const open = chosen => turnTo(chosen, card, venue, displayTags, events, filterFunctions);
         if (more.length) scroll.append(createEventsSection(more, card, open));
-        if (filterFunctions.others?.events.length) scroll.append(createOtherEvents(filterFunctions.others, open));
+        if (filterFunctions.others?.events.length) scroll.append(createOtherEvents(filterFunctions.others, open, card));
 
         card.replaceChildren(createCardHead(event), scroll);
     }
@@ -751,7 +765,7 @@ const PopupContentBuilder = (() => {
 
     /** A venue where nothing matches: what it is, and what is on there otherwise. */
     function fillVenueCard(card, venue, displayTags, filterFunctions) {
-        const name = create('h2', 'venue-card-name', Utils.formatPlain(venueName(venue)), '\u00a0', venueStar(venue));
+        const name = create('h2', 'venue-card-name', Utils.formatPlain(venueName(venue)), ' ', isArea(venue) ? '' : PreferenceUI.createFollowButton(venue));
         name.tabIndex = -1;
         const head = create('div', 'venue-card-head', IconManager.createElement(venue, { className: 'venue-card-icon' }), create('div', '', name));
         if (hasDirections(venue)) head.lastElementChild.append(createDirectionsLink(venue));
@@ -759,7 +773,7 @@ const PopupContentBuilder = (() => {
         const scroll = create('div', 'event-card-scroll'), { others } = filterFunctions;
         if (others?.events.length) {
             scroll.append(create('p', 'venue-card-empty', 'No events here match these dates and filters.'),
-                createOtherEvents(others, chosen => turnTo(chosen, card, venue, displayTags, [], filterFunctions)));
+                createOtherEvents(others, chosen => turnTo(chosen, card, venue, displayTags, [], filterFunctions), card));
         }
         const info = createInfoPanel(venue, displayTags);
         if (info) scroll.append(info);
@@ -781,7 +795,7 @@ const PopupContentBuilder = (() => {
     function controlKey(control) {
         // A rebuilt menu is closed: its button stands for what was in it
         const el = control.closest('.popup-calendar-menu')?.previousElementSibling || control;
-        const own = el.dataset.tag || el.dataset.format || el.dataset.preferenceId || el.getAttribute('href');
+        const own = el.dataset.tag || el.dataset.format || el.dataset.keepId || el.getAttribute('href');
         return [el.closest('[data-event-id]')?.dataset.eventId, el.classList[0], own].join('|');
     }
 
@@ -844,8 +858,9 @@ const PopupContentBuilder = (() => {
             if (isSame) card.dataset.opened = previousView.opened;
             fillEventCard(card, locationInfo, displayTags, events, filterFunctions);
         }
-        // The content scrolls only once it is in the page
-        if (previousView && !forceDisplayEventId && (card.dataset.eventId || '') === previousView.eventId) {
+        // The content scrolls only once it is in the page. Also for an event opened from the list, whose card is
+        // built anew at the first change: there is a previous view only when that happens in place
+        if (previousView && (card.dataset.eventId || '') === previousView.eventId) {
             requestAnimationFrame(() => { card.querySelector('.event-card-scroll').scrollTop = previousView.scrollTop; });
         }
         return card;
@@ -862,6 +877,7 @@ const PopupContentBuilder = (() => {
 
     function init(config) {
         state.createInteractiveTagButton = config.createInteractiveTagButton || null;
+        state.getFound = config.getFound || state.getFound;
         state.hierarchyTagsSet = config.hierarchyTagsSet || new Set();
         state.tagEmojiMap = config.tagEmojiMap || {};
         state.tagIconMap = config.tagIconMap || {};

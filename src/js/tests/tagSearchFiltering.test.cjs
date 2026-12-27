@@ -7,7 +7,7 @@ const { performance } = require('node:perf_hooks');
 
 function app(venueLabels = {}) {
     const ctx = vm.createContext({ console, performance, setTimeout, Set, Map,
-        __CITY__: {venueSelector: {labels: venueLabels}},
+        __CITY__: {venueSelector: {labels: venueLabels}, conditionTags: ['Free', 'Age']},
         Constants: { DISTANCE: { MAX_PROXIMITY_METERS: 50000 } },
         FormatColors: { categoryFor: () => 'Other' },
         DiscoveryRanking: { score: e => e.preferenceScore || 0, stance: () => 0, placeKey: () => '' }
@@ -153,8 +153,8 @@ test('Tags and Venues selections OR within a selector and AND across them', () =
     a.state.locationsByLatLng['40,-74']={name:'Park',tags:['venue:Outdoor']};
     a.state.locationsByLatLng['41,-74']={name:'Cinema',tags:['venue:Cinema']};
     const parkFilm={id:1,name:'Movie night',tags:['Film'],locationKey:'40,-74'};
-    const parkJazz={id:2,name:'Jazz picnic',tags:['Jazz'],locationKey:'40,-74'};
-    const cinemaFilm={id:3,name:'Premiere',tags:['Film'],locationKey:'41,-74'};
+    const parkJazz={id:2,name:'Jazz picnic',tags:['Jazz','Free'],locationKey:'40,-74'};
+    const cinemaFilm={id:3,name:'Premiere',tags:['Film','Free'],locationKey:'41,-74'};
     const parkYoga={id:4,name:'Yoga',tags:['Wellness'],locationKey:'40,-74'};
     const all=[parkFilm,parkJazz,cinemaFilm,parkYoga];
     a.load(all);
@@ -172,6 +172,10 @@ test('Tags and Venues selections OR within a selector and AND across them', () =
         [{Film:'selected','venue:Outdoor':'required'},[1]],
         [{Film:'selected',Jazz:'required'},[2]], // required still supersedes selected within a selector
         [{Jazz:'required',Film:'selected','venue:Outdoor':'selected'},[2]],
+        [{Free:'selected',Film:'selected'},[3]], // a condition narrows the topics: free film
+        [{Free:'selected',Film:'selected',Jazz:'selected'},[2,3]],
+        [{Free:'required',Film:'selected'},[3]],
+        [{Free:'selected'},[2,3]],
     ];
     for(const [states,expected] of cases){
         assert.deepEqual(ids(states),expected,JSON.stringify(states));

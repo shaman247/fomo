@@ -1,6 +1,6 @@
 <?php
 /**
- * Makes, changes and deletes the calendar of a visitor's Favorites (js/ui/favoritesCalendar.js).
+ * Makes, changes and deletes the calendar of a visitor's saved events (js/ui/savedCalendar.js).
  *
  * POST {"action": "save", "token"?, "key"?, "events": [ids], "places": [ids], "withPlaces": bool, "alert": minutes|null}
  *   -> {"token", "key", "dates", "total", "atPlaces"}: makes a calendar, or replaces what an existing one

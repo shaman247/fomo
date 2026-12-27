@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createDocument } = require('./helpers/miniDom.cjs');
+const { closedSaved, plainStars } = require('./helpers/uiHarness.cjs');
 
 const NOW = Date.parse('2026-12-23T17:00:00Z'); // noon in New York
 
@@ -44,12 +45,7 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
         } },
         requestAnimationFrame: fn => frames.push(fn),
         IconManager: { createElement: () => document.createElement('span') },
-        PreferenceUI: { createFavoriteButton: (type, id) => {
-            const star = document.createElement('button');
-            star.className = 'favorite-toggle';
-            star.dataset.preferenceId = `${type}:${id}`;
-            return star;
-        } },
+        PreferenceUI: plainStars(document), SavedView: closedSaved(),
         DiscoveryRanking: { placeKey: () => 'place', score: () => 0 },
         FormatSelector: { isSoleSelection: () => false, toggleSole: format => toggled.push(format),
             displayName: format => ({ Service: 'Worship Service' })[format] || format },
@@ -61,7 +57,9 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
     }
     const builder = context.PopupContentBuilder;
     context.FormatColors.configure({ Performance: ['Concert'], Gathering: ['Service'], Participatory: ['Storytime'] });
-    builder.init({ createInteractiveTagButton: tag => {
+    const found = { of: undefined };
+    context.Utils.configureTagKinds({ Bebop: ['Jazz'] });
+    builder.init({ getFound: () => found.of, createInteractiveTagButton: tag => {
         const chip = document.createElement('button');
         chip.className = 'tag-button';
         chip.dataset.tag = tag;
@@ -92,12 +90,12 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
         button.click();
         return { button, menu };
     };
-    return { document, builder, open, openMenu, event, occ, counted, toggled, onWindow, files, folded, context };
+    return { document, builder, open, openMenu, event, occ, counted, toggled, onWindow, files, folded, context, found };
 }
 const cardOf = root => root.querySelector('.event-card');
 const shownId = root => cardOf(root).dataset.eventId;
 const rowsOf = root => root.querySelectorAll('.event-row');
-const rowIds = root => rowsOf(root).map(row => row.dataset.eventId);
+const rowIds = root => rowsOf(root).map(row => row.closest('[data-event-id]').dataset.eventId);
 const nameOf = root => root.querySelector('.event-card-name').childNodes[0].textContent;
 
 test('a venue opens as the card of one event, on the color of its format, with the others below', () => {
@@ -112,6 +110,27 @@ test('a venue opens as the card of one event, on the color of its format, with t
     assert.equal(root.querySelector('.event-card-text').innerHTML, 'About 1');
     assert.equal(root.querySelector('.event-card-more').children[0].textContent, '2 more here');
     assert.deepEqual(rowsOf(root).map(row => row.querySelector('.event-row-text').children.map(el => el.textContent)), [['Event 2', '7pm'], ['Event 3', '7pm']]);
+});
+
+test('every event on a card has its star, also the rows', () => {
+    const { open, event } = setup();
+    const root = open([event(1), event(2), event(3)]);
+    assert.deepEqual(root.querySelectorAll('.save-toggle').map(star => star.dataset.keepId), ['1', '2', '3']);
+    assert.deepEqual(root.querySelectorAll('.follow-toggle').map(button => button.dataset.keepId), ['Venue'], 'a place is followed');
+    assert.ok(root.querySelectorAll('.event-row').every(row => !row.querySelector('.save-toggle')), 'a button does not hold a button');
+});
+
+test('among the saved events a card lists what else is on there as the rest of the venue', () => {
+    const { open, event } = setup();
+    const others = () => ({ events: [2, 3, 4, 5, 6, 7].map(id => event(id)), isShown: false, isFiltered: false, isSavedView: true, onShow() {} });
+    const card = open([event(1)], { others: others() });
+    const button = card.querySelector('.popup-other-events-button');
+    assert.equal(button.textContent, 'Show 6 more events here');
+    button.click();
+    assert.equal(card.querySelector('.event-card-more h3').textContent, 'Also here');
+    assert.equal(rowsOf(card).length, 4);
+    card.querySelector('.event-card-more .list-part-more').click();
+    assert.equal(rowsOf(card).length, 6);
 });
 
 test('pressing another event turns the card to it, with the first one among the rest', () => {
@@ -168,7 +187,7 @@ test('the venue on a card says how to get there, and the rest on request', () =>
     const venue = { name: 'Hall', address: '1 Main St', description: 'A hall', station: 'Union St' };
     const root = open([event(1)], { venue });
     assert.equal(root.querySelector('.event-card-venue-name').childNodes[0].textContent, 'Hall');
-    assert.ok(root.querySelector('.event-card-venue-name .favorite-toggle'));
+    assert.ok(root.querySelector('.event-card-venue-name .follow-toggle'));
     assert.equal(root.querySelector('.transit-nearby').textContent, 'Union St');
     const about = root.querySelector('.event-card-about'), info = root.querySelector('.popup-info-panel');
     assert.deepEqual([info.hidden, about.getAttribute('aria-expanded'), about.getAttribute('aria-label')], [true, 'false', 'About Hall']);
@@ -390,6 +409,15 @@ test('a rebuild keeps the chosen event, what was unfolded, the scroll and the fo
     assert.equal(document.activeElement, last.querySelector('.event-card-name'), 'focus stays in the popup');
 });
 
+test('the card of an event opened from the list stays where it is scrolled to when it is built anew', () => {
+    const { builder, open, event } = setup();
+    const events = [event(1), event(2)], root = open(events, { forced: 2 });
+    root.querySelector('.event-card-scroll').scrollTop = 120;
+    const scrolled = forced => open(events, { forced, view: builder.readView(root) }).querySelector('.event-card-scroll').scrollTop;
+    assert.equal(scrolled(2), 120, 'following its place or saving an event is no reason to go to the top');
+    assert.notEqual(scrolled(1), 120, 'another event starts at the top');
+});
+
 test('a card nobody turned follows the marker, and starts folded', () => {
     const { builder, open, event } = setup();
     const venue = { name: 'Venue', description: 'A venue' }, events = [event(1), event(2)];
@@ -462,4 +490,13 @@ test('a venue where nothing matches has a card of its own, which turns to an eve
     assert.deepEqual(rowIds(root), ['2'], 'it is not listed twice');
     assert.equal(document.activeElement, root.querySelector('.event-card-name'));
     assert.deepEqual(counted, ['event_expand']);
+});
+
+test('the tags that an interest wants come first, with what is above them and its words', () => {
+    const { open, event, found } = setup();
+    const chips = () => open([event(1, { tags: ['Chess', 'Bebop', 'Food'], display_tags: ['Chess', 'Bebop', 'Food'], event_type: 'Concert' })])
+        .querySelector('.popup-tags-container').children.map(chip => [chip.textContent, 'wanted' in chip.dataset]);
+    assert.deepEqual(chips(), [['Concert', false], ['Chess', false], ['Bebop', false], ['Food', false]]);
+    found.of = { tags: ['Free', 'Jazz', 'Food'], words: ['“swing”'], paperOf: wanted => `paper of ${wanted}` };
+    assert.deepEqual(chips(), [['Concert', false], ['Free', true], ['Bebop', true], ['Food', true], ['“swing”', true], ['Chess', false]]);
 });

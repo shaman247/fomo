@@ -125,10 +125,19 @@ How menus, the calendar and dialogs arrive (`arrive`, in `--arrive`), and what a
 ### [structured-search.css](./structured-search.css)
 A search from an assistant's link (`js/query/queryGateway.js`): its parts take the filters' place beside the logo, as blocks in the filters' colors.
 
+### [saved.css](./saved.css)
+The star of an event, the Follow button of a place, the button with the number of what is saved, and what the saved events add to the list and the headline while they are shown.
+
+### [own-row.css](./own-row.css)
+The row of what is one's own below the headline (`js/ui/ownRow.js`): Everything, the saved events, My places, each interest, and a plus. It scrolls sideways where it does not fit.
+
+### [interests.css](./interests.css)
+The page of an interest: its color and icon, the title that is the field for its name, topics to press, the field that finds what to add, what is in it and the buttons at its foot.
+
 ### [modals.css](./modals.css)
 Modal dialogs, settings, and notifications.
 
-- Native `<dialog>` surface (`.modal-content`) and backdrop, shared with Favorites; on phones it ends above the keyboard (`--keyboard-inset`)
+- Native `<dialog>` surface (`.modal-content`) and backdrop, shared with Interests; on phones it ends above the keyboard (`--keyboard-inset`)
 - Modal header and close button
 - Settings groups and options
 - Welcome modal content

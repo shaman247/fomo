@@ -92,7 +92,10 @@ const HeadlineText = (() => {
     // ========================================
 
     // Tags that go before what is there ("Free Comedy") instead of naming it
-    const ADJECTIVES = new Set(['Free', 'Outdoor', 'Indoor', 'Family', 'LGBTQ+', 'Queer', 'Latin', 'Virtual', 'Live']);
+    const ADJECTIVES = new Set(['Free', 'Outdoor', 'Indoor', 'Family', 'LGBTQ+', 'Queer', 'Latin', 'Virtual', 'Live',
+        'Online', 'Live Stream', '18+', '21+', 'All Ages', 'Sensory Friendly']);
+    // Conditions that go after it; others get "with"
+    const AFTER = { Seniors: 'for Seniors', 'Young Adults': 'for Young Adults', ASL: 'in ASL', Zoom: 'on Zoom' };
     // Names of one word or more that say what is there only in another form
     const PLURALS = {
         // Families of formats
@@ -121,6 +124,46 @@ const HeadlineText = (() => {
 
     const list = names => names.length < 3 ? names.join(' & ') : `${names[0]}, ${names[1]} & More`;
 
+    /**
+     * Tags and formats as one phrase. Conditions stand before or after what they narrow, topics are joined with "&", as
+     * any of them will do: "Free Food", "Jazz & Swing Classes", "Crafts for Seniors", "Outdoor Events".
+     * @param {Array<{value: string, label: string}>} tags - Topics and conditions
+     * @param {string} [kind] - The formats in words
+     */
+    function phrase(tags, kind = '') {
+        if (!tags.length) return kind;
+        const isCondition = ({ value }) => Boolean(Utils.conditionOf(value)), isBefore = ({ label }) => ADJECTIVES.has(label);
+        const split = (all, test) => [all.filter(test), all.filter(tag => !test(tag))].map(part => part.map(({ label }) => label));
+        const [before, after] = split(tags.filter(isCondition), isBefore), [bare, named] = split(tags.filter(tag => !isCondition(tag)), isBefore);
+        const noun = [list([...bare, ...named]), kind || (named.length ? '' : 'Events')].filter(Boolean).join(' ');
+        return [...before, noun, ...after.map(label => AFTER[label] || `with ${label}`)].join(' ');
+    }
+
+    /**
+     * What an interest without a name goes by. Its places stand beside the topics: "Salsa & Barbès", "Comedy in Brooklyn or at
+     * Comedy Cellar", but "Free Events at Barbès".
+     * @param {Array} parts - See Interests.partsOf
+     */
+    function nameOf(parts) {
+        const places = list(parts.filter(({ kind }) => kind === 'place').map(({ label }) => label));
+        const others = parts.filter(({ kind }) => kind !== 'place'), isTopic = ({ kind, value }) => kind === 'tag' && !Utils.conditionOf(value);
+        if (!places || !others.length) return places || nameWithoutPlaces(others);
+        if (others.every(isTopic)) return list(parts.map(({ label }) => label));
+        const isNarrowing = part => part.kind === 'format' || (part.kind === 'tag' && !isTopic(part));
+        if (!others.every(isNarrowing)) return `${nameWithoutPlaces(others)} or at ${places}`;
+        const kinds = list(others.filter(({ kind }) => kind === 'format').map(({ label }) => plural(label)));
+        return `${phrase(others.filter(({ kind }) => kind === 'tag'), kinds)} at ${places}`;
+    }
+
+    function nameWithoutPlaces(parts) {
+        const ofKind = wanted => parts.filter(({ kind }) => kind === wanted), areas = ofKind('neighborhood').map(({ label }) => label);
+        const tags = ofKind('tag'), kind = list(ofKind('format').map(({ label }) => plural(label))), venues = list(ofKind('venue').map(({ label }) => plural(label)));
+        const what = tags.length === 1 && !kind ? tags[0].label : phrase(tags, kind);
+        const [first = '', ...more] = [what, venues && (what ? `at ${venues}` : venues)].filter(Boolean);
+        const where = areas.length && (first ? `${placeWord(areas[0])} ${list(areas)}` : list(areas));
+        return [first, ...more, where].filter(Boolean).join(' ');
+    }
+
     /** The chosen formats in words; a family with all of its formats goes by its own name. */
     function kinds() {
         const chosen = FormatSelector.selection();
@@ -142,17 +185,15 @@ const HeadlineText = (() => {
         const byState = (...wanted) => Object.entries(TagStateManager.getTagStates())
             .filter(([, state]) => wanted.includes(state)).map(([tag]) => tag);
         const isVenue = tag => Utils.tagFilterFacet(tag) === 'venue', name = Utils.getTagDisplayName;
-        const chosen = byState('selected', 'required'), topics = chosen.filter(tag => !isVenue(tag)).map(name);
-        const adjectives = topics.filter(tag => ADJECTIVES.has(tag)).join(' '), nouns = list(topics.filter(tag => !ADJECTIVES.has(tag)));
-        const kind = kinds() || (FormatSelector.selection() ? (nouns ? 'Events' : 'Some Events') : '');
-        const noun = [nouns, kind].filter(Boolean).join(' ') || (adjectives ? 'Events' : '');
+        const chosen = byState('selected', 'required'), tags = chosen.filter(tag => !isVenue(tag)).map(tag => ({ value: tag, label: name(tag) }));
+        const kind = kinds() || (FormatSelector.selection() ? (tags.length ? 'Events' : 'Some Events') : '');
         // Picked from its results, a tag says what was searched for
         const isPicked = [...chosen.map(name), ...(FormatSelector.selection() || []).map(FormatSelector.displayName)]
             .some(picked => picked.toLowerCase() === term.toLowerCase());
         return {
             term: term && !isPicked && `“${term}”`,
-            subject: [adjectives, noun].filter(Boolean).join(' '),
-            isFormat: Boolean(kind && !adjectives && !nouns),
+            subject: phrase(tags, kind),
+            isFormat: Boolean(kind && !tags.length),
             venues: list(chosen.filter(isVenue).map(tag => plural(name(tag)))),
             without: list(byState('forbidden').map(name))
         };
@@ -163,8 +204,18 @@ const HeadlineText = (() => {
     // ========================================
 
     /**
+     * What the interests that are on are called, as the first words: "Dance Nights Tonight",
+     * "Dance nights: Concerts Tonight".
+     */
+    function interests(isAlone) {
+        const label = Interests.label();
+        return label && label[0].toUpperCase() + label.slice(1) + (isAlone ? '' : ':');
+    }
+
+    /**
      * The headline as parts, in order: { text, kind }. `kind` is the filter the words come
-     * from, 'search' for the search box, or missing for a word in between ("in", "on").
+     * from, 'interest' for the page of the one that is on, 'search' for the search box, or
+     * missing for a word in between ("in", "on") and for several interests (`isName`).
      * @param {Object} view
      * @param {string} view.place - The area the map shows, see MapPlace
      * @param {string} view.term - What is in the search box
@@ -172,6 +223,8 @@ const HeadlineText = (() => {
     function compose({ place, term }) {
         const { subject, isFormat, venues, without, term: quoted } = what(term.trim()), day = when(), parts = [];
         const add = (text, kind) => { if (text) parts.push({ text, kind }); };
+        const names = interests(!quoted && !subject), isOne = Interests.selection()?.length === 1;
+        if (names) parts.push(isOne ? { text: names, kind: 'interest' } : { text: names, isName: true }); // several have no page to open
         add(quoted, 'search');
         add(subject, isFormat ? 'format' : 'tag');
         const isFirst = !parts.length;
@@ -179,12 +232,12 @@ const HeadlineText = (() => {
         if (!isFirst && !/^(Today|Tonight|Tomorrow|This|Coming)|–/.test(day)) add('on');
         add(isFirst ? day : day.replace(/^The /, 'the '), 'date');
         add(venues && `at ${venues}`, 'venue');
-        const [word, name] = where(place) || [];
+        const [word, name] = (Interests.isPlaceSaid() && !NeighborhoodSelector.selection() ? null : where(place)) || [];
         add(word);
         add(name, 'neighborhood');
         add(without && `without ${without}`, 'tag');
         return parts;
     }
 
-    return { compose, placeWord, holiday, plural };
+    return { compose, placeWord, holiday, plural, nameOf };
 })();

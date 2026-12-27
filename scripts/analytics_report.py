@@ -54,6 +54,9 @@ ACTIONS = {
     'list_toggle': 'List opened/closed',
     'transit_toggle': 'Transit lines shown/hidden',
     'search': 'Searches',
+    'filter_interest': 'Interests shown',
+    'interest_save': 'Filters saved as an interest',
+    'interest_share': 'Interests shared',
     'filter_topic': 'Topic filter changes',
     'filter_venue': 'Venue filter changes',
     'filter_format': 'Format filter changes',
@@ -66,8 +69,10 @@ ACTIONS = {
     'event_expand': 'Event cards expanded',
     'event_calendar': 'Events added to a calendar',
     'event_directions': 'Directions opened',
-    'favorite_toggle': 'Favorite stars clicked',
-    'favorite_open': 'Favorites opened on the map',
+    'favorite_toggle': 'Stars clicked',  # events; until January 2027 places had stars, too
+    'favorites_view': 'Saved events shown',
+    'favorite_open': 'Saved events opened on the map',
+    'place_follow': 'Follow clicked on a place',
     'dot_tap': 'Venues opened from a dot',
     'search_empty': 'Searches with no results',
     'search_suggestion': 'Search suggestions used',
@@ -355,13 +360,13 @@ def render_dashboard(dataset, history, notes, site):
 /* Internal report: one column of cards on the site's teal accent. */
 :root {{
   --bg: #f4f2ee; --card: #fffdf9; --fg: #1f2421; --muted: #5d6662; --line: #e2ddd4;
-  --accent: #2d7a6a; --accent-soft: #cfe5df; --up: #2d7a4a; --down: #b4472f;
+  --accent: #006557; --accent-soft: #c5ebe3; --up: #2d7a4a; --down: #b4472f;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
   color-scheme: light;
 }}
 @media (prefers-color-scheme: dark) {{
   :root {{ --bg: #111413; --card: #1a1e1c; --fg: #e9ece9; --muted: #9aa49f; --line: #2b302d;
-    --accent: #74b3a5; --accent-soft: #23423b; --up: #7cc596; --down: #ee8f78; color-scheme: dark; }}
+    --accent: #44dcc4; --accent-soft: #1c4840; --up: #7cc596; --down: #ee8f78; color-scheme: dark; }}
 }}
 * {{ box-sizing: border-box; }}
 body {{ margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font); }}

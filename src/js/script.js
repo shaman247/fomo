@@ -181,6 +181,8 @@ document.addEventListener('DOMContentLoaded', () => {
         _parseAndCleanUrlParams() {
             const urlParams = URLParams.parse();
             this.state.urlParams = urlParams;
+            // Structured links are FomoQueries' and stay in the address bar
+            this._isPlainStart = !Object.keys(urlParams).length && !/[?&]qv?=/.test(window.location.search);
 
             // Clean up URL parameters from address bar after parsing
             // This prevents confusion when users interact with the map and change the view
@@ -227,6 +229,50 @@ document.addEventListener('DOMContentLoaded', () => {
             for (const [tag, state] of Object.entries(states)) FilterPanelUI.setTagState(tag, state);
             this._linkTags = Object.values(missing).some(names => names.length) ? missing : null;
             return Object.keys(states).length > 0;
+        },
+
+        /**
+         * The filters that an interest can hold: what and where, not when.
+         * @returns {{tags: Array, formats: string[], areas: string[]}|null} null when none is on
+         * @private
+         */
+        _filtersForInterest() {
+            const states = FilterPanelUI.getTagStates(), { selectedGroups } = Utils.partitionTagStates(states);
+            // Beside a required tag the selected ones make no difference here, but in an interest they would
+            const tags = Object.entries(states).filter(([tag, state]) => state === 'selected' ? selectedGroups.some(group => group.has(tag)) : state !== 'unselected');
+            const formats = FormatSelector.selection() || [], areas = NeighborhoodSelector.highest(), term = this.state.searchTerm.trim();
+            // What is searched for narrows the tags
+            if (term) tags.push([Interests.WORD + term, tags.some(([, state]) => state !== 'forbidden') ? 'required' : 'selected']);
+            return tags.length || formats.length || areas.length ? { tags, formats, areas } : null;
+        },
+
+        /** Whether what the map shows is chosen by the interests that are on: not among the saved events, nor for a structured search. */
+        _isByInterest() {
+            return Interests.selection() !== null && !SavedView.isOpen() && !FomoQueries.active();
+        },
+
+        /**
+         * The events that only come close to what is on, as far as the other filters allow them, and how to show or hide them.
+         * @returns {{text: string, label: string, offer: string, isShown: boolean, action: Function}|null} null without any
+         */
+        _closeMatches() {
+            const { events, isShown, reason } = this._isByInterest() ? Interests.close() : { events: [] };
+            if (!events.length) return null;
+            const { selectedTagsSet, requiredTagsSet, forbiddenTagsSet, selectedGroups } = Utils.partitionTagStates(FilterPanelUI.getTagStates());
+            const placeOf = event => this.state.locationsByLatLng[event.locationKey];
+            const count = ListView.count(events.filter(event => FormatSelector.matches(event) && NeighborhoodSelector.matches(event, placeOf(event))
+                && Utils.matchesTagSets(event.tags || [], placeOf(event)?.tags || [], Utils.organizerTagsForEvent(event), selectedTagsSet, requiredTagsSet, forbiddenTagsSet, selectedGroups)));
+            if (!count) return null;
+            const number = count.toLocaleString('en-US'), why = reason(count);
+            return { text: `${number} ${isShown ? 'of these' : 'more'} ${why}.`, label: isShown ? 'Hide' : 'Show', offer: `Show ${number} that ${why}`,
+                isShown, action: () => Interests.showClose(!isShown) };
+        },
+
+        /** Says whose interest the map shows when a link brought one (Keep is in the row, and stays there), or where the stars of places went. */
+        _greet() {
+            const [guest, ...others] = Interests.guests();
+            if (guest) ToastNotifier.showToast(others.length ? 'These interests were shared with you' : `“${Interests.nameOf(guest)}” was shared with you`, 'info', 6000);
+            else if (Interests.tookStars()) ToastNotifier.showToast('The places you starred are under “My places” now', 'info', 8000);
         },
 
         /**
@@ -281,20 +327,30 @@ document.addEventListener('DOMContentLoaded', () => {
             urlParams.tags = [...new Set((urlParams.tags || [])
                 .filter(t => !this.state.formatOnlyTags.has(t) && !this.state.neighborhoodTags.has(t))
                 .map(t => this.state.tagRedirects[t] || t))];
-            FormatSelector.init(this.state.formats, urlParams.formats ?? (legacyFormats.length ? FormatSelector.fromLegacyTags(legacyFormats) : null), () => {
+            const onFilterChange = () => {
+                SavedView.leave(); // a chip on a card there is a filter, too
                 this._requestFilterUpdate(true);
                 HistoryManager.push();
-            }, this.state.formatLabels);
+            };
+            FormatSelector.init(this.state.formats, urlParams.formats ?? (legacyFormats.length ? FormatSelector.fromLegacyTags(legacyFormats) : null),
+                onFilterChange, this.state.formatLabels);
             NeighborhoodSelector.init(this.state.tagChildrenOf, this.state.neighborhoodTags,
-                urlParams.neighborhoods ?? (legacyNeighborhoods.length ? NeighborhoodSelector.fromLegacyTags(legacyNeighborhoods) : null), () => {
-                    this._requestFilterUpdate(true);
-                    HistoryManager.push();
-                });
-            TimeSelector.init(urlParams.time, () => {
-                UIManager.syncTimes();
-                this._requestFilterUpdate(true);
+                urlParams.neighborhoods ?? (legacyNeighborhoods.length ? NeighborhoodSelector.fromLegacyTags(legacyNeighborhoods) : null), onFilterChange);
+            TimeSelector.init(urlParams.time, () => { UIManager.syncTimes(); onFilterChange(); }, UIManager.isShowingOnlyToday);
+            Interests.start(urlParams.interests, this._isPlainStart);
+            InterestLook.init(() => this.state);
+            OwnRow.init({ getFilters: () => this._filtersForInterest(), isQuery: () => FomoQueries.active(), takeFilters: () => {
+                FilterPanelUI.dropFilters();
+                if (!this.elements.omniSearchInput.value && !this.state.searchTerm) return;
+                this.elements.omniSearchInput.value = '';
+                this.performSearch('');
+            } });
+            document.addEventListener('fomo:interests-changed', ({ detail }) => {
+                if (this.state.isInitialLoad) return;
+                if (detail.isChoice) SavedView.leave();
+                this._requestFilterUpdate(detail.isView, { isQuiet: !detail.isView });
                 HistoryManager.push();
-            }, UIManager.isShowingOnlyToday);
+            });
             // Apply URL parameter tag selections before date picker init
             // This ensures tags are selected when the date picker triggers initial filtering
             this._linkTags = { tags: urlParams.tags, requiredTags: urlParams.requiredTags, excludedTags: urlParams.excludedTags };
@@ -347,7 +403,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     locations: this.state.locationsByLatLng,
                     eventKeys: this.state.currentlyVisibleMatchingLocationKeys,
                     term: this.state.searchTerm,
-                    isQuery: FomoQueries.active()
+                    isQuery: FomoQueries.active() && !SavedView.isOpen(),
+                    isSavedView: SavedView.isOpen()
                 },
                 onResize: () => { HeadlineRoom.keep(); MapManager.refreshPromotedMarkers(); }
             });
@@ -390,7 +447,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (logoContainer) logoContainer.classList.remove('initially-hidden');
             this.elements.filterContainer.classList.remove('initially-hidden');
             if (sheet) sheet.classList.remove('initially-hidden');
-            document.getElementById('headline').classList.remove('initially-hidden');
+            for (const id of ['headline', 'own-row']) document.getElementById(id).classList.remove('initially-hidden');
             // Re-measure the top-bar clearance now the loading screen is gone and
             // the real top bar has settled (the init-time measurement was stale).
             if (typeof Sheet !== 'undefined') Sheet.measureTopOffset();
@@ -507,10 +564,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         onStatus: (status, percent) => this._showLoadStatus(status, percent)
                     }
                 });
-                PreferenceUI.init(() => this.state);
-                FavoritesCalendar.init();
-                document.addEventListener('fomo:preferences-changed', () => {
-                    if (!this.state.isInitialLoad) this._requestFilterUpdate();
+                PreferenceUI.init();
+                InterestsDialog.init(() => this.state, key => NeighborhoodSelector.smallestArea(this.state.locationsByLatLng[key]?.tags));
+                document.addEventListener('fomo:preferences-changed', ({ detail }) => {
+                    if (this.state.isInitialLoad) return;
+                    // A star says itself what it did, and only the map and the saved events follow it
+                    this._requestFilterUpdate(SavedView.isOpen(), { isQuiet: detail?.type === 'event' });
                 });
                 await DataCache.init();
                 this.state.dataFromCache = DataCache.isUsable();
@@ -588,6 +647,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 // Mark initial load as complete
                 this.state.isInitialLoad = false;
+                this._greet();
 
                 // Initialize browser history for back/forward navigation
                 HistoryManager.init(this.state.map, {
@@ -597,8 +657,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         const url = new URL(location.href); url.searchParams.delete('q'); url.searchParams.delete('qv'); return url.href;
                     },
                     restoreQuery: query => FomoQueries.restore(query),
+                    getSaved: () => SavedView.isOpen(),
+                    setSaved: isOpen => SavedView.restore(isOpen),
                     getSelectedLocationKey: () => this.state.selectedLocationKey,
                     getTagStates: () => FilterPanelUI.getTagStates(),
+                    getInterests: () => Interests.selection(),
+                    setInterests: ids => Interests.setSelection(ids, { isQuiet: true }),
                     getFormats: () => FormatSelector.selection(),
                     getNeighborhoods: () => NeighborhoodSelector.selection(),
                     setNeighborhoods: values => NeighborhoodSelector.setSelection(values),
@@ -664,7 +728,9 @@ document.addEventListener('DOMContentLoaded', () => {
          */
         _showMergedData({ described }) {
             const searchNeedsIt = described && this.state.searchTerm.trim() && Sheet.isBrowseVisible();
-            if (this._applyLinkTags() || this._datesIncomplete || searchNeedsIt) this.filterAndDisplayEvents();
+            if (SavedView.isWaiting() || (described && Interests.looksForWords())) this.updateFilteredEventList();
+            else if (this._applyLinkTags() || this._datesIncomplete || searchNeedsIt) this.filterAndDisplayEvents();
+            else this._updateListLabel(); // the number of what is saved goes by what is loaded
             if (described) MarkerController.refreshOpenPopupContent();
         },
 
@@ -852,10 +918,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const run = () => {
                 if (FP) FP.mark('fp:dates:start');
 
-                const structuredEvents = FomoQueries.currentViewEvents();
-                if (structuredEvents) {
-                    this.state.allEventsFilteredByDate = structuredEvents;
-                    this.state.allEventsFilteredByDateAndLocation = structuredEvents;
+                const chosen = SavedView.collect() ?? FomoQueries.currentViewEvents();
+                if (chosen) {
+                    this.state.allEventsFilteredByDate = chosen;
+                    this.state.allEventsFilteredByDateAndLocation = chosen;
                     DataManager.groupEventsByLatLngInDateRange(this.state);
                     if (!skipDisplay) this.filterAndDisplayEvents();
                     return;
@@ -869,8 +935,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     // range (start, start) so filtering applies on the first click.
                     const startDate = selectedDates[0];
                     const endDate = selectedDates.length >= 2 ? selectedDates[1] : selectedDates[0];
-                    this.state.allEventsFilteredByDate = FilterManager.filterEventsByDateRange(startDate, endDate,
-                        TimeSelector.hasHours() ? TimeSelector : null, TimeSelector.showsOver());
+                    // All that follows, the numbers in the other filters too, is about what fits the interests
+                    this.state.allEventsFilteredByDate = Interests.filter(FilterManager.filterEventsByDateRange(startDate, endDate,
+                        TimeSelector.hasHours() ? TimeSelector : null, TimeSelector.showsOver()), event => this.state.locationsByLatLng[event.locationKey]);
                     this._datesFilteredAt = Date.now();
                     const events = this.state.allEventsFilteredByDate.filter(FormatSelector.matches)
                         .filter(event => NeighborhoodSelector.matches(event, this.state.locationsByLatLng[event.locationKey]));
@@ -1156,7 +1223,8 @@ document.addEventListener('DOMContentLoaded', () => {
             MarkerController.init({
                 appState: this.state,
                 filterProvider: {
-                    getTagStates: () => FilterPanelUI.getTagStates(),
+                    // Saved events are shown whatever the filters say
+                    getTagStates: () => SavedView.isOpen() ? {} : FilterPanelUI.getTagStates(),
                     getSelectedDates: () => this.state.datePickerInstance.selectedDates
                 },
                 eventProvider: {
@@ -1202,7 +1270,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 resultsContainerDOM: this.elements.resultsContainer,
                 onFilterChangeCallback: (datesChanged = false) => {
                     if (datesChanged) UIManager.syncTimes();
-                    this._requestFilterUpdate(datesChanged);
+                    const wasInSaved = SavedView.isOpen();
+                    SavedView.leave();
+                    this._requestFilterUpdate(datesChanged || wasInSaved);
                     HistoryManager.push();
                 },
                 onSearchResultClick: (result) => this.handleSearchResultClick(result),
@@ -1215,20 +1285,29 @@ document.addEventListener('DOMContentLoaded', () => {
                     unassignColorFromTag: (tag) => TagColorManager.unassignColorFromTag(tag)
                 }
             });
+            const placesOf = events => [...new Set(events.map(event => event.locationKey))];
+            const covered = () => !Sheet.isOpen() ? {} : Utils.isMobileLayout() ? { bottom: window.innerHeight * Sheet.getCurrentSnap() }
+                : { left: document.getElementById('sheet').offsetWidth };
             // Moves the map to where these events are, beside or above the open sheet
-            const showOnMap = events => ViewportManager.fitToLocations(this.state.map, [...new Set(events.map(e => e.locationKey))],
-                !Sheet.isOpen() ? {} : Utils.isMobileLayout() ? { bottom: window.innerHeight * Sheet.getCurrentSnap() } : { left: document.getElementById('sheet').offsetWidth });
+            const showOnMap = events => ViewportManager.fitToLocations(this.state.map, placesOf(events), covered());
             FilterPanelUI.setAppProviders({
                 getSelectedLocationKey: () => this.state.selectedLocationKey,
                 getEvent: id => this.state.eventsById[id],
                 getLocation: key => this.state.locationsByLatLng[key],
                 getMissingParts: () => DataLoader.missingParts(),
+                getClose: () => this._closeMatches(),
                 showOnMap
             });
             FilterPanelUI.render([]); // Render with empty results initially
 
             // Initialize PopupContentBuilder for creating marker popups
+            const placeOf = event => this.state.locationsByLatLng[event.locationKey];
             PopupContentBuilder.init({
+                getFound: event => {
+                    if (!this._isByInterest()) return undefined;
+                    const found = Interests.foundIn(event, placeOf(event)), isOne = Interests.selection().length === 1;
+                    return { ...found, paperOf: wanted => isOne ? '' : InterestLook.paperOf(found.of.get(wanted)) }; // that of one is on the page, see InterestLook.paint
+                },
                 createInteractiveTagButton: (tag) => FilterPanelUI.createInteractiveTagButton(tag),
                 hierarchyTagsSet: this.state.hierarchyTagsSet,
                 tagEmojiMap: this.state.tagEmojiMap,
@@ -1243,14 +1322,28 @@ document.addEventListener('DOMContentLoaded', () => {
                 getAllMatchingEvents: () => this.state.currentlyMatchingEvents,
                 showOnMap,
                 // The button says which hours; that these go too, it does not
-                getNote: () => TimeSelector.hasHours() && !FomoQueries.active()
+                getNote: () => SavedView.isOpen() ? SavedView.getNote() : TimeSelector.hasHours() && !FomoQueries.active()
                     ? { text: 'Multi-day events without listed hours are hidden.', label: 'Show any time', action: TimeSelector.showAny } : null,
+                getClose: () => this._closeMatches(),
+                isBest: event => this._isByInterest() && Interests.isBest(event, placeOf(event)),
+                getWhy: event => this._isByInterest() ? Interests.reasonsFor(event, placeOf(event))
+                    .map(({ text, interest }) => ({ text, paper: Interests.selection().length > 1 ? InterestLook.paperOf(interest) : '' })) : [],
                 getLocationInfo: (key) => this.state.locationsByLatLng[key],
                 getLocationDistances: () => this.state.locationDistances,
                 getVisibleCenter: () => this.state.visibleCenter || ViewportManager.getVisibleCenter(),
                 getContainer: () => document.getElementById('results-container'),
                 getAreaName: (key) => NeighborhoodSelector.smallestArea(this.state.locationsByLatLng[key]?.tags),
-                getDays: () => UIManager.getDays()
+                getDays: () => UIManager.getDays(),
+                getSaved: SavedView.list
+            });
+            SavedView.init({
+                getState: () => this.state,
+                getSearchTerm: () => this.elements.omniSearchInput.value,
+                setSearchTerm: term => { this.elements.omniSearchInput.value = this.state.searchTerm = term; },
+                render: () => this.updateFilteredEventList(),
+                showOnMap,
+                isOnMap: events => ViewportManager.areInView(this.state.map, placesOf(events), covered()),
+                announce: SearchController.announceFilterResult
             });
             const TIMES_MS = 30 * 1000;
             setInterval(() => {
@@ -1280,7 +1373,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         setTimeout(() => MapManager.refreshPromotedMarkers(), 450);
                     },
                     getSteps: ListView.steps,
-                    getBrowseName: () => this.state.searchTerm.trim() ? 'Results' : 'List'
+                    getBrowseName: () => SavedView.isOpen() ? 'Saved' : this.state.searchTerm.trim() ? 'Results' : 'List'
                 });
             }
         },
@@ -1323,15 +1416,16 @@ document.addEventListener('DOMContentLoaded', () => {
          * @memberof App
          * @param {Object} [options={}] - Optional configuration
          */
-        _requestFilterUpdate(datesChanged = false) {
+        _requestFilterUpdate(datesChanged = false, { isQuiet = false } = {}) {
             FomoQueries.invalidate();
             PopupContentBuilder.syncFormatChips();
-            this._updateClearButton();
+            this._updateFilterButtons();
             this._pendingDateUpdate = this._pendingDateUpdate || datesChanged;
+            const status = document.getElementById('filter-update-status');
+            if (status && !isQuiet) status.hidden = false;
+            this._isUpdateSaid = this._isUpdateSaid || !isQuiet;
             if (this._filterUpdateQueued) return;
             this._filterUpdateQueued = true;
-            const status = document.getElementById('filter-update-status');
-            if (status) status.hidden = false;
             // Allow the selected control and status to paint first. Read the
             // latest state when this runs, not a snapshot of the first click.
             requestAnimationFrame(() => setTimeout(() => {
@@ -1344,14 +1438,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 } finally {
                     if (status) status.hidden = true;
                 }
-                SearchController.announceFilterResult(this._countText());
+                if (this._isUpdateSaid) SearchController.announceFilterResult(this._countText());
+                this._isUpdateSaid = false;
             }, 0));
         },
 
-        /** Show the Clear button while a filter other than the dates is on. */
-        _updateClearButton() {
-            const button = document.getElementById('clear-filters-btn');
-            if (button) button.hidden = !FilterPanelUI.hasActiveFilters();
+        /** Show Clear while a filter other than the dates is on, and Save while an interest can hold those that are. */
+        _updateFilterButtons() {
+            const clear = document.getElementById('clear-filters-btn'), save = document.getElementById('save-filters-btn');
+            if (clear) clear.hidden = !FilterPanelUI.hasBarFilters();
+            if (save) save.hidden = !OwnRow.canSave();
         },
 
         filterAndDisplayEvents(options = {}) {
@@ -1439,11 +1535,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const currentTagStates = FilterPanelUI.getTagStates();
-            this._updateClearButton();
+            this._updateFilterButtons();
 
             // Facet counts use dates + every other facet, across the whole map:
-            // Tags counts honour the Venues selection and vice versa, since the
-            // two AND together. Deduplication and ancestor counts live in each selector.
+            // topics honour the venue types and conditions that are chosen, and vice versa,
+            // see Utils.tagGroup. Deduplication and ancestor counts live in each selector.
             const tagMatches = FilterManager.filterEventsByTags(
                 currentTagStates, this.state.allEventsFilteredByDate || []);
             const areaMatches = tagMatches.filter(event =>
@@ -1451,15 +1547,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const formatMatches = tagMatches.filter(FormatSelector.matches);
             const selectorEvents = (this.state.allEventsFilteredByDate || []).filter(event =>
                 FormatSelector.matches(event) && NeighborhoodSelector.matches(event, this.state.locationsByLatLng[event.locationKey]));
-            const facetStates = facet => Object.fromEntries(Object.entries(currentTagStates)
-                .filter(([tag]) => Utils.tagFilterFacet(tag) === facet));
-            TagSelector.updateCounts(FilterManager.filterEventsByTags(facetStates('venue'), selectorEvents),
-                this.state.locationsByLatLng);
-            VenueSelector.updateCounts(FilterManager.filterEventsByTags(facetStates('tag'), selectorEvents),
-                this.state.locationsByLatLng);
+            const chosenTags = Object.entries(currentTagStates).filter(([, state]) => state !== 'unselected');
+            const withoutOwn = new Map([...new Set(chosenTags.map(([tag]) => Utils.tagGroup(tag)))].map(group =>
+                [group, FilterManager.filterEventsByTags(Object.fromEntries(chosenTags.filter(([tag]) => Utils.tagGroup(tag) !== group)), selectorEvents)]));
+            const selectorMatches = FilterManager.filterEventsByTags(currentTagStates, selectorEvents);
+            TagSelector.updateCounts(selectorMatches, this.state.locationsByLatLng, withoutOwn);
+            VenueSelector.updateCounts(selectorMatches, this.state.locationsByLatLng, withoutOwn);
             FormatSelector.updateCounts(areaMatches);
             NeighborhoodSelector.updateCounts(formatMatches, this.state.locationsByLatLng);
-            const allMatchingEventsFlatList = FomoQueries.currentViewEvents() ?? areaMatches.filter(FormatSelector.matches);
+            const allMatchingEventsFlatList = SavedView.collect() ?? FomoQueries.currentViewEvents() ?? areaMatches.filter(FormatSelector.matches);
 
             if (FP) {
                 FP.mark('fp:fade:byTags');
@@ -1497,7 +1593,6 @@ document.addEventListener('DOMContentLoaded', () => {
             // Apply search term filter for marker display
             const locationsToDisplay = this._applySearchTermFilter(filteredLocations);
 
-            // Display markers on map
             MarkerController.displayEventsOnMap(locationsToDisplay);
 
             if (FP) {
@@ -1536,7 +1631,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 m.getZoom().toFixed(4), m.getBearing().toFixed(2), m.getPitch().toFixed(2),
                 window.innerWidth, window.innerHeight,
                 Object.keys(this.state.locationsByLatLng).length,
-                this.state.isInitialLoad ? 1 : 0
+                this.state.isInitialLoad ? 1 : 0,
+                OwnRow.isShown() // it takes a strip of the map on phones
             ].join('|');
 
             let viewportData;
@@ -1575,12 +1671,15 @@ document.addEventListener('DOMContentLoaded', () => {
         /** Say on the button that opens the list, and in the headline, what is in it. */
         _updateListLabel() {
             const text = this._countText();
+            SavedView.paint();
             Sheet.setListLabel(this.state.searchTerm.trim() ? 'Search results' : text);
             Headline.update(text);
         },
 
         /** "353 events", or how many are elsewhere when the map shows none. */
         _countText() {
+            const saved = SavedView.countText();
+            if (saved) return saved;
             // An open list leaves out what it covers itself, down to nothing
             const inView = (Sheet.isBrowseVisible() ? ListView.total() : null) ?? ListView.count();
             const count = inView || ListView.count(this.state.currentlyMatchingEvents);
@@ -1617,6 +1716,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tags: selectedTags,
                 requiredTags,
                 excludedTags: forbiddenTags,
+                interests: Interests.selection()?.map(id => Interests.toLinkValue(Interests.get(id))),
                 formats: FormatSelector.selection(),
                 neighborhoods: NeighborhoodSelector.selection(),
                 time: TimeSelector.linkValue()

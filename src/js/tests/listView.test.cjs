@@ -43,7 +43,11 @@ function setup({ now = '2026-12-23T17:00:00Z' } = {}) { // noon in New York
         getAreaName: key => app.places[key]?.area,
         getAllMatchingEvents: () => app.all || app.events,
         getNote: () => app.note || null,
+        getClose: () => app.close || null,
+        isBest: event => Boolean(event.isBest),
+        getWhy: event => (event.why || []).map(([text, paper = '']) => ({ text, paper })),
         getDays: () => app.days,
+        getSaved: () => app.saved || null,
         showOnMap: events => app.shown.push(events.length)
     });
     const occ = (day, from = '', to = '', lastDay = day) => ({
@@ -457,7 +461,12 @@ test('the list says what it leaves out: by a note, and what is off the map', () 
     assert.equal(footer().textContent, '1 more in other parts of the map. Show', 'a title counts once');
     footer().querySelector('button').click();
     assert.deepEqual(app.shown, [4]);
-    app.note = null;
+    app.close = { text: '2 more come close.', label: 'Show', action: () => pressed++ };
+    render('a');
+    assert.deepEqual(footer().children.map(el => el.textContent), ['1 more in other parts of the map. Show', '2 more come close. Show']);
+    footer().querySelectorAll('button')[1].click();
+    assert.equal(pressed, 2);
+    app.note = app.close = null;
     app.all = null;
     render('a');
     assert.deepEqual([note(), footer()], [null, null]);
@@ -476,4 +485,67 @@ test('an open list that is empty says so, apart from one that is not there', () 
     assert.equal(L.total(), 0);
     L.teardown(); // a search takes its place
     assert.equal(L.total(), null);
+});
+
+test('every row has its star beside it, not in it', () => {
+    const { app, event, render, container } = setup();
+    app.events = [event(1), event(2)];
+    render('a');
+    assert.deepEqual(container.querySelectorAll('.list-row-item').map(el => el.children.map(child => child.className)),
+        [['list-row', 'save-toggle'], ['list-row', 'save-toggle']]);
+    assert.deepEqual(container.querySelectorAll('.save-toggle').map(star => star.dataset.keepId), ['1', '2']);
+});
+
+test('the saved events are the list by day, with everything in it, wherever it is', () => {
+    const { app, occ, event, render, outline, tabs } = setup(); // Wednesday, noon
+    const on = (id, ...when) => { const own = event(id, { occurrences: [occ(...when)], locationKey: `${id},-74` }); return { ...own, matching_occurrences: own.occurrences }; };
+    app.events = [event(9)];
+    app.saved = { parts: [], footer: null, events: [on(1, '2027-02-12', '8pm'), on(2, '2026-12-27', '7pm'), on(3, '2026-12-01', '', '', '2027-02-07'), on(4, '2026-12-23', '9pm'),
+        on(5, '2026-12-24', '3pm'), on(6, '2026-12-23', '11am', '2pm'), on(7, '2026-12-23', '6pm'), on(8, '2026-12-26', '7pm')] };
+    assert.equal(render('saved'), 14, 'rows and headings');
+    assert.deepEqual(outline(), ['# Now 1', 'Event 6', '# Today, Dec 23 2', 'Event 7', 'Event 4', '# Tomorrow, Dec 24 1', 'Event 5',
+        '# Next 7 days 2', 'Event 8', 'Event 2', '# Later 1', 'Event 1', '# Multi-day 1', 'Event 3']);
+    assert.deepEqual(tabs(), ['Now', 'Today', 'Tomorrow', 'Next 7 days', 'Later', 'Multi-day']);
+    app.saved = null;
+    render('a');
+    assert.deepEqual(outline(), ['# Today, Dec 23 1', 'Event 9'], 'and the other list is as it was');
+});
+
+test('the saved events can have elements of their own', () => {
+    const { app, document, container, render, event } = setup();
+    const own = document.createElement('div'), text = document.createElement('p'), footer = document.createElement('div');
+    own.append(text);
+    text.textContent = 'Gone';
+    let cleared = 0;
+    app.saved = { events: [], footer, parts: [
+        { key: 'gone', label: 'Over', count: 1, action: { label: 'Clear', run: () => { cleared++; } }, items: [{ id: 'gone', el: own }] }] };
+    render('saved');
+    assert.ok(container.contains(own));
+    container.querySelector('.list-part-action').click();
+    assert.equal(cleared, 1);
+    assert.deepEqual([container.contains(footer), footer.contains(own)], [true, false], 'below the rows');
+    app.saved = null;
+    app.events = [event(1)];
+    render('a');
+    assert.deepEqual([container.contains(own), container.contains(footer)], [false, false]);
+});
+
+test('what fits an interest best is at the top, unless that is most of it, and a row says what it has', () => {
+    const { app, day, event, occ, render, outline, tabs, cards } = setup(); // noon
+    app.days = [day('2026-12-23'), day('2026-12-23')];
+    const on = (id, from, extra) => event(id, { occurrences: [occ('2026-12-23', from)], ...extra });
+    app.events = [on(1, '7pm', { isBest: true, why: [['Free'], ['Food', 'pink']] }), on(2, '2pm', { why: [['Food']] }), on(3, '3pm', { isBest: true }), on(4, '8pm')];
+    render('a');
+    assert.deepEqual(outline(), ['# Best matches 2', 'Event 3', 'Event 1', '# Afternoon 1', 'Event 2', '# Evening 1', 'Event 4']);
+    assert.equal(tabs()[0], 'Best');
+    assert.deepEqual(cards().map(card => card.querySelector('.list-row-why')?.textContent), [undefined, 'Free · Food', 'Food', undefined]);
+    assert.equal(cards()[1].getAttribute('aria-label').endsWith('Main Hall, Free · Food'), true);
+    assert.deepEqual(cards()[1].querySelectorAll('.list-row-reason').map(part => part.style['--own']), [undefined, 'pink'], 'each in the color of its interest');
+    const row = cards()[1];
+    app.events[0].why = [['Free'], ['Food', 'teal']];
+    render('colors');
+    assert.notEqual(cards()[1], row, 'and drawn anew when that changes');
+    app.events[1].isBest = true;
+    render('b');
+    assert.deepEqual(outline(), ['# Afternoon 2', 'Event 2', 'Event 3', '# Evening 2', 'Event 1', 'Event 4']);
 });

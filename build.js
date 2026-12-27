@@ -136,6 +136,7 @@ function cityPrelude(fe, isDev, transit) {
         neighborhoodSelector: fe.neighborhood_selector || {},
         venueSelector: fe.venue_selector || {},
         filterRoots: fe.filter_roots || {},
+        conditionTags: fe.condition_tags || [],
         domain: fe.domain,
         nativeAppUa: fe.native_app_ua || '',
         weather: Boolean(fe.weather),

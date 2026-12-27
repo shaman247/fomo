@@ -1,0 +1,178 @@
+/*
+ * ============================================================================
+ * The Row of What Is One's Own (js/ui/ownRow.js)
+ * ============================================================================
+ *
+ * Everything, the saved events and each interest, one press each. On desktop it is in the line with
+ * the number of events, whose button it looks like; an open list is narrower, so there it goes
+ * below. On phones it is in the bar, below the headline. What does not fit scrolls sideways.
+ */
+
+#own-row {
+    box-sizing: border-box;
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+
+#own-row::-webkit-scrollbar,
+#own-row[hidden],
+#own-row > [hidden] {
+    display: none;
+}
+
+#own-row > button {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    max-width: 190px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+    color: var(--primary-text);
+    font: inherit;
+    font-weight: 700;
+    letter-spacing: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#own-row .own-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#own-row > button .open-arrow {
+    flex-shrink: 0;
+}
+
+/* What an interest is about, or the icon that was picked for it. No higher than the text beside it */
+#own-row .own-icon {
+    margin-block: -3px;
+    margin-left: -2px;
+    font-size: 20px;
+}
+
+/* In its own color (InterestLook) */
+#own-row > button[aria-pressed="true"] {
+    background: var(--paper-other);
+    color: var(--ink);
+}
+
+#own-row > [data-own="interest"][aria-pressed="true"] {
+    background: var(--own);
+}
+
+#own-row > [data-own="new"] {
+    padding-inline: 10px;
+}
+
+#own-row > button:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: -2px; /* the row would cut it off */
+}
+
+#own-row > button[aria-pressed="true"]:focus-visible {
+    outline-color: var(--ink);
+}
+
+/* What came with a link and is not kept yet */
+#own-row > [data-own="keep"] {
+    background: var(--accent-color);
+    color: var(--ink);
+}
+
+#saved-button svg {
+    flex-shrink: 0;
+    margin-block: -1px;
+    color: var(--summary-open);
+}
+
+#own-row > #saved-button[aria-pressed="true"] {
+    background: var(--paper-participatory);
+}
+
+#saved-button[aria-pressed="true"] svg {
+    color: inherit;
+}
+
+@media (hover: hover) {
+    #own-row > button:hover {
+        background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
+    }
+
+    #own-row > button[aria-pressed="true"]:hover {
+        background: color-mix(in oklab, var(--paper-other), white 20%);
+    }
+
+    #own-row > [data-own="interest"][aria-pressed="true"]:hover {
+        background: color-mix(in oklab, var(--own), white 20%);
+    }
+
+    #own-row > #saved-button[aria-pressed="true"]:hover {
+        background: color-mix(in oklab, var(--paper-participatory), white 32%);
+    }
+
+    #own-row > [data-own="keep"]:hover {
+        background: color-mix(in oklab, var(--accent-color), white 20%);
+    }
+}
+
+@media (min-width: 769px) {
+    /* The headline is as wide as the list. Without the list there is room for more */
+    :root:has(#sheet.sheet-collapsed) .headline-note:has(#own-row:not([hidden])) {
+        flex-wrap: nowrap;
+        width: max-content;
+        max-width: calc(100vw - 2 * var(--edge-left) - 8px);
+    }
+
+    :root:has(#sheet.sheet-collapsed) .headline-note > :not(#own-row) {
+        flex-shrink: 0;
+    }
+
+    :root:has(#sheet:not(.sheet-collapsed)) #own-row {
+        flex: 0 0 100%;
+        order: 1;
+        margin-top: 7px;
+    }
+}
+
+@media (max-width: 768px) {
+    #own-row {
+        /* Up to the edges of the screen, and above and below as much as a finger needs */
+        width: fit-content;
+        max-width: calc(100% + 12px);
+        margin: 0 -6px;
+        padding: 5px 6px;
+        font: 600 15px/1.2 var(--font-display);
+        letter-spacing: -.02em;
+        pointer-events: auto;
+    }
+
+    #own-row > button {
+        position: relative;
+        padding: 5px 9px;
+        background: var(--menu-bg);
+        font-weight: 620;
+    }
+
+    #own-row > button::after {
+        content: '';
+        position: absolute;
+        inset: -5px -2px;
+    }
+
+    #own-row > [data-own="new"] {
+        padding-inline: 12px;
+    }
+
+    /* The open search field has the place */
+    :root:has(#omni-search-filter:focus-within, #omni-search-input:not(:placeholder-shown)) #own-row {
+        display: none;
+    }
+}

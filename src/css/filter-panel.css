@@ -33,7 +33,7 @@
 :is(#format-selector-button, #format-selector-panel, [data-kind="format"]) { --paper: var(--paper-social); }
 :is(#neighborhood-selector-button, #neighborhood-selector-panel, [data-kind="neighborhood"]) { --paper: var(--paper-browsable); }
 :is(#tag-selector-button, #tag-selector-panel, [data-kind="tag"]) { --paper: var(--paper-outing); }
-:is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"]) { --paper: var(--paper-gathering); }
+:is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"], [data-kind="place"]) { --paper: var(--paper-gathering); }
 /* These two are no filters: the app's own surface, as the buttons on the map */
 :is(#omni-search-input, #filters-button) { --paper: var(--menu-bg); }
 
@@ -63,7 +63,7 @@
     height: var(--bar-height);
 }
 
-#omni-search-input, #date-picker, .selector-button, #clear-filters-btn, .filters-button {
+#omni-search-input, #date-picker, .selector-button, :is(#clear-filters-btn, #save-filters-btn), .filters-button {
     box-sizing: border-box;
     height: var(--bar-height);
     border: 0;
@@ -95,7 +95,7 @@
 
 /* For who moves around with the keyboard */
 #logo-container:focus-visible, #omni-search-input:focus-visible, #date-picker:focus-visible,
-.selector-button:focus-visible, #clear-filters-btn:focus-visible, .filters-button:focus-visible {
+.selector-button:focus-visible, :is(#clear-filters-btn, #save-filters-btn):focus-visible, .filters-button:focus-visible {
     outline: 2px solid var(--accent-text);
     outline-offset: 2px;
 }
@@ -229,7 +229,7 @@
 }
 
 .selector-button,
-#clear-filters-btn {
+:is(#clear-filters-btn, #save-filters-btn) {
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
@@ -261,18 +261,18 @@
 }
 
 /* Clears every filter but the dates; there only while one is on */
-#clear-filters-btn {
+:is(#clear-filters-btn, #save-filters-btn) {
     background: var(--menu-bg);
     color: var(--primary-text);
 }
 
 @media (hover: hover) {
-    #clear-filters-btn:hover {
+    :is(#clear-filters-btn, #save-filters-btn):hover {
         background: var(--tertiary-bg);
     }
 }
 
-#clear-filters-btn[hidden] {
+:is(#clear-filters-btn, #save-filters-btn)[hidden] {
     display: none;
 }
 

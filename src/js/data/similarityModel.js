@@ -12,6 +12,10 @@ const SimilarityModel = (() => {
     // the BL16 blind panel (ad0b2d7f: graded P@5 .66 at the published .35; .76 here).
     // Place and tag likes keep the published threshold; the model files are unchanged.
     const EVENT_LIKE_THRESHOLD = .66;
+    // How much events are about their tags, by "event|tag", see about
+    const ABOUT_AT_ONCE = 60000; // comparisons, a few milliseconds of them
+    const aboutness = new Map(), aboutQueue = new Map();
+    let aboutWork = 0, isAboutQueued = false;
     const vectorPool = new Map(), constituentSets = new WeakMap();
     const vectors = { event: new Map(), place: new Map(), tag: new Map() };
     const support = { event: new Map(), place: new Map(), tag: new Map() };
@@ -118,6 +122,7 @@ const SimilarityModel = (() => {
     }
 
     function changed() {
+        aboutness.clear();
         rebuildProfile();
         document.dispatchEvent(new CustomEvent('fomo:similarity-changed'));
     }
@@ -328,6 +333,48 @@ const SimilarityModel = (() => {
             - strength(closest(parts, negative), thresholds.negative);
     }
 
+    function measureAbout(key, own, parts) {
+        aboutWork += own.length * parts.length;
+        const value = strength(closest(own, parts), thresholds.positive);
+        aboutness.set(key, value);
+        return value;
+    }
+
+    async function workOnAbout() {
+        isAboutQueued = true;
+        while (aboutQueue.size) {
+            await pause();
+            aboutWork = 0;
+            for (const [key, [own, parts]] of aboutQueue) {
+                if (aboutWork >= ABOUT_AT_ONCE) break;
+                aboutQueue.delete(key);
+                measureAbout(key, own, parts);
+            }
+        }
+        isAboutQueued = false;
+        version++;
+        document.dispatchEvent(new CustomEvent('fomo:similarity-changed'));
+    }
+
+    /**
+     * How much an event is about a tag that it has, from what is written about it: a community dinner
+     * is more about Food than a concert with brunch. Seldom above .7.
+     * It tells apart events with the tag; without the tag, a high value means nothing.
+     * @param {string} tag - Normalized
+     * @returns {number|null} 0 to 1; null when it is not known, or not yet
+     */
+    function about(event, tag) {
+        const key = `${event.id}|${tag}`;
+        if (aboutness.has(key)) return aboutness.get(key);
+        const own = loaded && vectors.event.get(String(event.id)), parts = own?.length && vectors.tag.get(tag);
+        if (!parts?.length) return null;
+        if (!aboutWork) setTimeout(() => { aboutWork = 0; });
+        if (aboutWork < ABOUT_AT_ONCE) return measureAbout(key, own, parts);
+        aboutQueue.set(key, [own, parts]);
+        if (!isAboutQueued) void workOnAbout();
+        return null;
+    }
+
     async function prepareScores() {
         let lastNotification = Date.now();
         try {
@@ -362,15 +409,17 @@ const SimilarityModel = (() => {
         return 0;
     }
 
-    async function suggest(type, items, limit = 6) {
+    /** @param {string[]} [near] - Tags to be like, instead of all that is liked */
+    async function suggest(type, items, limit = 6, near = null) {
         if (!loaded || !vectors[type]) return [];
         if (type === 'place') {
             for (const item of items) placeNames.set(placeKey(item), `${normalize(item.name)}|${normalize(item.address)}`);
             await loadAggregates(type, items.map(placeKey));
         }
         if (type === 'tag') await loadAggregates(type, items.map(normalize));
-        const epoch = profileEpoch;
-        const selected = new Set(preferences.filter(e => e.type === type).map(e => type === 'place' ? resolvePlace(e.id) : e.id));
+        const epoch = profileEpoch, isStale = () => !near && epoch !== profileEpoch;
+        const selected = new Set(near ?? preferences.filter(e => e.type === type).map(e => type === 'place' ? resolvePlace(e.id) : e.id));
+        const model = near?.flatMap(id => vectors.tag.get(id) || []), hasLikes = near ? model.length : positiveCount;
         const candidates = [];
         const seen = new Set();
         for (let index = 0; index < items.length; index++) {
@@ -384,29 +433,30 @@ const SimilarityModel = (() => {
             if (type === 'place' && support.place.get(modelId) === 0) continue;
             const vector = type === 'event' ? eventVector(item) : vectors[type].get(modelId);
             if (!vector?.length) continue;
-            const personal = await affinityAsync(vector);
-            if (epoch !== profileEpoch) return [];
-            if ((positiveCount && personal < .12) || (!positiveCount && personal < -.1)) continue;
+            const personal = near ? strength(await closestAsync(vector, model), thresholds.positive) : await affinityAsync(vector);
+            if (isStale()) return [];
+            if ((hasLikes && personal < .12) || (!hasLikes && personal < -.1)) continue;
             const coverage = Math.log1p(support[type].get(modelId) || 1);
             candidates.push({ id, label: type === 'tag' ? item : item.name,
                 context: type === 'place' ? item.address : type === 'event' ? item.location : '',
-                emoji: item.emoji, vector, score: positiveCount ? personal : coverage * .025 });
+                emoji: item.emoji, vector, score: hasLikes ? personal : coverage * .025 });
         }
         candidates.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
         const pool = candidates.slice(0, 120), chosen = [];
         while (chosen.length < limit && pool.length) {
             let best = 0, bestScore = -Infinity;
             for (const [index, candidate] of pool.entries()) {
-                let redundancy = 0;
-                for (const old of chosen) redundancy = Math.max(redundancy, await closestAsync(old.vector, candidate.vector));
-                const value = candidate.score - .25 * redundancy;
+                // Only the last one is new since the round before
+                const last = chosen[chosen.length - 1];
+                candidate.redundancy = last ? Math.max(candidate.redundancy, await closestAsync(last.vector, candidate.vector)) : 0;
+                const value = candidate.score - .25 * candidate.redundancy;
                 if (value > bestScore) { best = index; bestScore = value; }
             }
-            if (epoch !== profileEpoch) return [];
+            if (isStale()) return [];
             chosen.push(pool.splice(best, 1)[0]);
         }
-        return chosen.map(({ vector, ...item }) => item);
+        return chosen.map(({ vector, redundancy, ...item }) => item);
     }
 
-    return { load, setPreferences, registerPlaces, score, suggest, ready: () => loaded, revision: () => version };
+    return { load, setPreferences, registerPlaces, score, about, suggest, ready: () => loaded, revision: () => version };
 })();

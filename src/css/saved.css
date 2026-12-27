@@ -1,0 +1,211 @@
+/*
+ * ============================================================================
+ * What Is Kept
+ * ============================================================================
+ *
+ * - The star that saves an event, beside every row and in the cards, and the button that
+ *   follows a place, beside its name (js/ui/preferenceUI.js)
+ * - The way out of the saved events, and what is put away meanwhile (js/ui/savedView.js). The
+ *   button with the number of what is saved is in own-row.css
+ * - What its list has besides the rows of the event list (event-list.css)
+ */
+
+/* === Stars === */
+/* In a line of text they are as large as its letters */
+.save-toggle {
+    display: inline-grid;
+    place-items: center;
+    width: 1em;
+    height: 1em;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: none;
+    color: color-mix(in srgb, var(--secondary-text) 80%, transparent);
+    font: inherit;
+    letter-spacing: 0;
+    line-height: 1;
+    vertical-align: -.1em;
+    cursor: pointer;
+}
+
+.save-toggle svg {
+    width: 1em;
+    height: 1em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linejoin: round;
+}
+
+.save-toggle[aria-pressed="true"] {
+    color: var(--summary-open);
+}
+
+.save-toggle[aria-pressed="true"] svg {
+    fill: currentColor;
+}
+
+@media (hover: hover) {
+    .save-toggle:hover {
+        color: var(--summary-open);
+    }
+}
+
+.save-toggle:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
+/* Beside a row, as high as the row, for the finger */
+:is(.list-row-item, .event-row-item) > .save-toggle {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 64px;
+    font-size: 19px;
+}
+
+.event-row-item > .save-toggle {
+    right: -8px;
+    height: 100%;
+}
+
+:is(.list-row-item, .event-row-item) > .save-toggle:focus-visible {
+    outline-offset: -4px;
+}
+
+/* === Follow === */
+/* A pill after the name of a place, which goes to the next line as a whole */
+.follow-toggle {
+    display: inline-block;
+    margin: 0 0 0 3px;
+    padding: 3px 8px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+    color: var(--primary-text);
+    font: 620 14.5px/1.2 var(--font-display);
+    letter-spacing: -.02em;
+    white-space: nowrap;
+    vertical-align: 1.5px;
+    cursor: pointer;
+}
+
+/* As the button of My places in the row */
+.follow-toggle[aria-pressed="true"] {
+    background: var(--my-places, var(--paper-other));
+    color: var(--ink);
+}
+
+@media (hover: hover) {
+    .follow-toggle:hover {
+        background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
+    }
+
+    .follow-toggle[aria-pressed="true"]:hover {
+        background: color-mix(in oklab, var(--my-places, var(--paper-other)), white 20%);
+    }
+}
+
+.follow-toggle:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 1px;
+}
+
+/* === The Way Out === */
+/* Where the filters are otherwise */
+#saved-close {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    height: var(--bar-height);
+    padding: 4px 9px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--paper-participatory);
+    color: var(--ink);
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 620;
+    letter-spacing: -.03em;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.saved-active #saved-close {
+    display: inline-flex;
+}
+
+@media (hover: hover) {
+    #saved-close:hover {
+        background: color-mix(in oklab, var(--paper-participatory), white 32%);
+    }
+}
+
+#saved-close:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
+.saved-active :is(#filter-container .filter-group, .selector-controls, .filters-button, #structured-search, #share-view-btn) {
+    display: none !important;
+}
+
+/* === Its List === */
+.saved-note {
+    margin: 0;
+    padding: 6px;
+    color: var(--secondary-text);
+    font-size: 15px;
+    line-height: 1.35;
+}
+
+/* Kept apart from what can still be attended */
+.saved-over {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding: 2px 6px 4px;
+    list-style: none;
+    color: var(--secondary-text);
+    font-size: 14.5px;
+    line-height: 1.25;
+}
+
+.saved-over b {
+    display: block;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.saved-footer {
+    padding: 16px 4px 0;
+}
+
+/* === Phones === */
+@media (max-width: 768px) {
+    #saved-close {
+        justify-content: center;
+        width: var(--bar-height);
+        padding: 0;
+        pointer-events: auto;
+    }
+
+    #saved-close > :is(svg:first-child, span) {
+        display: none;
+    }
+
+    #saved-close svg {
+        width: 22px;
+        height: 22px;
+    }
+
+    :is(.list-row-item, .event-row-item) > .save-toggle {
+        width: 44px;
+        font-size: 20px;
+    }
+}

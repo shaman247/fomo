@@ -1,12 +1,12 @@
 /**
- * Favorites as a calendar that calendar apps follow: the panel under the lists in the
- * Favorites dialog.
+ * The saved events as a calendar that calendar apps follow: the panel below their list
+ * (SavedView puts it there).
  *
- * Off until someone turns it on. Then the ids of saved events and places go to
+ * Off until someone turns it on. Then the ids of those events and of the places one follows go to
  * api/calendar.php, which answers with a token for the calendar's address and a key for
- * changing it. Both stay in this browser. Every later change to Favorites is sent too.
+ * changing it. Both stay in this browser. Every later change is sent too.
  */
-const FavoritesCalendar = (() => {
+const SavedCalendar = (() => {
     const STORE = 'fomoCalendar', SEND_DELAY_MS = 1500, REFRESH_MS = 60 * 60 * 1000;
     const PLACE_DAYS = 30; // as in pages/calendar_store.php
     const ALERTS = [['', 'Never'], ['30', '30 minutes before'], ['60', '1 hour before'], ['180', '3 hours before'], ['1440', '1 day before']];
@@ -23,10 +23,10 @@ const FavoritesCalendar = (() => {
 
     // ---- What is sent ----
 
-    function favorites() {
-        const ids = (type, pattern) => DiscoveryRanking.entries().filter(e => e.type === type && e.stance === 1)
-            .map(e => Number(pattern.exec(e.id)?.[1])).filter(Boolean).sort((a, b) => a - b);
-        return { events: ids('event', /^(\d+)$/), places: ids('place', /^id:(\d+)$/) };
+    function kept() {
+        const inOrder = ids => ids.filter(Boolean).sort((a, b) => a - b);
+        return { events: inOrder(DiscoveryRanking.entries().filter(e => e.type === 'event' && e.stance === 1).map(e => Number(/^\d+$/.exec(e.id)))),
+            places: inOrder(Interests.followed()) };
     }
 
     async function post(body) {
@@ -36,7 +36,7 @@ const FavoritesCalendar = (() => {
     }
 
     /**
-     * Sends Favorites when they differ from what the calendar holds, one request at a time.
+     * Sends what is kept when it differs from what the calendar holds, one request at a time.
      * @param {Object} [settings] - {withPlaces, alert}; makes the calendar if there is none
      * @param {boolean} [isRefresh] - Send the same again: its number of dates changes with the days
      */
@@ -45,7 +45,7 @@ const FavoritesCalendar = (() => {
             const current = read();
             if (!current && !settings) return;
             const { withPlaces = false, alert = null } = { ...current, ...settings };
-            const wanted = { ...favorites(), withPlaces, alert }, sent = JSON.stringify(wanted);
+            const wanted = { ...kept(), withPlaces, alert }, sent = JSON.stringify(wanted);
             if (!isRefresh && current?.sent === sent) return;
             const { token, key, dates, total, atPlaces } = await post({ action: 'save', token: current?.token, key: current?.key, ...wanted });
             write({ token, key, withPlaces, alert, sent, dates, total, atPlaces, places: wanted.places.length, sentAt: Date.now() });
@@ -76,12 +76,12 @@ const FavoritesCalendar = (() => {
     }
 
     function draw() {
-        const current = read(), { events, places } = favorites();
-        panel.hidden = !current && !events.length && !places.length; // nothing to put in a calendar yet
+        const current = read(), { events } = kept();
+        panel.hidden = !current && !events.length; // nothing to put in a calendar yet
         const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : null;
         const icon = el('span', { textContent: '📅' });
         icon.setAttribute('aria-hidden', 'true');
-        const summary = el('summary', { key: 'summary' }, icon, current ? 'Your calendar follows your favorites' : 'Put your favorites in your calendar');
+        const summary = el('summary', { key: 'summary' }, icon, current ? 'Your calendar follows your saved events' : 'Put your saved events in your calendar');
         const body = el('div', { className: 'calendar-feed-body' });
         if (panel.open) body.append(...(current ? controls(current) : introduction()));
         panel.replaceChildren(summary, body);
@@ -96,7 +96,7 @@ const FavoritesCalendar = (() => {
     function introduction() {
         return [
             el('p', { textContent: 'Your calendar app can follow your saved events. When you save or remove one, or its time changes, your calendar catches up by itself, usually within a day.' }),
-            small('This keeps a list of your saved events and places on our server, without your name. Anyone who has the calendar’s link can see what is in it.'),
+            small('This keeps a list of your saved events and the places you follow on our server, without your name. Anyone who has the calendar’s link can see what is in it.'),
             row(button('on', 'Make my calendar', () => change({})))
         ];
     }
@@ -118,8 +118,8 @@ const FavoritesCalendar = (() => {
         return [
             el('p', { textContent: held }),
             row(...openers, button('copy', 'Copy link', () => copy(`${location.protocol}//${address}`))),
-            el('label', { className: 'calendar-feed-check' }, places, el('span', {}, 'Also everything at my saved places',
-                el('small', { textContent: current.places ? `${plural(current.atPlaces, 'more date')} at ${plural(current.places, 'place')} in the next ${PLACE_DAYS} days` : 'You have no saved places yet' }))),
+            el('label', { className: 'calendar-feed-check' }, places, el('span', {}, 'Also everything at places I follow',
+                el('small', { textContent: current.places ? `${plural(current.atPlaces, 'more date')} at ${plural(current.places, 'place')} in the next ${PLACE_DAYS} days` : 'You follow no places yet' }))),
             el('label', { className: 'calendar-feed-alert' }, el('span', { textContent: 'Remind me' }), alert),
             small('Some calendar apps, such as Google Calendar, leave these reminders out and use the ones you set there.'),
             row(button('off', 'Turn off', turnOff))
@@ -147,10 +147,9 @@ const FavoritesCalendar = (() => {
         draw();
     }
 
-    /** Call after PreferenceUI.init(), which makes the dialog. */
+    /** @returns {HTMLElement[]} the panel and what it says after a change; none where nothing can be kept */
     function init() {
-        const dialog = document.getElementById('interests-dialog');
-        if (!dialog || !DiscoveryRanking.canPersist()) return;
+        if (!DiscoveryRanking.canPersist()) return [];
         panel = el('details', { id: 'calendar-feed' });
         status = el('p', { id: 'calendar-feed-status', hidden: true });
         status.setAttribute('role', 'status');
@@ -158,12 +157,11 @@ const FavoritesCalendar = (() => {
             draw();
             if (panel.open && Date.now() - (read()?.sentAt || Infinity) > REFRESH_MS) send(null, true).then(draw, () => {});
         });
-        dialog.querySelector('#interests-entries').after(panel, status);
-        dialog.addEventListener('close', () => say(''));
-        document.addEventListener('fomo:preferences-changed', () => { draw(); sendSoon(); });
+        for (const type of ['fomo:preferences-changed', 'fomo:interests-changed']) document.addEventListener(type, () => { draw(); sendSoon(); });
         draw();
         sendSoon(); // what an earlier visit could not send
+        return [panel, status];
     }
 
-    return { init };
+    return { init, isOn: () => Boolean(read()) };
 })();

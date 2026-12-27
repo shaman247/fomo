@@ -27,7 +27,7 @@ async function fixture({ corrupt = false, cached = {}, hierarchy = { tags: [] } 
         document: { getElementById: id => elements.find(e => e.id === id), createElement: () => element(), dispatchEvent() {}, documentElement: { classList: { toggle() {} } } },
         FilterPanelUI: { getTagStates: () => ({}) }, FormatSelector: { selection: () => null }, NeighborhoodSelector: { selection: () => null },
         URLParams: { formatDate: String }, DiscoveryRanking: { score: () => 0, revision: () => 1 },
-        TimeSelector: { selection: () => null }, FomoWebMCP: { register: async () => {} }, HistoryManager: { push: () => { pushes++; } }, ToastNotifier: { showToast() {} },
+        Interests: { selection: () => null }, TimeSelector: { selection: () => null }, FomoWebMCP: { register: async () => {} }, HistoryManager: { push: () => { pushes++; } }, ToastNotifier: { showToast() {} },
         DataCache: { schemaVersion: 4, get: async url => {
             const value = cached[url.replace('data/', '')];
             return value ? { url, bytes: new TextEncoder().encode(JSON.stringify(value === true ? bodies[url.replace('data/', '')] : value)) } : null;

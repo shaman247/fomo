@@ -77,6 +77,7 @@ const MapManager = (() => {
     const SHAPE_MARGIN = 5;  // around the tile in its image, for its smooth edge
     const NAME_AT = 18;      // where a name begins, from the middle of the emoji
     const PILL_END = 10;     // from the end of the name to the end of the pill
+    const SAVED = '-saved', SAVED_STAR = 13;  // saved events: ends the id of their picture; the size of its star
     const PILL_COLORS = {
         dark: { fill: '#3b3c42', text: '#ececec' },
         light: { fill: '#ffffff', text: '#141310' }
@@ -292,6 +293,9 @@ const MapManager = (() => {
         if (headline && !headline.classList.contains('initially-hidden')) {
             const r = headline.getBoundingClientRect();
             cover.push({ left: r.left, right: r.right + 16, top: r.top - 18, bottom: r.bottom + 18 });
+            // On desktop the row beside the number of events can be longer than the headline
+            const row = document.getElementById('own-row')?.getBoundingClientRect();
+            if (row?.width) cover.push({ left: row.left, right: row.right + 8, top: row.top - 8, bottom: row.bottom + 8 });
         }
         const bounds = map.getBounds();
         const candidates = state.rankedPlaces.filter(c => {
@@ -308,7 +312,8 @@ const MapManager = (() => {
         // The overlay draws a hovered dot's icon without promoting it, so moving
         // over dots neither takes icons off the map nor re-places labels.
         const pinned = [active, hovered === state.dotKey ? null : hovered].filter(Boolean);
-        const limit = Utils.isMobileLayout() ? 10 : 20;
+        // All of the saved events, which are few
+        const limit = SavedView.isOpen() ? Infinity : Utils.isMobileLayout() ? 10 : 20;
         const chosen = DiscoveryRanking.topPlaces(candidates, limit, pinned);
         state.promotedPlaces = chosen;
         const previousIcons = state.promotedIconIds;
@@ -464,9 +469,24 @@ const MapManager = (() => {
 
     function _eventIcon(event) {
         const descriptor = IconManager.resolve(event);
-        const iconImageId = `icon-${descriptor.id}-${descriptor.revision}`;
+        const iconImageId = `icon-${descriptor.id}-${descriptor.revision}${PreferenceUI.isSaved(event) ? SAVED : ''}`;
         state.iconDescriptors.set(iconImageId, descriptor);
         return { iconImageId, color: IconManager.getColor(event), formatCategory: FormatColors.categoryFor(event) };
+    }
+
+    /** A copy of a sprite with the star of a saved event in its upper left corner. */
+    function _withStar(sprite, dpr) {
+        const canvas = document.createElement('canvas');
+        canvas.width = sprite.width; canvas.height = sprite.height;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.putImageData(sprite, 0, 0);
+        const scale = SAVED_STAR * dpr / 24, star = new Path2D(PreferenceUI.STAR_PATH);
+        ctx.scale(scale, scale);
+        // Ink around it, so that it can be told from any picture, on any ground
+        Object.assign(ctx, { lineJoin: 'round', lineWidth: 6, strokeStyle: '#141310', fillStyle: '#f1c160' });
+        ctx.stroke(star);
+        ctx.fill(star);
+        return ctx.getImageData(0, 0, sprite.width, sprite.height);
     }
 
     function _addIconImage(imageId) {
@@ -482,8 +502,9 @@ const MapManager = (() => {
         if (!map.hasImage(imageId)) map.addImage(imageId,
             { width: size, height: size, data: new Uint8Array(size * size * 4) }, { pixelRatio });
         state.pendingIcons.add(imageId);
-        IconManager.prepare(descriptor, theme, true).then(result => {
+        IconManager.prepare(descriptor, theme, true).then(drawn => {
             if (state.iconEpoch !== epoch) return;
+            const result = imageId.endsWith(SAVED) ? { ...drawn, pixels: _withStar(drawn.pixels, drawn.pixelRatio) } : drawn;
             // The style went away mid-decode: leave the icon unloaded so the
             // next promotion decodes it again.
             if (!_styleReady(map)) { state.pendingIcons.delete(imageId); return; }

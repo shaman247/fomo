@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { closedSaved, noInterests } = require('./helpers/uiHarness.cjs');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
@@ -18,7 +19,7 @@ function harness({ days = ['2026-09-11', '2026-09-12'], remainderChunks = ['rema
         URLParams: { formatDate: date => date.toISOString().slice(0, 10) },
         FomoQueries: { invalidate() {} },
         DataCache: { hasKeys: async () => new Set() },
-        DiscoveryRanking: { migratePlaces() {}, migrateTagAliases() {} },
+        DiscoveryRanking: { migratePlaces() {}, migrateTagAliases() {} }, SavedView: closedSaved(), Interests: noInterests(),
         IconManager: { setTagIcons() {} }, TagColorManager: { init() {} }, SimilarityModel: { registerPlaces() {} },
         FilterPanelUI: { refreshAvailableTags() { panelRefreshes++; }, setTagState() {} },
         Sheet: { isBrowseVisible: () => false, setListLabel: text => labels.push(text) }, Headline: { update: text => headlines.push(text) },
@@ -383,18 +384,18 @@ test('the list button counts the map, or says the events are elsewhere', () => {
 
 test('the dates, the time of day and the Clear button work together', () => {
     const { app, context } = harness();
-    const passed = [], clear = { hidden: true };
+    const passed = [], clear = { hidden: true }, save = { hidden: true };
     let active = true, hasHours = true;
-    context.document.getElementById = id => id === 'clear-filters-btn' ? clear : null;
+    context.document.getElementById = id => ({ 'clear-filters-btn': clear, 'save-filters-btn': save })[id] || null;
     context.requestAnimationFrame = () => {};
     Object.assign(context, {
-        PopupContentBuilder: { syncFormatChips() {} },
+        OwnRow: { canSave: () => true }, PopupContentBuilder: { syncFormatChips() {} },
         FilterManager: { filterEventsByDateRange: (...args) => { passed.push(args); return []; } },
         TimeSelector: { matches: () => true, hasHours: () => hasHours, runsPastMidnight: () => false, showsOver: () => true }, FormatSelector: { matches: () => true }, NeighborhoodSelector: { matches: () => true }
     });
     context.DataManager.groupEventsByLatLngInDateRange = () => {};
     context.FomoQueries.currentViewEvents = () => null;
-    context.FilterPanelUI.hasActiveFilters = () => active;
+    context.FilterPanelUI.hasBarFilters = () => active;
     app.updateFilteredEventList();
     assert.equal(passed[0][2], context.TimeSelector);
     assert.equal(passed[0][3], true, 'any time: with what is over');
@@ -402,7 +403,10 @@ test('the dates, the time of day and the Clear button work together', () => {
     app.updateFilteredEventList();
     assert.equal(passed[1][2], null, 'no hours chosen: whole days');
     app._requestFilterUpdate(true);
-    assert.equal(clear.hidden, false);
+    assert.deepEqual([clear.hidden, save.hidden], [false, false]);
+    context.OwnRow.canSave = () => false;
+    app._requestFilterUpdate(true);
+    assert.deepEqual([clear.hidden, save.hidden], [false, true], 'not all can be saved');
     active = false;
     app._requestFilterUpdate(true);
     assert.equal(clear.hidden, true);
@@ -439,7 +443,7 @@ test('the yielding first render runs the same steps in the same order, scoring m
             URLParams: { formatDate: date => date.toISOString().slice(0, 10) },
             TagSelector: counter('tag'), VenueSelector: counter('venue'),
             FormatSelector: counter('format'), NeighborhoodSelector: counter('area'),
-            FomoQueries: { currentViewEvents: () => null },
+            FomoQueries: { currentViewEvents: () => null }, SavedView: closedSaved(), Interests: noInterests(),
             FilterManager: {
                 filterEventsByTags: (_, list) => { log.push('filter'); return list; },
                 groupEventsByLocation: list => { log.push('group'); return Object.fromEntries(list.map(e => [e.locationKey, [e]])); }
@@ -465,11 +469,10 @@ test('the yielding first render runs the same steps in the same order, scoring m
         return { log, yields, matching: app.state.currentlyMatchingEvents };
     };
     const sync = await run(false), split = await run(true);
-    // Tags and Venues counts each filter by the other selector first.
-    const steps = ['filter', 'filter', 'tag.counts', 'filter', 'venue.counts', 'format.counts', 'area.counts',
+    const steps = ['filter', 'filter', 'tag.counts', 'venue.counts', 'format.counts', 'area.counts',
         'group', 'visible', 'markers', 'panel'];
     assert.deepEqual(sync.log, steps);
-    assert.deepEqual(split.log, [...steps.slice(0, 9), 'score1:A', 'score2:B', ...steps.slice(9)]);
+    assert.deepEqual(split.log, [...steps.slice(0, 8), 'score1:A', 'score2:B', ...steps.slice(8)]);
     assert.equal(sync.yields, 0);
     assert.equal(split.yields, 3);
     assert.equal(split.matching.length, 2);

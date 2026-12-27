@@ -21,13 +21,11 @@ offline-trained affinity term and suggested interest chips; see
 [the model documentation](../../pipeline/similarity.md). Exact preferences remain
 stronger than inferred similarity. There is no inferred geographic or transit model.
 
-`PreferenceUI` (shown as ⭐ Favorites) supports all four types, and term editing. Finder
-results must clear immediately on new input and prioritize exact names; otherwise
-an old suggestion can be selected during the debounce. Stored place identity is
-normalized name plus address because exports currently lack stable venue IDs.
-Coordinate perturbation must not change it; venue renames/address edits remain
-a migration limitation. A profile can hold 200 entries; it stays local to this
-browser and city deployment.
+Its store (`fomo.interests.v1:<domain>`) holds what is saved (events with
+stance 1) and what is of no interest (any type with stance -1), at most 200 entries. What
+is *liked* beyond that comes from the interests: `Interests` hands the tags, words and
+places of all of them to `setLikes`, and they are not stored twice. A dislike goes before such a
+like. See "Saved events, followed places and interests" in [ui/CLAUDE.md](ui/CLAUDE.md).
 
 `MapManager` promotes the best eligible event at each place, then selects 20
 places on desktop or 10 on mobile. Other places use translucent, single-color
@@ -50,19 +48,9 @@ sheet/filter overlays when choosing candidates, not the backing canvas bounds.
 Recompute after map movement; restore both filters and dot styles after a theme
 swap. Preference revision belongs in popup/label cache signatures.
 
-Popup location/event titles have inline ☆/★ buttons (inactive section-header gray / `--summary-open`) at the title's
-inherited font size, toggling Favorite on/off.
-An existing negative preference becomes positive on star activation; unfavoriting
-returns it to neutral. Not interested can only be set in the Favorites pane.
-Stars sync with pane changes and expose keyboard-accessible pressed states.
-
-`PreferenceUI` keeps the dialog dimensions fixed within the viewport; `#interests-entries` is its one scroll
-area and finder results overlay it. Saved events (by next date that is not over) and places are rows that open
-on the map, worded by `EventTimes.words` like the list; saved tags and searches are `tag-button` chips. Events that are over or missing from the export
-follow in one group with Clear and Undo, then Not interested. Nothing is called over or gone because it is
-missing while `DataLoader.missingParts()` says events are still to come. A star cleared in the dialog is removed
-from the profile at once, but its row stays until the dialog closes. Click a chip for move/remove (and
-saved-search editing), or drag it between sections with a mouse; touch and keyboard use the chip editor.
+The star buttons are `PreferenceUI`'s, on cards, in the list and beside venues. A star turns
+"not interested" into saved; clearing it returns to neutral. All stars of an event or place
+change together and say whether they are pressed.
 
 Run `npm run test:discovery` for the scoring, persistence and selection tests.
 Browser verification notes: `.scratch/discovery-implementation/report.md`.

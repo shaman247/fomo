@@ -1,6 +1,6 @@
 <?php
 /**
- * Where the calendars of Favorites are kept: one small file each in <parent of DOCUMENT_ROOT>/calendars
+ * Where the calendars of saved events are kept: one small file each in <parent of DOCUMENT_ROOT>/calendars
  * (FOMO_CALENDAR_DIR overrides). A file holds ids of events and places and two settings, nothing about
  * the person. It is named by a hash of the token in the feed's address, and changing it takes a second
  * key that only the browser that made it has, so the address can be shared without that right.
@@ -10,9 +10,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/lib.php';
 require_once __DIR__ . '/../api/beacon_lib.php';
 
-const MOST_SAVED = 200;                 // favorites per kind; the app keeps 200 in all
+const MOST_SAVED = 200;                 // events, and places; the app keeps 200 of each
 const ALERTS = [30, 60, 180, 1440];     // minutes before an event
-const PLACE_DAYS = 30;                  // how far ahead everything at a saved place is listed
+const PLACE_DAYS = 30;                  // how far ahead everything at a followed place is listed
 const MOST_DATES = 1000;                // in one calendar, the next ones
 const UNUSED_DAYS = 180;                // a calendar nobody fetched or changed for so long is deleted
 
@@ -72,7 +72,7 @@ function delete_unused_calendars(): void
 
 /**
  * The dates in a calendar: ['dates' => [[start, event, occurrence], ...] in order, 'total', and
- * 'atPlaces': how many come only from saved places, counted whether they are in it or not].
+ * 'atPlaces': how many come only from followed places, counted whether they are in it or not].
  */
 function calendar_dates(array $calendar): array
 {

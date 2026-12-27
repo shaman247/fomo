@@ -118,6 +118,6 @@ Many tags at once, and a check of all of them (2026-12-26):
 
 The seed preserves existing non-null choices and only fills empty fields; do not schedule it as recurring maintenance, since intentionally cleared fields are empty too. Ordinary pipeline exports never reseed. Manual `--tag` edits can replace or clear a choice. All database writes and local exports take the shared lock. Nothing is uploaded by these commands.
 
-The shared chip renderer covers filter/search chips, popup tag labels, and tag Favorites. Event/place Favorites labels opt out of tag lookup. Selected tag colors use the custom artwork, while forbidden states and palette-driven themes retain their styling. Existing cached exports without `icon_ids` continue to show emoji.
+The shared chip renderer covers filter/search chips, popup tag labels, and the topics in an interest. Selected tag colors use the custom artwork, while forbidden states and palette-driven themes retain their styling. Existing cached exports without `icon_ids` continue to show emoji.
 
 Tag checks: `./venv/bin/python -m unittest discover -s pipeline/tests -p test_tag_icon_assignments.py` and `node --test src/js/tests/iconManager.test.cjs src/js/tests/tagIconColors.test.cjs`. Browser checks verified MTG, Dungeons and Dragons, Bingo, selected chips, popup tags, forbidden styling, and theme refresh. The seed dry run reports zero remaining changes.

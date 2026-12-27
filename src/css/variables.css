@@ -45,8 +45,10 @@
     --secondary-text: #bfbfbf;    /* Body text, labels, less important */
 
     /* Accent colors - for interactive elements and highlights */
-    --accent-color: #74b3a5;      /* Primary accent (teal green) */
-    --accent-hover: #bcf4e8;      /* Hover state for accent elements */
+    /* The teal of what can be pressed: a paper like those below, with dark ink on it, in both themes.
+       As far from the green one as from the blue one. */
+    --accent-color: #44dcc4;
+    --accent-hover: #b0f7e9;      /* Hover state for accent text */
     /* The accent as text, small icons and focus rings on the backgrounds above. Same color
        here; the light theme needs a darker one to be readable. */
     --accent-text: var(--accent-color);
@@ -75,6 +77,12 @@
     --paper-browsable: #69cee6;
     --paper-gathering: #a1aff4;
     --paper-other: #c0b29c;
+    /* More of them, to choose from for an interest (js/ui/interestLook.js) */
+    --paper-orange: #fba35e;
+    --paper-lime: #bada63;
+    --paper-teal: var(--accent-color);
+    --paper-purple: #cc9eed;
+    --paper-silver: #b2b8bf;
     --ink: #141310;
     /* What is on is printed the other way round: its paper as lettering on this, not white on black */
     --ink-block: #26241f;
@@ -150,10 +158,8 @@
     --map-bg: #c8c8c8;               /* Neutral gray */
 
     /* Adjusted accent colors for light background */
-    --accent-color: #70a892;         /* Darker teal green */
-    --accent-hover: #47ad8b;         /* Even darker on hover */
-    --accent-text: #256a5b;          /* 5.1:1 on --secondary-bg, 5.6:1 on --primary-bg */
-    --accent-text-hover: #1a4d42;
+    --accent-text: #006557;          /* 5.6:1 on --secondary-bg, 6.1:1 on --primary-bg */
+    --accent-text-hover: #00433b;
     --secondary-accent-color: #d76fd1;  /* Darker pink */
     --secondary-accent-hover: #ca57d7;  /* Even darker on hover */
     --live-text: #7f4100;          /* 4.9:1 on --tertiary-bg, a hovered row */

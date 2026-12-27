@@ -54,6 +54,8 @@ const URLParams = (() => {
      * - tags, required, excluded: comma-separated tag names, one list per tag
      *   state. Pass the result to resolveTags once data has loaded.
      * - event: id of an event whose popup opens once it is loaded
+     * - interest: an interest with all that is in it, see Interests.toLinkValue. There
+     *   can be several
      */
     function parse() {
         const urlParams = new URLSearchParams(window.location.search);
@@ -85,6 +87,9 @@ const URLParams = (() => {
         if (urlParams.has('formats')) {
             params.formats = (urlParams.get('formats') || '').slice(0, 2000).split(',').map(t => t.trim()).filter(Boolean);
         }
+
+        const interests = urlParams.getAll('interest').filter(Boolean);
+        if (interests.length) params.interests = interests;
 
         // Parts of the day or 'from-to' hours; TimeSelector drops what it does not know.
         if (urlParams.has('time')) {
@@ -300,6 +305,7 @@ const URLParams = (() => {
      * @param {Array<string>} [params.tags] - Selected tags
      * @param {Array<string>} [params.requiredTags] - Required tags
      * @param {Array<string>} [params.excludedTags] - Excluded tags
+     * @param {Array<string>} [params.interests] - See Interests.toLinkValue
      * @returns {string} The shareable URL
      */
     function generateShareUrl(params) {
@@ -319,6 +325,7 @@ const URLParams = (() => {
             if (params[key]?.length > 0) urlParams.set(param, params[key].map(encodeTagName).join(','));
         }
 
+        for (const interest of params.interests || []) urlParams.append('interest', interest);
         if (params.time?.length) urlParams.set('time', params.time.join(','));
         if (Array.isArray(params.formats)) urlParams.set('formats', params.formats.join(','));
         if (Array.isArray(params.neighborhoods)) urlParams.set('neighborhoods', JSON.stringify(params.neighborhoods));

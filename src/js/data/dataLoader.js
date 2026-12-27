@@ -298,7 +298,9 @@ const DataLoader = {
         await DataManager.yieldToMain();
 
         Object.assign(state, this._taxonomy(tagConfig, tagHierarchy));
+        Utils.configureTagKinds(state.tagParentsOf);
         DiscoveryRanking.migrateTagAliases(state.tagRedirects);
+        Interests.migrateTags(state.tagRedirects);
         IconManager.setTagIcons(state.tagIconMap, state.tagEmojiMap);
         this._addOrganizers(state, organizers);
         this._organizersLoaded = !!organizers;
@@ -486,6 +488,7 @@ const DataLoader = {
             if (FP && FP.enabled) FP.flush();
         }
         DiscoveryRanking.migratePlaces(this.state.rawLocations);
+        Interests.migratePlaces(this.state.rawLocations);
         const missing = this.missingParts();
         this.callbacks.onStatus(missing ? 'missing' : 'done', 100);
         // Everything fetched this session is now in the DataCache; verify coverage
@@ -806,8 +809,11 @@ const DataLoader = {
 
         // Organizer pseudo-tag display names live in a Utils-level registry.
         Utils.registerOrganizers(s.organizersById);
+        Utils.configureTagKinds(s.tagParentsOf);
         DiscoveryRanking.migrateTagAliases(s.tagRedirects);
+        Interests.migrateTags(s.tagRedirects);
         DiscoveryRanking.migratePlaces(s.rawLocations);
+        Interests.migratePlaces(s.rawLocations);
         this.callbacks.onReplaced();
     },
 

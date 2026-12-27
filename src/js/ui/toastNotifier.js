@@ -9,6 +9,7 @@
  * - Configurable display duration
  * - Automatic dismissal
  * - Single toast instance (new toasts replace old ones)
+ * - Optionally a button for what can be done about it
  *
  * @module ToastNotifier
  */
@@ -37,8 +38,9 @@ const ToastNotifier = (() => {
      * @param {string} message - The message to display
      * @param {string} type - Type of toast: 'success', 'error', or 'info' (default)
      * @param {number} duration - Duration in ms (default 3000)
+     * @param {{label: string, run: function()}} [action] - A button in the message
      */
-    function showToast(message, type = 'info', duration = 3000) {
+    function showToast(message, type = 'info', duration = 3000, action = null) {
         const toast = state.toastElement || document.getElementById('toast-notification');
         if (!toast) return;
 
@@ -54,6 +56,13 @@ const ToastNotifier = (() => {
 
         // Set message and type
         toast.textContent = message;
+        if (action) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = action.label;
+            button.addEventListener('click', () => { toast.classList.remove('show'); action.run(); });
+            toast.append(button);
+        }
         toast.className = 'toast-notification';
         if (type === 'success' || type === 'error') {
             toast.classList.add(type);

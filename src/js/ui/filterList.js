@@ -16,7 +16,7 @@ const FilterList = (() => {
     const LEAST_CUT = 12;
     const HALF_ROW = 21;
 
-    let button, list, foot, clearButton, doneButton;
+    let button, list, foot, clearButton, saveButton, doneButton;
     let docked = false, unfolded = '', typingTimer = 0;
     let onToggle = () => {};
     const rows = new Map();   // kind -> { item, row, value, body }
@@ -61,10 +61,12 @@ const FilterList = (() => {
             document.getElementById('clear-filters-btn').click();
             doneButton.focus({ preventScroll: true }); // this one goes
         });
+        saveButton = create('button', 'filter-list-save', 'Save');
+        saveButton.addEventListener('click', () => { close(); document.getElementById('save-filters-btn').click(); });
         doneButton = create('button', 'filter-list-done');
         doneButton.addEventListener('click', close);
         foot = create('div', 'filter-list-foot');
-        foot.append(clearButton, doneButton);
+        foot.append(clearButton, saveButton, doneButton);
         list.append(...KINDS.map(createRow), foot);
         list.addEventListener('beforetoggle', event => {
             if (event.target !== list) return;
@@ -113,9 +115,10 @@ const FilterList = (() => {
         if (last) list.style.setProperty('--filter-list-spare', `${Math.round(last.seen - last.height + HALF_ROW)}px`);
     }
 
-    /** Right below the top bar. */
+    /** Right below the headline, over the row of what is one's own: a calendar needs the room. */
     function place() {
-        list.style.setProperty('--filter-list-top', `${document.getElementById('filter-panel').getBoundingClientRect().bottom + 5}px`);
+        const bottom = Math.max(...['filter-container', 'headline'].map(id => document.getElementById(id).getBoundingClientRect().bottom));
+        list.style.setProperty('--filter-list-top', `${bottom + 5}px`);
     }
 
     /** Moves the menus into their rows, or back to where they are on desktop. */
@@ -188,6 +191,9 @@ const FilterList = (() => {
         button.querySelector('.filters-button-count').textContent = count || '';
         button.setAttribute('aria-label', count ? `Filters, ${count} on` : 'Filters');
         clearButton.hidden = document.getElementById('clear-filters-btn').hidden;
+        const save = document.getElementById('save-filters-btn');
+        saveButton.hidden = save.hidden;
+        saveButton.setAttribute('aria-label', save.getAttribute('aria-label'));
         doneButton.textContent = /^\d/.test(countText) ? `Show ${countText}` : 'Show the map';
         if (PopoverSupport.isOpen(list)) place(); // the headline above may have another line
     }

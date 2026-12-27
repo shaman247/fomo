@@ -47,6 +47,8 @@ const MarkerController = (() => {
         parts.push(`formats:${typeof FormatSelector !== 'undefined' ? JSON.stringify(FormatSelector.selection()) : 'all'}`);
         parts.push(`times:${typeof TimeSelector !== 'undefined' ? JSON.stringify(TimeSelector.selection()) : 'all'}`);
         parts.push(`neighborhoods:${typeof NeighborhoodSelector !== 'undefined' ? JSON.stringify(NeighborhoodSelector.selection()) : 'all'}`);
+        parts.push(`saved:${SavedView.isOpen()}`);
+        parts.push(`interests:${Interests.revision()}`);
         return `${startMs}-${endMs}|${forceId}|${DiscoveryRanking.revision()}|${parts.join(',')}`;
     }
 
@@ -123,7 +125,10 @@ const MarkerController = (() => {
         let eventsToDisplay = eventsByKey[locationKey] || eventsByKey[popupKey] || [];
         const forceDisplayEventId = state.eventProvider.getForceDisplayEventId();
         const openedForId = forceDisplayEventId || state._openedForEventId;
-        if (openedForId) {
+        // Opened from a saved place: the card is the venue's, whatever is saved there
+        const isForVenue = String(openedForId).startsWith('place:');
+        if (isForVenue) eventsToDisplay = [];
+        else if (openedForId) {
             const isForcedEventPresent = eventsToDisplay.some(e => e.id === openedForId);
             if (!isForcedEventPresent) {
                 const forcedEvent = state.appState.eventsById[openedForId];
@@ -153,7 +158,8 @@ const MarkerController = (() => {
             others: {
                 events: state.appState.allEvents.filter(event => event.locationKey === locationKey && !shown.has(event.id) && event.occurrences?.length),
                 isShown: state._showsOtherEvents,
-                isFiltered: FormatSelector.selection() !== null || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours(),
+                isSavedView: SavedView.isOpen(),
+                isFiltered: Interests.selection() !== null || FormatSelector.selection() !== null || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours(),
                 onShow: () => { state._showsOtherEvents = true; }
             }
         };
@@ -201,8 +207,8 @@ const MarkerController = (() => {
             forceDisplayEventId || '',
             // The dates it shows change with the time of day too
             eventsToDisplay.map(e => [e.id, ...(e.matching_occurrences || []).map(o => o.start.getTime())].join('@')).join(','),
-            filterFunctions.others.events.length, filterFunctions.others.isFiltered,
-            DiscoveryRanking.revision(),
+            filterFunctions.others.events.length, filterFunctions.others.isFiltered, filterFunctions.others.isSavedView,
+            // Not what is saved: its stars paint themselves, and the rows stay in place under the finger
             relevantTagParts.join('|')
         ].join('§');
     }

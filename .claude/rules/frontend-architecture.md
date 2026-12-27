@@ -53,11 +53,20 @@ core (constants, utils, formatColors, schedule, historyManager, urlParams) → d
 
 Since December 2026 the app looks like a printed poster: flat colors, dark ink on paper, no gradients, shadows or borders where a color does the job. Keep to it when adding something:
 
-- **One paper color for each family of formats** (`FormatColors.PAPERS`, the same as `--paper-<family>` in `variables.css`; a test compares them) and one for each filter. Text on paper is always `--ink`. Color means a format or a choice; everything else is quiet.
+- **One paper color for each family of formats** (`FormatColors.PAPERS`, the same as `--paper-<family>` in `variables.css`; a test compares them) and one for each filter. The teal of buttons (`--accent-color`) is a paper too, the same in both themes; as text it is `--accent-text`, much darker in the light one. An interest can have any of the twelve in `InterestLook.COLORS`. Text on paper is always `--ink`. Color means a format or a choice; everything else is quiet.
 - **Never black on white in the dark theme, nor white on black in the light one.** Menus and dialogs are one solid surface (`--menu-bg`, `--secondary-bg`).
 - **The headline says what the map shows**, and each of its words opens its filter. A new filter needs its words in `HeadlineText`.
+- **One saves an event, and follows a place or a topic**: a star keeps one event; an interest keeps tags, words, formats, areas and places under a name, and favors the events that fit it best instead of asking how its parts go together. The places one follows are such an interest, "My places". One row below the headline switches between everything, the saved events and each interest. There are no "Favorites" any more, and no star on a place. Rules for each are in `src/js/ui/CLAUDE.md`.
+- **The map comes first.** What lies on it has no ground unless it is a filter or a button, phones give it one row at the top and a second one only to who has saved something, and no swipe covers it by accident.
+- Pills are tight: 3–5px above and below the text, 7–8px beside it. No text in a card is below 14.5px.
+- **An animation shows where something came from.** What opens over the page (popup, menu, calendar, dialog, message) comes in the same way, in `--arrive`; the list slides from its edge, the next card from its side, the map travels. What changes in place, and what closes, changes at once. The rule is in `js/ui/motion.js`; use it instead of a new animation.
+- **Filters, search and date answer alike**: a lighter ground while hovered or open, a ring only for who uses Tab (`UIManager.watchPointer`). Menus begin at the left edge of their button, moved in only where the window ends.
+- What is hovered or open on the map has the color of its event, as in the list and on the card.
 - Icons are at full strength. Text that lies over one has an outline in the color of its block.
-- Dates are written in full ("Saturday, Jan 3"), ranges with "to".
+- Dates are written in full ("Saturday, Jan 3"), ranges with "to". What is on says "Now until 6pm" or "Now since 1pm". An address ends before the country (`Utils.formatAddress`, `short_address` on the pages).
+- **An event looks the same wherever it is listed**: the row of `ListView`, also for search results; the saved events and the card use the same words (`EventTimes`). More of a list is behind "Show N more", a quiet button.
+- Every arrow is the one drawn in `layout.css` (`.open-arrow`), every ✕ the same SVG: the app font has neither.
+- Dialogs, messages, event pages, About and Privacy follow all of this too.
 
 ## Data Files (`src/data/`)
 
@@ -85,10 +94,11 @@ Since December 2026 the app looks like a printed poster: flat colors, dark ink o
 - **`/mcp`** (`mcp.php`): the same data as read-only tools for AI assistants, no login, nothing kept. `scripts/bot_report.py` counts who uses it and the pages, from the server's access log.
 - **"Last checked"** is the last crawl that found the event on a site (`page_data.load_facts`), not the last crawl of the site. `free` is true or missing, never false: most sites don't say.
 - `index.html` has a `<noscript>` with links to the lists. Without it, a reader without JavaScript finds no events at all.
+- The pages have the app's look: the name on the paper of its format (`--paper` on `body`), flat pills, the chosen filter in its color (`data-kind` on the `nav`). Times are worded by `hours`, `date_line` and `live_text` in `lib.php`, which `/mcp` and the preview pictures use too.
 - `page.css` imports the app's `variables.css`; `build.js` `buildPages()` puts them together and versions the font.
 - Links in the app shell are relative, so the shell must never be served under `/event/`: offline, `sw.js` redirects those addresses to the root.
 - Run it locally: `php -S localhost:8000 -t dist pipeline/tests/pages_router.php` (applies the rules of `dist/.htaccess`; `?now=2027-03-05T20:30` sets the clock there).
-- `FavoritesCalendar` (`js/ui/favoritesCalendar.js`) sends nothing until the visitor turns it on. Its counts come from the server's answer, because the app's own data may still hold repeated dates.
+- `SavedCalendar` (`js/ui/savedCalendar.js`) sends nothing until the visitor turns it on. Its counts come from the server's answer, because the app's own data may still hold repeated dates.
 
 ## Offline caching
 

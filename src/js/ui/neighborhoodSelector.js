@@ -127,11 +127,14 @@ const NeighborhoodSelector = (() => {
         return geographic.some(name => selected.has(name)
             && !geographic.some(other => other !== name && branches.get(name).has(other)));
     }
+    /** What is selected by the highest names that hold it all: "Brooklyn", not all that is in it. */
+    function highest() {
+        const complete = selected === null ? [] : names.filter(name => groupState(name).checked);
+        return complete.filter(name => !complete.some(parent => parent !== name && branches.get(parent).has(name)));
+    }
     function label() {
         if (selected === null) return 'Everywhere';
-        // Summarize completely selected branches by their highest checked heading.
-        const complete = names.filter(name => groupState(name).checked);
-        const top = complete.filter(name => !complete.some(parent => parent !== name && branches.get(parent).has(name)));
+        const top = highest();
         if (top.length === 1 && branches.get(top[0]).size === selected.size) return top[0];
         const count = top.length || selected.size;
         return `${count} ${count === 1 ? 'Area' : 'Areas'}`;
@@ -176,5 +179,5 @@ const NeighborhoodSelector = (() => {
         }
         return smallest;
     }
-    return { init, configure, updateCounts, smallestArea, areasOf, areaSize, count, setSearch: panel.setSearch, visibleNames, selection, setSelection, fromLegacyTags, matches, groupState, setGroupSelection, label };
+    return { init, configure, updateCounts, smallestArea, areasOf, areaSize, all: () => names, highest, count, setSearch: panel.setSearch, visibleNames, selection, setSelection, fromLegacyTags, matches, groupState, setGroupSelection, label };
 })();

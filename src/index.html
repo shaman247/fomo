@@ -197,7 +197,8 @@
                         </button>
                         <div id="logo-menu" class="logo-menu-hidden">
                             <button type="button" id="settings-btn">⚙️ Settings</button>
-                            <button type="button" data-open-interests>⭐ Favorites</button>
+                            <button type="button" data-open-saved>⭐ Saved events</button>
+                            <button type="button" data-new-interest>💛 New interest</button>
                             <button type="button" id="share-view-btn">🔗 Share this view</button>
                             <button type="button" id="feedback-btn">💬 Send feedback</button>
                             <a href="events">📋 Browse as lists</a>
@@ -205,6 +206,8 @@
                             <p id="data-updated" hidden></p>
                         </div>
                     </div>
+                    <!-- In the filters' place while the saved events are shown -->
+                    <button type="button" id="saved-close" aria-label="Close saved events"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.95 6.2 6.75.9-4.95 4.7 1.25 6.75L12 17.6l-6 3.35 1.25-6.75L2.3 9.5l6.75-.9z"/></svg><span>Saved</span><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
                     <div class="filter-group" id="omni-search-filter">
                         <div class="search-input-container">
                             <input type="text" id="omni-search-input" placeholder="Search {{DOMAIN}}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search places, events, organizers">
@@ -246,6 +249,7 @@
                             <div id="venue-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Venue types"></div>
                         </div>
                         <button type="button" id="clear-filters-btn" aria-label="Clear all filters" hidden>Clear</button>
+                        <button type="button" id="save-filters-btn" aria-label="Save these filters as an interest" title="Save these filters as an interest" hidden>Save</button>
                     </div>
                 </div>
             </div>
@@ -259,6 +263,10 @@
             <h1 class="headline-title"></h1>
             <p class="headline-note">
                 <button type="button" id="list-toggle" class="headline-count" aria-label="Event list" aria-controls="sheet" aria-expanded="false">Events</button>
+                <!-- What is one's own (js/ui/ownRow.js). On phones it is moved into the top bar, below the headline -->
+                <span id="own-row" class="initially-hidden" role="group" aria-label="Show" hidden>
+                <button type="button" id="saved-button" aria-label="Saved events" aria-pressed="false" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.4l2.95 6.2 6.75.9-4.95 4.7 1.25 6.75L12 17.6l-6 3.35 1.25-6.75L2.3 9.5l6.75-.9z"/></svg><span></span></button>
+                </span>
                 <span id="weather" hidden></span>
             </p>
         </header>
@@ -349,6 +357,12 @@
                     </label>
                 </div>
             </div>
+            <div class="setting-group">
+                <span class="setting-group-label">Not interested</span>
+                <div class="setting-options">
+                    <button type="button" class="setting-button" data-open-disliked>Edit</button>
+                </div>
+            </div>
         </div>
     </dialog>
     <link rel="stylesheet" href="css/index.css">
@@ -387,6 +401,7 @@
     <!-- Data -->
     <script src="js/data/similarityModel.js"></script>
     <script src="js/data/discoveryRanking.js"></script>
+    <script src="js/data/interests.js"></script>
     <script src="js/data/filterManager.js"></script>
     <script src="js/data/dataCache.js"></script>
     <script src="js/data/dataManager.js"></script>
@@ -402,7 +417,10 @@
 
     <!-- UI -->
     <script src="js/ui/preferenceUI.js"></script>
-    <script src="js/ui/favoritesCalendar.js"></script>
+    <script src="js/ui/interestLook.js"></script>
+    <script src="js/ui/interestsDialog.js"></script>
+    <script src="js/ui/savedCalendar.js"></script>
+    <script src="js/ui/savedView.js"></script>
     <script src="js/ui/modalManager.js"></script>
     <script src="js/ui/toastNotifier.js"></script>
     <script src="js/ui/shareLink.js"></script>
@@ -418,6 +436,7 @@
     <script src="js/ui/popupContentBuilder.js"></script>
     <script src="js/ui/listView.js"></script>
     <script src="js/ui/formatSelector.js"></script>
+    <script src="js/ui/ownRow.js"></script>
     <script src="js/ui/timeSelector.js"></script>
     <script src="js/ui/neighborhoodSelector.js"></script>
     <script src="js/ui/tagSelector.js"></script>

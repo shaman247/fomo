@@ -297,7 +297,7 @@ test('clearing the filters clears tags, formats, areas and times, whatever their
     press('Clear filters');
     assert.deepEqual({ ...P.getTagStates() }, { Jazz: 'unselected', Rock: 'unselected' });
     assert.deepEqual([app.formats, app.areas, app.times], [null, null, null]);
-    assert.equal(P.hasActiveFilters(), false);
+    assert.equal(P.hasBarFilters(), false);
     assert.deepEqual(log.filter(entry => entry === 'filtered'), ['filtered']);
 });
 
@@ -311,7 +311,7 @@ test('an empty list tells no events, no events here, and not loaded apart', () =
     assert.deepEqual(buttons(), ['Show all dates']);
     app.times = ['now']; // today, when everything is over
     P.render([], '');
-    assert.equal(P.hasActiveFilters(), false, 'nothing to clear');
+    assert.equal(P.hasBarFilters(), false, 'nothing to clear');
     assert.equal(message(), 'No events are left on these dates.');
     assert.deepEqual(buttons(), ['Show events that are over', 'Show all dates']);
     press('Show events that are over');

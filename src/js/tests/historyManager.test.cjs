@@ -6,7 +6,7 @@ const vm = require('node:vm');
 
 function setup({ mobile = false } = {}) {
     const calls = [], entries = [], frames = [];
-    const app = { center: { lat: 40.7, lng: -74 }, zoom: 12, tags: {}, dates: [new Date(2026, 11, 23), new Date(2026, 11, 24)], search: '', location: null, times: null, formats: null, neighborhoods: null };
+    const app = { center: { lat: 40.7, lng: -74 }, zoom: 12, tags: {}, dates: [new Date(2026, 11, 23), new Date(2026, 11, 24)], search: '', location: null, times: null, interests: null, formats: null, neighborhoods: null };
     let onPopState = null;
     const map = {
         getCenter: () => app.center, getZoom: () => app.zoom,
@@ -33,6 +33,7 @@ function setup({ mobile = false } = {}) {
         getTimes: () => app.times, setTimes: value => { app.times = value; },
         getSelectedLocationKey: () => app.location, getSearchTerm: () => app.search,
         performSearch: term => { app.search = term; calls.push(`search ${term}`); app.onSearch?.(); },
+        getInterests: () => app.interests, setInterests: value => { app.interests = value; },
         getFormats: () => app.formats, setFormats: value => { app.formats = value; },
         getNeighborhoods: () => app.neighborhoods, setNeighborhoods: value => { app.neighborhoods = value; },
         updateFilteredEventList: () => calls.push('render dates'), onFilterChange: () => calls.push('render tags')
@@ -58,6 +59,7 @@ test('going back renders once, whatever changed (WEB-12)', () => {
     const steps = {
         tags: [h => { h.app.tags = { Jazz: 'selected' }; }, ['tag visuals', 'render tags']],
         times: [h => { h.app.times = ['evening']; }, ['render dates']],
+        interests: [h => { h.app.interests = ['a']; }, ['render dates']],
         dates: [h => { h.app.dates = [new Date(2027, 0, 1), new Date(2027, 0, 2)]; }, ['render dates']],
         format: [h => { h.app.formats = ['Concert']; }, ['render dates']],
         area: [h => { h.app.neighborhoods = ['North']; }, ['render dates']],

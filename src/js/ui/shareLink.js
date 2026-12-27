@@ -12,9 +12,10 @@ const ShareLink = (() => {
      * @param {Object} data
      * @param {string} data.url - Link to share
      * @param {string} [data.title] - Title the share sheet shows
+     * @param {Function} [data.say] - (text, type, ms) => shows how it went. Dialogs lie over the usual message
      * @returns {Promise<string>} 'shared', 'cancelled', 'copied' or 'failed'
      */
-    async function share({ url, title }) {
+    async function share({ url, title, say = ToastNotifier.showToast }) {
         const data = title ? { url, title } : { url };
         if (typeof navigator.share === 'function' && (typeof navigator.canShare !== 'function' || navigator.canShare(data))) {
             try {
@@ -26,18 +27,18 @@ const ShareLink = (() => {
                 console.warn('Native share failed, copying instead:', err);
             }
         }
-        return copy(url);
+        return copy(url, say);
     }
 
-    async function copy(url) {
+    async function copy(url, say) {
         try {
             await navigator.clipboard.writeText(url);
-            ToastNotifier.showToast('Link copied', 'success', 3000);
+            say('Link copied', 'success', 3000);
             return 'copied';
         } catch (err) {
             console.error('Failed to copy to clipboard:', err);
             // Fallback: show the URL in a toast for manual copying
-            ToastNotifier.showToast('Could not copy the link: ' + url, 'info', 10000);
+            say('Could not copy the link: ' + url, 'info', 10000);
             return 'failed';
         }
     }

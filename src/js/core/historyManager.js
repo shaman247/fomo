@@ -53,6 +53,8 @@ const HistoryManager = (() => {
             selectedLocationKey: cb.getSelectedLocationKey(),
             tags,
             structuredQuery: cb.getQuery?.() ?? null,
+            saved: cb.getSaved?.() ?? false,
+            interests: cb.getInterests?.() ?? null,
             formats: cb.getFormats?.() ?? null,
             neighborhoods: cb.getNeighborhoods?.() ?? null,
             times: cb.getTimes?.() ?? null,
@@ -71,6 +73,8 @@ const HistoryManager = (() => {
 
         if (JSON.stringify(a.structuredQuery ?? null) !== JSON.stringify(b.structuredQuery ?? null)) return false;
 
+        if (Boolean(a.saved) !== Boolean(b.saved)) return false;
+
         // Map position (with tolerance)
         if (Math.abs(a.lat - b.lat) > 0.00001) return false;
         if (Math.abs(a.lng - b.lng) > 0.00001) return false;
@@ -87,6 +91,7 @@ const HistoryManager = (() => {
             if (a.tags[key] !== b.tags[key]) return false;
         }
 
+        if (JSON.stringify(a.interests ?? null) !== JSON.stringify(b.interests ?? null)) return false;
         if (JSON.stringify(a.formats ?? null) !== JSON.stringify(b.formats ?? null)) return false;
         if (JSON.stringify(a.neighborhoods ?? null) !== JSON.stringify(b.neighborhoods ?? null)) return false;
         if (JSON.stringify(a.times ?? null) !== JSON.stringify(b.times ?? null)) return false;
@@ -173,6 +178,11 @@ const HistoryManager = (() => {
         //    setDates does not render, so we call updateFilteredEventList explicitly.
         let datesChanged = JSON.stringify(cb.getFormats?.() ?? null) !== JSON.stringify(historyState.formats ?? null);
         if (datesChanged) cb.setFormats?.(historyState.formats ?? null);
+        if (cb.setSaved?.(Boolean(historyState.saved))) datesChanged = true;
+        if (JSON.stringify(cb.getInterests?.() ?? null) !== JSON.stringify(historyState.interests ?? null)) {
+            cb.setInterests?.(historyState.interests ?? null);
+            datesChanged = true;
+        }
         if (JSON.stringify(cb.getNeighborhoods?.() ?? null) !== JSON.stringify(historyState.neighborhoods ?? null)) {
             cb.setNeighborhoods?.(historyState.neighborhoods ?? null);
             datesChanged = true;

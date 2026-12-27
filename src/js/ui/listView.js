@@ -41,9 +41,17 @@
  * results: SectionRenderer puts them on the page, and here they open, are marked and
  * step to one another like the rows of the list.
  *
+ * The saved events (SavedView) are the same list: all of them, wherever and whenever they
+ * are, in parts by day, then what SavedView adds in elements of
+ * its own. Every row has the star that saves its event.
+ *
+ * While an interest is on, a row says what the event has of it, and events that have more
+ * than one of its things are together at the top, if they are the smaller part.
+ *
  * What the list leaves out, it says: a title at several venues is one row with
  * the others under a button, a note names runs without listed hours, and the
- * footer counts what is in other parts of the map.
+ * footer counts what is in other parts of the map and what only comes close to
+ * the interest.
  *
  * @module ListView
  */
@@ -86,7 +94,11 @@ const ListView = (() => {
         getAreaName: () => '',
         getAllMatchingEvents: () => [],
         getNote: () => null,
+        getClose: () => null,
+        isBest: () => false,
+        getWhy: () => [],
         getDays: () => [],
+        getSaved: () => null,
         showOnMap: () => {},
 
         // Built rows, `String(event id) -> { event, day, look, el, time }`, reused across renders
@@ -95,6 +107,7 @@ const ListView = (() => {
         list: null,             // the list the rows show, { items, parts, others, total }
         wrapper: null,          // the element the rows are in
         isEmpty: false,         // drawn, and nothing to list
+        footer: null,           // what is below the rows
         tabs: null,             // the parts by name above it, if there are several
         pressed: null,          // { key, top }: the tab pressed last, until the reader scrolls on
         spied: null,            // the container whose scrolling moves the tabs along
@@ -243,8 +256,11 @@ const ListView = (() => {
     function rowText(event, now) {
         const text = describe(event, now);
         const area = state.getAreaName(event.locationKey) || '';
-        return { ...text, area: text.venue.includes(area) ? '' : area, note: Schedule.note(event, now) };
+        return { ...text, area: text.venue.includes(area) ? '' : area, note: Schedule.note(event, now), reasons: state.getWhy(event) };
     }
+
+    /** Why a row is there, as text. Each reason has the color of its interest where there are several (paper). */
+    const whyOf = ({ reasons = [] }) => reasons.map(({ text }) => text).join(' · ');
 
     /** A time as its number and its unit ("7:30", "pm"), which is set smaller. */
     function clockParts(date) {
@@ -361,6 +377,12 @@ const ListView = (() => {
             tab: name || (away < 7 ? Utils.formatWeekday(noon) : date) };
     }
 
+    /** Events that have more of what is wanted than most: no part of their own when that is the most of them. */
+    function bestOf(events) {
+        const best = events.filter(state.isBest);
+        return new Set(best.length * 2 <= events.length ? best : []);
+    }
+
     /**
      * The rows and what stands between them, as `items`: `{ id, event, day }`, or a
      * heading or a button for more, `{ id, mark: 'head' | 'more', part }`.
@@ -374,9 +396,10 @@ const ListView = (() => {
         const [dated, lasting] = [events.filter(event => !isRun.has(event)), runs].map(rank);
         const others = new Map([...dated.others, ...lasting.others]);
 
-        const byKey = new Map();
-        for (const event of [...dated.ranked, ...lasting.ranked]) {
-            const part = isRanked ? { key: 'all', order: 0, byRank: true } : partOf(event, now, [firstDay, lastDay]);
+        const byKey = new Map(), ranked = [...dated.ranked, ...lasting.ranked], best = isRanked ? new Set() : bestOf(ranked);
+        for (const event of ranked) {
+            const part = isRanked ? { key: 'all', order: 0, byRank: true } : best.has(event) ? { key: 'best', order: -20, label: 'Best matches', tab: 'Best' }
+                : partOf(event, now, [firstDay, lastDay]);
             if (!byKey.has(part.key)) byKey.set(part.key, { ...part, events: [] });
             byKey.get(part.key).events.push(event);
         }
@@ -391,7 +414,7 @@ const ListView = (() => {
             // No button for just one or two
             const shown = part.events.length <= limit + 2 ? part.events : part.events.slice(0, limit);
             if (part.label) items.push({ id: `head:${part.key}`, mark: 'head', part });
-            const day = part.day ?? (firstDay === lastDay ? firstDay : null);
+            const day = part.day ?? (firstDay === lastDay ? firstDay : null); // the best of several days name theirs
             for (const event of part.byRank ? shown : [...shown].sort((a, b) => startOf(a) - startOf(b))) {
                 items.push({ id: String(event.id), event, day });
                 if (!state.openTitles.has(titleOf(event))) continue;
@@ -401,6 +424,36 @@ const ListView = (() => {
             if (part.hidden > 0) items.push({ id: `more:${part.key}`, mark: 'more', part });
         }
         return { items, parts, others, total: dated.ranked.length + lasting.ranked.length };
+    }
+
+    /** The part of the saved events an event belongs to: its next day, and last what is on for days. */
+    function savedPartOf(event, now) {
+        const next = Schedule.next(event, now);
+        if (!next || Schedule.isMultiDay(event) || Utils.isRun(next)) return { key: 'runs', order: 5, label: 'Multi-day' };
+        if (Utils.isTimeListed(next.originalStartTime) && next.start <= now) return { key: 'now', order: 0, label: 'Now' };
+        const day = Utils.daysOf(next).first, away = day - Utils.dayIndexInZone(now);
+        // Under a heading that names the day, the rows need not
+        if (away < 2) return { ...dayPart(day, Math.max(away, 0)), key: `day${Math.max(away, 0)}`, order: 1 + Math.max(away, 0) };
+        return away < 8 ? { key: 'week', order: 3, label: 'Next 7 days' } : { key: 'later', order: 4, label: 'Later' };
+    }
+
+    /** The saved events as `items`, see chooseList. Everything has a row: what is saved is seldom much, and all of it is wanted. */
+    function chooseSaved({ events, parts: more, footer }) {
+        const now = new Date(), byKey = new Map();
+        // What is on for days by its last day
+        const timeOf = event => {
+            const next = Schedule.runOf(event, now) || Schedule.next(event, now), isRun = Schedule.isMultiDay(event) || Utils.isRun(next);
+            return (isRun ? next.end : next.start).getTime() + (isRun || Utils.isTimeListed(next.originalStartTime) ? 0 : MS_PER_DAY);
+        };
+        for (const event of [...events].sort((a, b) => timeOf(a) - timeOf(b) || a.id - b.id)) {
+            const part = savedPartOf(event, now);
+            if (!byKey.has(part.key)) byKey.set(part.key, { ...part, items: [] });
+            byKey.get(part.key).items.push({ id: String(event.id), event, day: part.day ?? null });
+        }
+        const parts = [...byKey.values()].sort((a, b) => a.order - b.order).map(part => ({ ...part, count: part.items.length }));
+        parts.push(...more);
+        const items = parts.flatMap(part => [...(part.label ? [{ id: `head:${part.key}`, mark: 'head', part }] : []), ...part.items]);
+        return { items, parts, footer, others: new Map(), total: items.length };
     }
 
     /** Whether the point the order is measured from is still on screen. */
@@ -531,6 +584,7 @@ const ListView = (() => {
         markOpened(id);
         state.isOpening = true;
         try {
+            // The id of a place opens the venue's own card
             MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, event.id);
         } finally {
             state.isOpening = false;
@@ -609,7 +663,7 @@ const ListView = (() => {
     function paintOthers(row) {
         const { event, el } = row;
         const others = state.list.others.get(String(event.id));
-        let button = el.children[1];
+        let button = el.querySelector('.list-row-others');
         if (!others) { button?.remove(); return; }
         if (!button) {
             button = document.createElement('button');
@@ -656,7 +710,7 @@ const ListView = (() => {
         card.className = 'list-row';
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
-        card.setAttribute('aria-label', [`Open ${event.name}`, text.time, text.note, text.venue].filter(Boolean).join(', '));
+        card.setAttribute('aria-label', [`Open ${event.name}`, text.time, text.note, text.venue, whyOf(text)].filter(Boolean).join(', '));
         card.style.setProperty('--paper', FormatColors.paperOf(event));
 
         const time = document.createElement('div');
@@ -671,6 +725,15 @@ const ListView = (() => {
         if (text.area) where.append(span('list-row-area', text.area));
         card.append(time, IconManager.createElement(event, { className: 'list-row-icon' }),
             span('list-row-name', event.name || ''), where);
+        if (text.reasons?.length) {
+            const why = span('list-row-why', '');
+            text.reasons.forEach(({ text: reason, paper }, i) => {
+                const part = span('list-row-reason', reason);
+                if (paper) part.style.setProperty('--own', paper);
+                why.append(...(i ? [' · '] : []), part);
+            });
+            card.append(why);
+        }
 
         const id = String(event.id);
         card.addEventListener('keydown', e => {
@@ -689,7 +752,8 @@ const ListView = (() => {
         card.dataset.eventId = id;
         const el = document.createElement('div');
         el.setAttribute('role', 'listitem');
-        el.appendChild(card);
+        el.className = 'list-row-item';
+        el.append(card, PreferenceUI.createStar(event));
         return el;
     }
 
@@ -697,7 +761,7 @@ const ListView = (() => {
     function rowLook(event, text) {
         return [document.documentElement.getAttribute('data-theme') || '',
             typeof IconManager !== 'undefined' ? IconManager.cacheKey(event) : '',
-            text.time, text.venue, text.area, text.note].join('|');
+            text.time, text.venue, text.area, text.note, whyOf(text), ...(text.reasons || []).map(({ paper }) => paper)].join('|');
     }
 
     function canReuse(row, event, look) {
@@ -737,12 +801,22 @@ const ListView = (() => {
     }
 
     function paintMark({ mark, part }, el) {
-        const inner = el.firstElementChild, count = part.events.length.toLocaleString('en-US');
-        const signature = [part.label, count, part.hidden].join('|');
+        const inner = el.firstElementChild, { action } = part;
+        const count = part.count ?? part.events.length, shown = count ? count.toLocaleString('en-US') : '';
+        const signature = [part.label, count, part.hidden, action?.label].join('|');
         if (inner.dataset.shows === signature) return;
         inner.dataset.shows = signature;
-        if (mark === 'head') inner.replaceChildren(part.label, ' ', span('list-part-count', count));
-        else inner.textContent = `Show ${Math.min(part.hidden, PART_MORE)} more`;
+        if (mark === 'more') { inner.textContent = `Show ${Math.min(part.hidden, PART_MORE)} more`; return; }
+        const hadFocus = inner.contains(document.activeElement);
+        inner.replaceChildren(part.label, ' ', span('list-part-count', shown));
+        if (!action) return;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'list-part-action';
+        button.textContent = action.label;
+        button.addEventListener('click', action.run);
+        inner.append(' ', button);
+        if (hadFocus) button.focus({ preventScroll: true });
     }
 
     /** The parts of the list by name, above it. They stay in view, say where you are and take you there. */
@@ -857,17 +931,30 @@ const ListView = (() => {
         container.insertBefore(el, state.wrapper);
     }
 
-    /** What is in other parts of the map, below the rows. */
-    function updateFooter(container, { total }) {
-        container.querySelector('.list-view-footer')?.remove();
+    /** What only comes close to the interest that is on, or null. */
+    function closeLine() {
+        const close = state.getClose();
+        return close && line(close.text, close.label, () => { state.frozen = false; close.action(); });
+    }
+
+    /** What is in other parts of the map, and what comes close, below the rows. SavedView brings its own, which stays where it is. */
+    function updateFooter(container, { total, footer: own }) {
+        if (state.footer !== own) { state.footer?.remove(); state.footer = null; }
+        if (own) {
+            state.footer = own;
+            if (own.parentElement !== container) container.append(own);
+            return;
+        }
         const all = state.getAllMatchingEvents() || [];
         if (state.allCount?.events !== all) state.allCount = { events: all, count: countRows(all) };
         const elsewhere = state.allCount.count - total;
-        if (elsewhere <= 0) return;
+        const lines = [elsewhere > 0 && line(`${elsewhere.toLocaleString('en-US')} more in other parts of the map.`, 'Show',
+            () => { state.frozen = false; state.showOnMap(all); }), closeLine()].filter(Boolean);
+        if (!lines.length) return;
         const footer = document.createElement('div');
         footer.className = 'list-view-footer';
-        footer.append(line(`${elsewhere.toLocaleString('en-US')} more in other parts of the map.`, 'Show',
-            () => { state.frozen = false; state.showOnMap(all); }));
+        footer.append(...lines);
+        state.footer = footer;
         container.append(footer);
     }
 
@@ -883,13 +970,17 @@ const ListView = (() => {
         if (config.getContainer) state.getContainer = config.getContainer;
         if (config.getAreaName) state.getAreaName = config.getAreaName;
         if (config.getAllMatchingEvents) state.getAllMatchingEvents = config.getAllMatchingEvents;
-        if (config.getNote) state.getNote = config.getNote;
+        for (const name of ['getNote', 'getClose', 'isBest', 'getWhy']) if (config[name]) state[name] = config[name];
         if (config.getDays) state.getDays = config.getDays;
+        if (config.getSaved) state.getSaved = config.getSaved;
         if (config.showOnMap) state.showOnMap = config.showOnMap;
         state.rows.clear();
         startOrder(null);
-        // A changed preference is a request to rank differently.
-        document.addEventListener('fomo:preferences-changed', () => state.scores.clear());
+        // A changed taste is a request to rank differently. A star is not: its row stays under the finger.
+        document.addEventListener('fomo:preferences-changed', ({ detail }) => {
+            if (detail?.type !== 'event') state.scores.clear();
+        });
+        document.addEventListener('fomo:interests-changed', () => state.scores.clear());
     }
 
     /**
@@ -907,8 +998,9 @@ const ListView = (() => {
         const fresh = contextKey !== state.contextKey;
         if (fresh) startOrder(contextKey);
 
-        const matching = state.getMatchingEvents() || [];
-        const list = state.frozen ? heldList(matching) : chooseList(filterToUncoveredMap(matching));
+        const saved = state.getSaved(), matching = state.getMatchingEvents() || [];
+        const list = saved ? chooseSaved(saved)
+            : state.frozen ? heldList(matching) : chooseList(filterToUncoveredMap(matching));
         state.list = list;
         if (list.items.length === 0) {
             teardown();
@@ -928,7 +1020,7 @@ const ListView = (() => {
         } else if (fresh) container.scrollTop = 0;
         state.isEmpty = false;
         const version = ++state.renderVersion;
-        wrapper.setAttribute('aria-label', 'Events');
+        wrapper.setAttribute('aria-label', saved ? 'Saved events' : 'Events');
         updateTabs(container, list);
         updateNote(container);
 
@@ -966,6 +1058,16 @@ const ListView = (() => {
                 if (!el) state.marks.set(id, el = buildMark(id, item.mark));
                 paintMark(item, el);
                 place(el);
+                return;
+            }
+            if (item.el) {
+                const old = state.marks.get(id);
+                if (old && old !== item.el) {
+                    if (cursor === old) cursor = old.nextElementSibling;
+                    old.remove();
+                }
+                state.marks.set(id, item.el);
+                place(item.el);
                 return;
             }
             const { event } = item;

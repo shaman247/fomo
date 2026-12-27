@@ -70,6 +70,7 @@ const FomoQueries = (() => {
         const manualFilters = {
             dates: (app?.state.datePickerInstance?.selectedDates || []).map(d => URLParams.formatDate(d)),
             tags: Object.fromEntries(Object.entries(FilterPanelUI.getTagStates()).filter(([, s]) => s !== 'unselected')),
+            interests: Interests.selection()?.map(id => Interests.nameOf(Interests.get(id))) ?? null,
             times: TimeSelector.selection(), formats: FormatSelector.selection(), regions: NeighborhoodSelector.selection(), text: app?.state.searchTerm || ''
         };
         const signature = JSON.stringify([selectedKey, DiscoveryRanking.revision(), manualFilters]);

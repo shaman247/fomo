@@ -64,6 +64,7 @@ function harness({ reducedMotion = true } = {}) {
             return call(...args);
         };
     }
+    const starred = { isOpen: false, saved: new Set() };
     const context = vm.createContext({
         window: { devicePixelRatio: 1, matchMedia: () => ({ matches: reducedMotion }) }, innerWidth: 1000, innerHeight: 700,
         HTMLElement: class {},
@@ -92,6 +93,7 @@ function harness({ reducedMotion = true } = {}) {
         requestAnimationFrame: fn => { animationFrames.set(++nextFrame, fn); return nextFrame; },
         cancelAnimationFrame: id => animationFrames.delete(id),
         CSS: { escape: value => value },
+        SavedView: { isOpen: () => starred.isOpen }, PreferenceUI: { isSaved: event => starred.saved.has(event.id), STAR_PATH: 'M0 0' },
         WebGLRenderingContext: { ZERO: 0, ONE_MINUS_SRC_ALPHA: 771 },
         Analytics: { count: name => counts.push(name) },
         document: Object.assign(document, { getElementById: id => id === 'map-container' ? { getBoundingClientRect: () => rect } : null }),
@@ -122,7 +124,7 @@ function harness({ reducedMotion = true } = {}) {
         // Which places may have an icon; the others are dots unless pinned
         setPromotable: fn => { promotable = fn; },
         setCamera: value => { ({ zooming = false, moving = false, scale = 1000 } = value); },
-        counts, context, map, drawn, Painter,
+        counts, starred, context, map, drawn, Painter,
         setRenderedMarkers: value => { renderedMarkers = value; },
         setStyle: present => { map.style = present ? {} : null; },
         fire: (name, event) => (handlers.get(name) || []).forEach(fn => fn(event)),
@@ -1011,4 +1013,14 @@ test('the map styles and MapLibre have what that needs', () => {
     const library = fs.readFileSync(path.join(src, 'vendor/maplibre-gl.mjs'), 'utf8');
     assert.match(library, /this\.renderLayer\(this,\w+,\w+,\w+,\w+\)/);
     assert.match(library, /colorModeForRenderPass\(\)\{/);
+});
+
+test('what is saved has a picture of its own, with the star', () => {
+    const h = harness();
+    h.starred.saved.add(1);
+    h.render([{ id: 1, name: 'Painting', icon_id: 'paint' }]);
+    assert.equal(h.data().features[0].properties.iconImageId, 'icon-paint-1-saved');
+    h.starred.saved.clear();
+    h.render([{ id: 1, name: 'Painting', icon_id: 'paint' }]);
+    assert.equal(h.data().features[0].properties.iconImageId, 'icon-paint-1');
 });

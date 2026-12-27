@@ -127,6 +127,22 @@ const ViewportManager = (() => {
     }
 
     /**
+     * Whether all of these places are in the part of the map that nothing covers.
+     * @param {maplibregl.Map} map
+     * @param {string[]} locationKeys
+     * @param {{ left?: number, bottom?: number }} covered - Pixels the open list covers
+     */
+    function areInView(map, locationKeys, { left = 0, bottom = 0 } = {}) {
+        const { offsetX, offsetY } = getTileBufferOffset(), { filterPanelHeight } = getFilterPanelDimensions();
+        const EDGE = 16; // half of a marker
+        return locationKeys.map(Utils.parseLocationKey).filter(Boolean).every(({ lat, lng }) => {
+            const { x, y } = map.project([lng, lat]), atX = x - offsetX, atY = y - offsetY;
+            return atX >= left + EDGE && atX <= window.innerWidth - EDGE
+                && atY >= filterPanelHeight + EDGE && atY <= window.innerHeight - bottom - EDGE;
+        });
+    }
+
+    /**
      * Moves the map so these places are in the part nothing covers.
      * @param {maplibregl.Map} map
      * @param {string[]} locationKeys
@@ -138,9 +154,9 @@ const ViewportManager = (() => {
         const lats = points.map(p => p.lat), lngs = points.map(p => p.lng);
         const { offsetX, offsetY } = getTileBufferOffset();
         const { filterPanelHeight } = getFilterPanelDimensions();
-        const MARGIN = 40;
+        const MARGIN = 40, NAME_ROOM = Utils.isMobileLayout() ? MARGIN : 160; // a name goes to the right of its picture
         map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
-            padding: { top: offsetY + filterPanelHeight + MARGIN, right: offsetX + MARGIN,
+            padding: { top: offsetY + filterPanelHeight + MARGIN, right: offsetX + NAME_ROOM,
                 bottom: offsetY + bottom + MARGIN, left: offsetX + left + MARGIN },
             maxZoom: 14,
             duration: 800 // longer than other moves (Motion.MAP_MS): it zooms, often across the city
@@ -569,6 +585,7 @@ const ViewportManager = (() => {
         updateViewportCalculations,
 
         fitToLocations,
+        areInView,
 
         // Popup positioning
         calculatePopupPanOffset,

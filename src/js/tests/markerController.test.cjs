@@ -17,7 +17,8 @@ function setup({ mobile = false } = {}) {
         console,
         window: { requestIdleCallback: fn => idle.push(fn), cancelIdleCallback: id => { idle[id - 1] = null; } },
         document: { createElement: element, querySelector: () => 'sheet root' },
-        DiscoveryRanking: { revision: () => 1 },
+        DiscoveryRanking: { revision: () => 1 }, SavedView: { isOpen: () => open.isSavedView || false },
+        Interests: { revision: () => open.interests || 0, selection: () => null },
         FormatSelector: { selection: () => null }, NeighborhoodSelector: { selection: () => null }, TimeSelector: { selection: () => null, hasHours: () => open.hours || false },
         PopupContentBuilder: {
             getDefaultSectionAndEvents: (events, { leadEventId }) => {
@@ -257,4 +258,17 @@ test('a popup knows what the dates and filters leave out at its venue, until it 
     assert.deepEqual([others().isShown, others().isFiltered], [true, true], 'a rebuild keeps them open');
     h.controller.flyToLocationAndOpenPopup(40.7, -74);
     assert.equal(others().isShown, false);
+});
+
+test('a saved place opens the card of the venue, whatever is saved there', () => {
+    const h = setup();
+    h.open.isSavedView = true;
+    h.load([[KEY, { id: 1, name: 'Hall' }, [{ id: 'a' }]]]);
+    h.appState.allEvents = ['a', 'b'].map(id => ({ id, locationKey: KEY, occurrences: [{}] }));
+    h.display();
+    h.controller.flyToLocationAndOpenPopup(40.7, -74, 'place:id:1');
+    assert.deepEqual(h.shown(), ['Hall', []]);
+    assert.deepEqual([h.popup.content.others.events.map(e => e.id), h.popup.content.others.isSavedView], [['a', 'b'], true]);
+    h.controller.flyToLocationAndOpenPopup(40.7, -74, 'a');
+    assert.deepEqual(h.shown(), ['Hall', ['a']]);
 });

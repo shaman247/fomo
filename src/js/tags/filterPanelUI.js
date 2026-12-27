@@ -303,18 +303,20 @@ const FilterPanelUI = (() => {
      */
     function listContextKey(sheet) {
         const query = typeof FomoQueries !== 'undefined' ? FomoQueries.query() : null;
-        return JSON.stringify([sheet?.getOpenCount(), activeTags(), FormatSelector.selection(),
-            NeighborhoodSelector.selection(), TimeSelector.selection(), UIManager.getDateRange(), query]);
+        return JSON.stringify([sheet?.getOpenCount(), Interests.selection(), Interests.close().isShown, activeTags(), FormatSelector.selection(),
+            NeighborhoodSelector.selection(), TimeSelector.selection(), UIManager.getDateRange(), query, SavedView.isOpen()]);
     }
 
     function activeTags() {
         return Object.entries(state.tagStates).filter(([, tagState]) => tagState !== TAG_STATE.UNSELECTED);
     }
 
-    function hasActiveFilters() {
-        return activeTags().length > 0 || FormatSelector.selection() !== null
-            || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours();
+    /** Whether a filter of the bar is on, other than the dates: what Clear turns off. */
+    function hasBarFilters() {
+        return activeTags().length > 0 || FormatSelector.selection() !== null || NeighborhoodSelector.selection() !== null || TimeSelector.hasHours();
     }
+
+    const hasActiveFilters = () => Interests.selection() !== null || hasBarFilters();
 
     /** Whether any of the search results is an event or venue on the map. */
     function anyInView(searchResults) {
@@ -333,21 +335,28 @@ const FilterPanelUI = (() => {
 
     /** The ways out of an empty view that would change something. */
     function wideningActions() {
-        const actions = [];
-        if (hasActiveFilters()) actions.push(['Clear filters', clearFilters]);
-        else if (!TimeSelector.showsOver()) actions.push(['Show events that are over', TimeSelector.showAny]);
+        const actions = [], close = providers.getClose?.();
+        if (close && !close.isShown) actions.push([close.offer, close.action]);
+        if (hasBarFilters()) actions.push(['Clear filters', clearFilters]);
+        if (Interests.selection()) actions.push(['Show everything', () => { TimeSelector.reset(); OwnRow.show(null); }]);
+        else if (!actions.length && !TimeSelector.showsOver()) actions.push(['Show events that are over', TimeSelector.showAny]);
         if (!UIManager.isShowingAllDates()) actions.push(['Show all dates', UIManager.showAllDates]);
         return actions;
     }
 
     function clearFilters() {
+        dropFilters();
+        TimeSelector.reset();
+        state.onFilterChangeCallback?.(true);
+    }
+
+    /** Tags, formats and areas: what an interest can hold. */
+    function dropFilters() {
         for (const [tag] of activeTags()) TagStateManager.setTagState(tag, TAG_STATE.UNSELECTED);
         FormatSelector.setSelection(null);
         NeighborhoodSelector.setSelection(null);
-        TimeSelector.reset();
         TagStateManager.updateAllTagVisuals();
         TagSelector.refresh(); VenueSelector.refresh();
-        state.onFilterChangeCallback?.(true);
     }
 
     function renderEmptyList() {
@@ -695,7 +704,8 @@ const FilterPanelUI = (() => {
         render: renderFilters,
         refreshTagSelector: () => { TagSelector.refresh(); VenueSelector.refresh(); },
         rerender,
-        hasActiveFilters,
+        hasBarFilters,
         clearFilters,
+        dropFilters,
     };
 })();

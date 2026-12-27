@@ -36,6 +36,7 @@ const Headline = (() => {
     }
 
     function openFilter(kind) {
+        if (kind === 'interest') { InterestsDialog.open(Interests.selection()[0]); return; }
         if (kind === 'search') { document.getElementById('omni-search-input').focus(); return; }
         if (FilterList.isDocked()) { FilterList.open(kind); return; }
         wordMenu = kind;
@@ -66,9 +67,9 @@ const Headline = (() => {
     // THE WORDS
     // ========================================
 
-    function createPart({ text, kind }) {
+    function createPart({ text, kind, isName }, isJoin) {
         const part = document.createElement(kind ? 'button' : 'span');
-        part.className = kind ? 'headline-word' : 'headline-join';
+        part.className = kind ? 'headline-word' : isJoin && !isName ? 'headline-join' : '';
         part.textContent = text;
         if (!kind) return part;
         part.type = 'button';
@@ -90,7 +91,7 @@ const Headline = (() => {
         if (text === shown) return;
         const focusedKind = title.contains(document.activeElement) && document.activeElement.dataset.kind;
         shown = text;
-        title.replaceChildren(...parts.flatMap((part, i) => i ? [' ', createPart(part)] : [createPart(part)]));
+        title.replaceChildren(...parts.flatMap((part, i) => i ? [' ', createPart(part, true)] : [createPart(part, parts.length > 1)]));
         if (focusedKind) title.querySelector(`[data-kind="${focusedKind}"]`)?.focus({ preventScroll: true });
         element.dataset.length = text.length > LONG ? 'long' : text.length > MEDIUM ? 'medium' : 'short';
         document.title = `${text} | ${siteName}`;
@@ -104,9 +105,11 @@ const Headline = (() => {
         // A search from an assistant's link has its own words above, and none of the filters
         title.hidden = view.isQuery;
         if (view.isQuery) { shown = ''; document.title = siteName; }
+        else if (view.isSavedView) paintTitle([{ text: 'Saved Events' }]);
         else paintTitle(HeadlineText.compose({ term: view.term, place: MapPlace.find(view) }));
-        FilterList.paint(countText);
+        OwnRow.paint();
         measure();
+        FilterList.paint(countText); // its list goes below the headline
     }
 
     /**
@@ -159,8 +162,8 @@ const Headline = (() => {
     /**
      * @param {Object} config
      * @param {Function} config.getView - () => what MapPlace.find takes, `term`, the text in
-     *   the search box, and `isQuery`, whether a structured search has taken the filters'
-     *   place; null while there is no map
+     *   the search box, and `isQuery` or `isSavedView`, whether a structured search or
+     *   the saved events have taken the filters' place; null while there is no map
      * @param {Function} config.onResize - Called when it takes more or less room on the map
      */
     function init(config) {
@@ -168,7 +171,10 @@ const Headline = (() => {
         element = document.getElementById('headline');
         title = element.querySelector('.headline-title');
         siteName = document.title;
-        const place = () => document.getElementById(phone.matches ? 'filter-panel' : 'app-container').append(element);
+        const place = () => {
+            document.getElementById(phone.matches ? 'filter-panel' : 'app-container').append(element);
+            OwnRow.place(element, phone.matches);
+        };
         phone.addEventListener('change', () => { place(); update(); });
         place();
         FilterList.init({ onToggle: markOpen });

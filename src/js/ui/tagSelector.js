@@ -74,15 +74,28 @@ function createTagSelector({ id, noun, searchLabel, includes }) {
         panel.refresh();
     }
     function count(name) { return counts[name] || 0; }
-    function updateCounts(events, locations = {}) {
-        const next = {}, seen = new Set();
+    function tally(events, locations) {
+        const result = {}, seen = new Set();
         for (const event of events) {
             const id = event.id ?? event;
             if (seen.has(id)) continue;
             seen.add(id);
             for (const tag of Utils.eventFilterTags(event, locations[event.locationKey])) {
-                next[tag] = (next[tag] || 0) + 1;
+                result[tag] = (result[tag] || 0) + 1;
             }
+        }
+        return result;
+    }
+    /**
+     * @param {Event[]} events - What all filters leave
+     * @param {Map<string, Event[]>} [withoutOwn] - By group (Utils.tagGroup): what they leave without the tags of that
+     *   group, as another of its tags adds events
+     */
+    function updateCounts(events, locations = {}, withoutOwn = new Map()) {
+        const next = tally(events, locations);
+        for (const [group, others] of withoutOwn) {
+            const found = tally(others, locations);
+            for (const name of names) if (Utils.tagGroup(name) === group) next[name] = found[name] || 0;
         }
         const changed = names.some(name => count(name) !== (next[name] || 0));
         counts = next;

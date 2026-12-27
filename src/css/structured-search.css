@@ -6,13 +6,13 @@
     display: none !important;
 }
 
-.structured-query-active #filter-panel {
+.structured-query-active:not(.saved-active) #filter-panel {
     flex-direction: row;
     align-items: flex-start;
     gap: 6px;
 }
 
-.structured-query-active #filter-container {
+.structured-query-active:not(.saved-active) #filter-container {
     flex: none;
 }
 
@@ -150,7 +150,7 @@
         pointer-events: auto;
     }
 
-    .structured-query-active #headline {
+    .structured-query-active:not(.saved-active) #headline {
         display: none;
     }
 }

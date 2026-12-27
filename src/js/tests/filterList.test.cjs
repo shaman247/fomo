@@ -22,8 +22,9 @@ function setup({ isPhone = true } = {}) {
         field.append(text);
         add('div', `${kind}-selector-panel`, controls).setAttribute('popover', '');
     }
-    const clear = add('button', 'clear-filters-btn', bar);
-    clear.hidden = true;
+    const clear = add('button', 'clear-filters-btn', bar), save = add('button', 'save-filters-btn', bar);
+    clear.hidden = save.hidden = true;
+    for (const id of ['filter-container', 'headline']) add('div', id).getBoundingClientRect = () => ({ bottom: id === 'headline' ? 60 : 50 });
     const list = add('div', 'filter-list'), calendar = add('div', 'calendar'), shown = [];
     const media = { matches: isPhone, addEventListener: (type, fn) => { media.change = fn; } };
     const toggle = newState => {
@@ -42,7 +43,7 @@ function setup({ isPhone = true } = {}) {
     const marks = [];
     FilterList.init({ onToggle: () => marks.push(FilterList.unfolded()) });
     const rows = () => list.querySelectorAll('.filter-list-row'), row = kind => list.querySelector(`[data-kind="${kind}"]`);
-    return { FilterList, document, list, rows, row, button, count, clear, calendar, controls, media, events, marks, shown, toggle, timers, sizes, field: FilterList.fieldOf };
+    return { FilterList, document, list, rows, row, button, count, clear, save, calendar, controls, media, events, marks, shown, toggle, timers, sizes, field: FilterList.fieldOf };
 }
 
 test('on a phone the menus move into the rows of the list, and back on a wide screen', () => {
@@ -98,7 +99,7 @@ test('each row says what its filter is set to, and the button how many are on', 
     assert.equal(row('format').children[0].textContent, 'FormatConcerts');
     assert.equal(row('format').children[0].classList.contains('is-on'), true);
     assert.deepEqual([count.textContent, button.getAttribute('aria-label'), done()], ['1', 'Filters, 1 on', 'Show the map']);
-    assert.equal(list.querySelector('.filter-list-clear').hidden, false);
+    assert.deepEqual(['clear', 'save'].map(name => list.querySelector(`.filter-list-${name}`).hidden), [false, true], 'not all can be saved');
 });
 
 test('Clear clears, and hands its focus to the button that stays', () => {
@@ -111,6 +112,16 @@ test('Clear clears, and hands its focus to the button that stays', () => {
     assert.equal(document.activeElement, list.querySelector('.filter-list-done'));
     document.activeElement.click();
     assert.equal(list.dataset.open, 'false');
+});
+
+test('Save closes the list, and saves', () => {
+    const { list, save, toggle } = setup();
+    let saved = 0;
+    save.addEventListener('click', () => saved++);
+    toggle('open');
+    assert.equal(list.style['--filter-list-top'], '65px', 'it begins below the headline');
+    list.querySelector('.filter-list-save').click();
+    assert.deepEqual([saved, list.dataset.open], [1, 'false']);
 });
 
 test('the filter that is typed in gets the whole list, until the tap that leaves it has landed', () => {

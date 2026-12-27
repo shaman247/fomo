@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 function setup(venueTags = [], labels = {}, roots = {}) {
-    const ctx = vm.createContext({ console, Set, Map, __CITY__: {venueSelector: {tags: venueTags, labels}, filterRoots: {tag: roots.tag || ["Music", "Art", "Nightlife", "Community", "Dance"], venue: roots.venue || [...venueTags, "Venue", "Event Space"]}} });
+    const ctx = vm.createContext({ console, Set, Map, __CITY__: {venueSelector: {tags: venueTags, labels}, conditionTags: ['Free'], filterRoots: {tag: roots.tag || ["Music", "Art", "Nightlife", "Community", "Dance"], venue: roots.venue || [...venueTags, "Venue", "Event Space"]}} });
     for (const [file, name] of [['core/utils.js', 'Utils'], ['tags/tagStateManager.js', 'TagStateManager'],
         ['ui/formatSelector.js', 'FormatSelector'], ['ui/tagSelector.js', 'TagSelector']]) {
         vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8') + `\nthis.${name} = ${name};`, ctx);
@@ -221,4 +221,12 @@ test('venue variants keep the configured venue display names', () => {
     v.configure({'venue:Fitness & Recreation': ['venue:Pool / Swimming']}, ['venue:Fitness & Recreation', 'venue:Pool / Swimming']);
     assert.equal(v.displayName('venue:Pool / Swimming'), 'Pool');
     assert.equal(v.treeLabel('venue:Pool / Swimming', 'venue:Fitness & Recreation'), 'Pool');
+});
+
+test('a tag counts what it would show with the tags that narrow it', () => {
+    const {s} = setup([], {}, {tag: ['Music', 'Art', 'Free']});
+    s.configure({Music: ['Jazz']}, ['Music', 'Jazz', 'Art', 'Free']);
+    const free = [{id: 1, tags: ['Jazz', 'Free']}, {id: 2, tags: ['Art', 'Free']}], jazz = [free[0], {id: 3, tags: ['Jazz']}];
+    s.updateCounts([free[0]], {}, new Map([['tag', free], ['Free', jazz]]));
+    assert.deepEqual(['Jazz', 'Art', 'Free'].map(s.count), [1, 1, 1], 'other topics among what is free, and Free among jazz');
 });

@@ -36,9 +36,9 @@ const MAX_KEYS = 100;
 const MAX_SECONDS_PER_BEACON = 1800;
 const ACTIONS = [
     'event_link', 'outbound', 'popup_open', 'list_toggle', 'transit_toggle', 'list_event_open', 'tag_click', 'search',
-    'filter_topic', 'filter_venue', 'filter_format', 'filter_area', 'date_change', 'theme_change',
+    'filter_interest', 'interest_save', 'interest_share', 'filter_topic', 'filter_venue', 'filter_format', 'filter_area', 'date_change', 'theme_change',
     'filter_time', 'filters_clear', 'date_preset', 'list_section', 'event_expand', 'event_calendar', 'event_directions',
-    'favorite_toggle', 'favorite_open', 'dot_tap', 'search_empty', 'search_suggestion',
+    'favorite_toggle', 'favorites_view', 'favorite_open', 'place_follow', 'dot_tap', 'search_empty', 'search_suggestion',
     'share', 'event_share', 'feedback_open', 'engaged_10s', 'engaged_60s', 'engaged_5m',
 ];
 const PLATFORMS = ['web', 'pwa', 'ios-app', 'android-app'];

@@ -96,12 +96,19 @@ test('terms use exact whole phrases, not substrings or semantic expansion', () =
     assert.equal(r.details(late, place).personal, 1);
 });
 
-test('editing a term removes its old influence', () => {
-    const { r } = setup(); r.set('term', 'jazz', 'jazz', 1);
-    r.renameTerm('jazz', 'theater');
-    assert.equal(r.details(event, place).personal, 0);
-    assert.equal(r.entries().length, 1);
-    assert.equal(r.entries()[0].id, 'theater');
+test('what interests have is liked as well, but not kept here, and a dislike goes before it', () => {
+    const { r } = setup();
+    r.setTaste(() => .75);
+    r.setLikes([{ type: 'term', id: 'jazz', label: 'jazz' }]);
+    assert.deepEqual([r.details(event, place).personal, r.entries().length], [.75, 0], 'as much as it fits them, not once for each word');
+    const revision = r.revision();
+    r.setLikes([{ type: 'term', id: 'jazz', label: 'jazz' }]);
+    assert.equal(r.revision(), revision, 'nothing is ranked again for the same');
+    r.set('term', 'jazz', 'jazz', -1);
+    assert.equal(r.details(event, place).personal, -.25);
+    r.remove('term', 'jazz');
+    r.setLikes([], 'other');
+    assert.notEqual(r.revision(), revision, 'the taste can change without the likes');
 });
 
 test('new-user baseline is bounded, avoids duplicate-host votes, and cannot outweigh an exact match', () => {

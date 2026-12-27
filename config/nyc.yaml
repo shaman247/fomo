@@ -126,6 +126,9 @@ frontend:
     # 2026-12-25, holidays. Food, Accessibility and Nature left Community then.
     tag: [Accessibility, Age, Art, Comedy, Community, Dance, Education, Family, Film, Food, Free, Games, Literature, Music, Nature, Nightlife, Occasion, Outdoor, Science, Sports, Theater, Virtual, Wellness]
     venue: [Arena, Beverage Venue, Community Center, Cultural Venue, Event Hall, Government, Health Center, Hotel, House of Worship, Meetup Point, Office, Outdoor Venue, School, Shop, Studio, Nightclub, attraction, Fitness & Recreation]
+  # Topic roots that say how an event is, not what it is about: what it costs, who may come, how one takes
+  # part. With a topic they narrow it, so Free and Food are free food; two topics are either one.
+  condition_tags: [Accessibility, Age, Free, Virtual]
   venue_selector:
     # Browsing labels are separate from stable tag identities and topic aliases.
     labels:

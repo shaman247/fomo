@@ -1,145 +1,537 @@
+/*
+ * ============================================================================
+ * Interests
+ * ============================================================================
+ *
+ * The page of one interest, and the one for what is of no interest (js/ui/interestsDialog.js).
+ * The row that lists the interests has its own file, own-row.css.
+ *
+ * What is in an interest has the color of the filter it comes from (data-kind, filter-panel.css).
+ */
+
 #interests-dialog {
     --room: calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 40px);
-    width: min(560px, calc(100vw - 32px)); max-width: none;
-    /* As high as what is saved needs, with room for what the search box finds */
-    min-height: min(360px, var(--room)); max-height: min(780px, var(--room));
-    box-sizing: border-box; font: inherit;
+    box-sizing: border-box;
+    width: min(520px, calc(100vw - 32px));
+    max-width: none;
+    /* The same for a short one and a long one, so that it does not jump with every tag */
+    height: min(620px, var(--room));
+    max-height: var(--room);
+    font-family: var(--font-display);
 }
-#interests-dialog .modal-header { flex-shrink: 0; }
-#interests-dialog .interests-body {
-    display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; overflow: hidden;
-    padding: 12px 20px 0;
+
+/* As high as a name in two lines, so that the page stays where it is while the name grows with what is picked */
+#interests-dialog .modal-header {
+    flex-shrink: 0;
+    gap: 10px;
+    min-height: 60px;
+    padding-block: 12px 4px;
 }
-#interests-dialog :is(ul, p) { list-style: none; margin: 0; padding: 0; }
-#interests-dialog :is(select, input), #interest-editor button, .preference-controls button, .saved-over button {
-    font-family: var(--font-family); font-size: 16px; letter-spacing: -0.02em; line-height: 1.2;
-    color: var(--primary-text); background-color: var(--tertiary-bg);
-    border: 0; border-radius: var(--radius-pill); padding: 8px 10px;
+
+#interests-dialog .modal-header h2 {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
-#interests-dialog select { padding-right: 23px; }
-#interests-dialog input:focus { background-color: var(--field-focus); }
-:is(#interest-editor, .preference-controls, .saved-over) button { cursor: pointer; min-height: 32px; }
+
+/* === Its Name === */
+/* The title is a field that has the size of its text: it lies over a copy of it, as a field can't do that by itself
+   before Safari 26. */
+.interest-name {
+    position: relative;
+    min-width: 60px;
+    margin-left: -6px;
+    border-radius: var(--radius-btn);
+}
+
+.interest-name::after,
+#interest-name {
+    display: block;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 3px 6px 4px;
+    border: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.interest-name::after {
+    content: attr(data-text) '\200b';
+    visibility: hidden;
+}
+
+#interest-name {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: inherit;
+    background: none;
+    color: inherit;
+    resize: none;
+    cursor: text;
+}
+
+#interest-name::placeholder {
+    color: inherit;
+    opacity: 1;
+}
+
+#interest-name:focus {
+    background: var(--tertiary-bg);
+}
+
+#interest-name:focus::placeholder {
+    color: var(--secondary-text);
+}
+
+.interest-pencil {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 34px;
+    border-radius: var(--radius-btn);
+    cursor: pointer;
+}
+
+#interests-dialog .interest-pencil {
+    color: var(--secondary-text);
+}
+
+.interest-name:focus-within + .interest-pencil {
+    visibility: hidden;
+}
+
+/* === Its Color and Icon === */
+.interest-tile {
+    flex: none;
+    display: flex;
+    align-items: center;
+    height: 42px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--own);
+    color: var(--ink);
+}
+
+button.interest-tile {
+    cursor: pointer;
+}
+
+.interest-tile-icon {
+    font-size: 30px;
+}
+
+.interest-look {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+}
+
+/* Whole rows of them, at any width */
+.interest-colors {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 5px;
+}
+
+.interest-icons {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 5px;
+}
+
+.interest-swatch,
+.interest-icon {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--own);
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.interest-swatch:not([aria-pressed="true"]) svg {
+    display: none;
+}
+
+.interest-icon:not([aria-pressed="true"]) {
+    background: var(--tertiary-bg);
+}
+
+.interest-icon-art {
+    font-size: 26px;
+}
+
 @media (hover: hover) {
-    :is(#interest-editor, .preference-controls, .saved-over) button:hover { background-color: var(--tertiary-hover-bg); }
+    .interest-pencil:hover {
+        background: var(--tertiary-bg);
+        color: var(--primary-text);
+    }
+
+    :is(button.interest-tile, .interest-swatch):hover {
+        background: color-mix(in oklab, var(--own), white 25%);
+    }
+
+    .interest-icon:not([aria-pressed="true"]):hover {
+        background: var(--tertiary-hover-bg);
+    }
 }
 
-/* === Finder === */
-.interests-search-area { position: relative; flex-shrink: 0; z-index: 2; }
-.interests-finder { display: flex; gap: 10px; }
-#interest-type { flex: none; cursor: pointer; }
-#interest-finder { flex: 1; min-width: 0; box-sizing: border-box; text-overflow: ellipsis; }
-#interest-finder::placeholder { color: var(--secondary-text); opacity: 1; }
-#interest-suggestions:focus { outline: none; }
-#interest-suggestions:not([hidden]) {
-    position: absolute; top: calc(100% + 6px); left: 0; right: 0;
-    max-height: min(240px, 40dvh, calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 164px)); overflow-y: auto; overscroll-behavior: contain;
-    padding: 8px 12px; border-radius: var(--radius-menu);
-    background: var(--menu-bg); box-shadow: var(--menu-shadow);
+.interests-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding: 6px 20px 20px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
-#interest-suggestions li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0; }
-#interest-suggestions li + li { border-top: 1px solid var(--border-color); }
-#interest-suggestions li > span:first-child { flex: 1 1 180px; overflow-wrap: anywhere; }
-#interest-suggestions li small { display: block; font-size: 14.5px; color: var(--secondary-text); }
-#interest-suggestions .interest-suggestion-chip {
-    max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left;
-}
-/* Nothing is typed yet: chips in the page's flow, not over the list */
-#interest-suggestions.is-model-suggestions:not([hidden]) {
-    position: static; display: flex; flex-wrap: wrap; gap: 6px; max-height: none;
-    margin-top: 12px; padding: 0; border: 0; box-shadow: none; background: transparent; overflow: visible;
-}
-#interest-suggestions.is-model-suggestions li { padding: 0; border: 0; max-width: 100%; }
-#interest-suggestions .interest-suggestions-label { flex-basis: 100%; font-size: 14.5px; color: var(--secondary-text); }
-.preference-controls { display: inline-flex; gap: 5px; flex-wrap: wrap; }
-.preference-controls button[aria-pressed="true"] { background-color: var(--accent-color); color: var(--ink); font-weight: 600; }
 
-/* === What is saved === */
-/* The one part that scrolls. The side padding leaves room for focus rings and
-   for the rows' hover background, which reaches past the text. */
-#interests-entries {
-    flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
-    margin: 0 -12px; padding: 4px 12px 16px;
+.interests-body > * {
+    flex-shrink: 0;
 }
-#interests-entries section > :is(h3, h4) { margin: 0; font-family: var(--font-display); font-size: 17px; font-weight: 680; letter-spacing: -.03em; line-height: 1.1; }
-.interest-stance { border-radius: var(--radius-card); }
-.interest-stance > section { margin-bottom: 18px; }
-.interest-stance section > h3 { padding-bottom: 5px; }
-#interests-dialog .interest-note { color: var(--secondary-text); font-size: 15px; line-height: 1.4; }
 
-.saved-row { display: flex; align-items: center; gap: 4px; margin: 0 -8px; }
-/* The same rows as in the cards (.event-row) */
-.saved-main {
-    display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; box-sizing: border-box;
-    padding: 5px 8px; border: none; border-radius: var(--radius-btn-lg); background: none;
-    color: var(--secondary-text); font: inherit; letter-spacing: inherit; line-height: 1.2; text-align: left;
+#interests-dialog :is(ul, p, h3) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
-button.saved-main { cursor: pointer; }
+
+#interests-dialog :is(h3, label) {
+    color: var(--secondary-text);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+}
+
+.interest-note {
+    color: var(--secondary-text);
+    font-size: 15px;
+    letter-spacing: -.01em;
+    line-height: 1.35;
+}
+
+#interests-dialog :is([hidden], ul:empty) {
+    display: none;
+}
+
+/* === Fields === */
+#interests-dialog input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 11px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+    color: var(--primary-text);
+    font-family: inherit;
+    font-size: 16px;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+}
+
+#interests-dialog input::placeholder {
+    color: var(--secondary-text);
+    opacity: 1;
+}
+
+#interests-dialog :is(input, textarea, button):focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 1px;
+}
+
+/* === Found === */
+#interests-dialog .interest-results {
+    margin-top: 4px;
+    overflow: hidden;
+    border-radius: var(--radius-btn);
+    background: var(--menu-bg);
+}
+
+.interest-result {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    width: 100%;
+    min-height: 38px;
+    padding: 8px 11px;
+    border: 0;
+    background: none;
+    color: var(--primary-text);
+    font: 580 15.5px/1.25 var(--font-display);
+    letter-spacing: -.02em;
+    text-align: left;
+    cursor: pointer;
+}
+
+.interest-result span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.interest-result small {
+    margin-left: auto;
+    color: var(--secondary-text);
+    font-size: 14.5px;
+    font-weight: 500;
+    text-align: right;
+}
+
+#interests-dialog .interest-result:focus-visible {
+    outline-offset: -2px;
+}
+
 @media (hover: hover) {
-    button.saved-main:hover { background: var(--tertiary-bg); }
-}
-.saved-icon.event-icon { flex-shrink: 0; box-sizing: border-box; width: 28px !important; height: 28px !important; padding: 1px; }
-.saved-text { min-width: 0; }
-.saved-name, .saved-details { display: block; overflow-wrap: anywhere; }
-.saved-name { color: var(--primary-text); font-size: 16px; font-weight: 600; letter-spacing: -.02em; }
-.saved-details { font-size: 14.5px; }
-.saved-row.is-unstarred .saved-main .saved-name { color: var(--secondary-text); font-weight: 400; }
-#interests-dialog .saved-row .favorite-toggle {
-    flex: none; width: 40px; height: 40px; border-radius: var(--radius-btn-lg); font-size: 20px; line-height: 1;
+    .interest-result:hover {
+        background: var(--menu-tint);
+    }
 }
 
-/* Kept apart from what can still be attended */
-.saved-over { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; }
-#interests-entries .saved-over > h3 { padding: 0; }
-.saved-over > ul, .saved-over > .interest-note { grid-column: 1 / -1; }
-.saved-over .saved-icon { filter: grayscale(1); }
-.saved-over .saved-name { color: var(--secondary-text); font-weight: 500; }
-
-.interest-category { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: start; margin: 8px 0; }
-#interests-entries .interest-category > h4 { margin: 5px 0; font-size: 15px; font-weight: 550; color: var(--secondary-text); }
-.interest-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.interest-chips li { display: flex; max-width: 100%; min-width: 0; }
-.interest-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-
-/* === Dragging a chip === */
-/* Not interested comes within reach as one line, wherever the list is scrolled */
-.is-moving-favorite .interest-stance[data-stance="-1"] {
-    display: block; position: sticky; bottom: 0; padding: 10px;
-    background: var(--secondary-bg); box-shadow: 0 0 0 1px var(--border-color);
+/* === What is in it === */
+.interest-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
 }
-.is-moving-favorite .interest-stance[data-stance="-1"] .interest-category { display: none; }
-.interest-stance.is-drop-target { box-shadow: 0 0 0 2px var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, transparent); }
-.is-moving-favorite .interest-stance[data-stance="-1"].is-drop-target {
-    box-shadow: 0 0 0 2px var(--accent-color); background: color-mix(in srgb, var(--accent-color) 12%, var(--secondary-bg));
-}
-.interest-chip.is-dragging { opacity: 0.35; }
-.interest-chip.interest-drag-ghost { position: absolute; z-index: 10; pointer-events: none; opacity: 0.9; box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
 
-/* === Chip editor === */
-#interest-editor {
-    flex-shrink: 0; margin-bottom: 16px; padding: 16px;
-    border-radius: var(--radius-card); background: var(--menu-bg);
+.interest-groups:empty {
+    display: none;
 }
-#interest-editor strong { display: block; overflow-wrap: anywhere; margin-bottom: 10px; }
-#interest-editor input { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
-.interest-edit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-#interests-dialog #interests-status { flex-shrink: 0; padding-bottom: 12px; font-size: 15px; }
+
+.interest-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.interest-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.interest-chips li {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.interest-chips .tag-button {
+    max-width: 100%;
+    font-size: 15px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.interest-chip svg {
+    flex-shrink: 0;
+    margin-left: 1px;
+    opacity: .6;
+}
+
+/* Of no interest: not a choice, so without its color */
+.interest-disliked .interest-chip {
+    background: var(--tertiary-bg);
+    color: var(--primary-text);
+}
+
+@media (hover: hover) {
+    .interest-chip:hover svg {
+        opacity: 1;
+    }
+
+    .interest-disliked .interest-chip:hover {
+        background: var(--tertiary-hover-bg);
+    }
+}
+
+/* === My places === */
+.place-row {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-btn);
+}
+
+.place-row-open {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 46px;
+    padding: 5px 6px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: none;
+    color: var(--primary-text);
+    font: 500 15px/1.25 var(--font-display);
+    letter-spacing: -.02em;
+    text-align: left;
+}
+
+button.place-row-open {
+    cursor: pointer;
+}
+
+.place-row-icon.event-icon {
+    flex-shrink: 0;
+    width: 26px !important;
+    height: 26px !important;
+}
+
+.place-row-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.place-row-text b {
+    display: block;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.place-row-text small {
+    color: var(--secondary-text);
+    font-size: 14.5px;
+}
+
+.place-row-remove {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: none;
+    color: var(--secondary-text);
+    cursor: pointer;
+}
+
+@media (hover: hover) {
+    :is(button.place-row-open, .place-row-remove):hover {
+        background: var(--tertiary-bg);
+    }
+
+    .place-row-remove:hover {
+        color: var(--primary-text);
+    }
+}
+
+/* === The lower edge === */
+.interest-foot {
+    display: flex;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    gap: 5px;
+    padding: 10px 20px 16px;
+}
+
+/* How many events fit */
+#interests-dialog .interest-foot .interest-note {
+    flex: 0 0 100%;
+    padding-bottom: 3px;
+}
+
+#interests-dialog .interest-foot .interest-note:empty {
+    display: none;
+}
+
+.interest-foot .interest-show {
+    flex: 1;
+    background: var(--accent-color);
+    color: var(--ink);
+}
+
+.interest-foot button {
+    min-height: 40px;
+}
+
+.interest-foot button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+@media (hover: hover) {
+    .interest-foot .interest-show:not(:disabled):hover {
+        background: color-mix(in oklab, var(--accent-color), white 20%);
+    }
+}
+
+#interests-dialog #interests-status {
+    flex-shrink: 0;
+    order: 1; /* below the buttons, which come later */
+    padding: 0 20px 14px;
+    font-size: 15px;
+    line-height: 1.35;
+}
+
+.interest-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-text);
+    font: inherit;
+    text-decoration: underline 1px;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
 
 @media (max-width: 768px) {
-    #interests-dialog .interests-body { padding: 10px 16px 0; }
-    .interest-category { grid-template-columns: 72px minmax(0, 1fr); gap: 8px; }
-    :is(#interest-editor, .preference-controls, .saved-over) button { min-height: 36px; }
-    .interest-chip, .interest-suggestion-chip { min-height: 32px; }
-    #interests-dialog .saved-row .favorite-toggle { width: 44px; height: 44px; }
-}
+    .interests-body {
+        padding: 6px 16px 16px;
+    }
 
-/* Stars follow the title text at its inherited size and baseline. */
-.favorite-toggle {
-    display: inline-block; width: 1em; padding: 0; margin: 0; vertical-align: baseline;
-    border: none; border-radius: var(--radius-xs); background: transparent;
-    color: var(--summary-open); font: inherit; line-height: inherit; cursor: pointer;
+    #interests-dialog .modal-header {
+        padding-left: 16px;
+    }
+
+    #interests-dialog .modal-header h2 {
+        font-size: 23px;
+    }
+
+    :is(.interest-colors, .interest-icons) {
+        grid-template-columns: repeat(6, 1fr);
+    }
+
+    :is(.interest-swatch, .interest-icon) {
+        height: 40px;
+    }
+
+    .interest-foot {
+        padding: 10px 16px 14px;
+    }
+
+    #interests-dialog #interests-status {
+        padding: 0 16px 14px;
+    }
+
+    .interest-chips .tag-button {
+        min-height: 34px;
+        padding-inline: 9px;
+    }
+
+    .interest-result {
+        min-height: 42px;
+    }
 }
-.favorite-toggle[aria-pressed="false"] { color: color-mix(in srgb, var(--secondary-text) 70%, transparent); }
-@media (hover: hover) {
-    .favorite-toggle:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-}
-.favorite-toggle:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }

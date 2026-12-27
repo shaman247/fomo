@@ -309,5 +309,5 @@ const FormatSelector = (() => {
         setSelection(values);
         panel.attach();
     }
-    return { init, configure, groups: () => groups, updateCounts, count, categoryCount, visibleTypes, fromLegacyTags, selection, setSelection, groupState, setGroupSelection, matches, isSoleSelection, toggleSole, label, displayName };
+    return { init, configure, groups: () => groups, all: () => types, formatOf, updateCounts, count, categoryCount, visibleTypes, fromLegacyTags, selection, setSelection, groupState, setGroupSelection, matches, isSoleSelection, toggleSole, label, displayName };
 })();

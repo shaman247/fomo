@@ -11,17 +11,22 @@ const NOW = '2026-12-26T19:00:00Z'; // Saturday, 2pm in New York
 
 /** The headline for what is chosen. Dates are "2026-12-26". */
 function setup(now = NOW) {
+    let interests = '', number = 1, isPlaceSaid = false;
     const chosen = { dates: [], presets: [], times: null, isEvening: false, formats: null, formatLabel: '', areas: null, areaLabel: '', tags: {}, all: false };
     const { HeadlineText, Utils } = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['ui/headlineText.js', 'HeadlineText']], {
-        Date: fixedDate(now), window: {}, document: {}, __CITY__: { headline: HEADLINE },
+        Date: fixedDate(now), window: {}, document: {}, __CITY__: { headline: HEADLINE, conditionTags: ['Free', 'Age', 'Accessibility'] },
         UIManager: { getDates: () => chosen.dates.map(day => new Date(`${day}T00:00:00`)), isShowingAllDates: () => chosen.all, activePresets: () => chosen.presets },
         TimeSelector: { selection: () => chosen.times, isEvening: () => chosen.isEvening },
         FormatSelector: { selection: () => chosen.formats, label: () => chosen.formatLabel, displayName: name => name,
             groups: () => ({ Social: ['Party', 'Dance'], Performance: ['Concert', 'Recital'] }) },
         NeighborhoodSelector: { selection: () => chosen.areas, label: () => chosen.areaLabel },
-        TagStateManager: { getTagStates: () => chosen.tags }
+        Interests: { label: () => interests, isPlaceSaid: () => isPlaceSaid, selection: () => interests ? Array(number).fill('id') : null }, TagStateManager: { getTagStates: () => chosen.tags }
     });
-    const parts = ({ place = '', term = '', ...choice } = {}) => {
+    Utils.configureTagKinds({ '21+': ['Age'], Seniors: ['Age'], ASL: ['Accessibility'], Captions: ['Accessibility'] });
+    const parts = ({ place = '', term = '', interest = '', of = 1, hasPlace = false, ...choice } = {}) => {
+        isPlaceSaid = hasPlace;
+        interests = interest;
+        number = of;
         Object.assign(chosen, { dates: ['2026-12-26'], presets: ['Today'], times: ['now'], isEvening: false, formats: null, formatLabel: 'All Events',
             areas: null, areaLabel: 'Everywhere', tags: {}, all: false }, choice);
         return HeadlineText.compose({ place, term });
@@ -67,6 +72,17 @@ test('a day with a name of its own goes by it', () => {
     assert.deepEqual(['2027-11-25', '2027-11-18', '2027-05-31', '2027-05-24'].map(named), ['The Harvest', undefined, 'Spring Day', undefined], 'the 4th Thursday, the last Monday');
 });
 
+test('the interests that are on go before everything else', () => {
+    const { say, parts } = setup();
+    assert.deepEqual({ ...parts({ interest: 'dance nights' })[0] }, { text: 'Dance nights', kind: 'interest' });
+    assert.deepEqual({ ...parts({ interest: 'My Interests', of: 3 })[0] }, { text: 'My Interests', isName: true }, 'several have no page to open');
+    assert.equal(say({ interest: 'dance nights' }), 'Dance nights Today around Metro City');
+    assert.equal(say({ interest: 'dance nights', dates: ['2026-12-30'], presets: [] }), 'Dance nights on Wednesday around Metro City');
+    assert.equal(say({ interest: 'Dance in Eastside', hasPlace: true }), 'Dance in Eastside Today', 'its name has the place');
+    assert.equal(say({ interest: 'Dance in Eastside', hasPlace: true, areas: ['Pine Island'], areaLabel: 'Pine Island' }), 'Dance in Eastside Today in Pine Island');
+    assert.equal(say({ interest: 'Dance nights', formats: ['Concert'], formatLabel: 'Concert' }), 'Dance nights: Concerts Today around Metro City');
+});
+
 test('what is chosen comes first, and each word knows its filter', () => {
     const { say, parts } = setup();
     assert.deepEqual(Array.from(parts({ tags: { Free: 'selected', Comedy: 'required', 'venue:Library': 'selected', Kids: 'forbidden', Jazz: 'unselected' }, term: 'open mic ' }),
@@ -74,6 +90,10 @@ test('what is chosen comes first, and each word knows its filter', () => {
         ['Metro City', 'neighborhood'], ['without Kids', 'tag']]);
     assert.equal(say({ tags: { Free: 'selected' } }), 'Free Events Today around Metro City');
     assert.equal(say({ tags: { Jazz: 'selected', Blues: 'selected', Folk: 'selected' } }), 'Jazz, Blues & More Today around Metro City');
+    // Conditions narrow and stand beside it; topics are alternatives, joined with "&"
+    const today = (...tags) => say({ tags: Object.fromEntries(tags.map(tag => [tag, 'selected'])) }).replace(' Today around Metro City', '');
+    assert.deepEqual([today('Free', 'Food'), today('21+', 'Free', 'Comedy'), today('Family', 'Comedy'), today('Outdoor', 'Family'), today('Seniors', 'Crafts'), today('ASL', 'Free'), today('Captions', 'Film')],
+        ['Free Food', '21+ Free Comedy', 'Family & Comedy', 'Outdoor & Family Events', 'Crafts for Seniors', 'Free Events in ASL', 'Film with Captions']);
     const format = { formats: ['Concert'], formatLabel: 'Concert' };
     assert.equal(parts(format)[0].kind, 'format');
     assert.equal(say({ ...format, dates: ['2026-12-30'], presets: [] }), 'Concerts on Wednesday around Metro City');

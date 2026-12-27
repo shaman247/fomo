@@ -39,6 +39,14 @@ test('required and excluded tags travel in their own lists', () => {
     assert.deepEqual(params, { ...view, tags: ['Jazz'], requiredTags: ['Outdoor'], excludedTags: ['18+', 'Free'] });
 });
 
+test('a shared view has the interests that are on, each whole', () => {
+    const interests = ['Dance nights~tags:Swing,word:square dance~areas:Old Town', 'Zines%2C prints & 100%25~tags:A+B'];
+    const { url, params } = roundTrip({ interests });
+    assert.deepEqual(params.interests, interests);
+    assert.equal(url.searchParams.getAll('interest').length, 2);
+    assert.equal('interests' in roundTrip({}).params, false);
+});
+
 test('empty tag lists add nothing to the link', () => {
     const { url, params } = roundTrip({ tags: [], requiredTags: [], excludedTags: undefined });
     assert.deepEqual([...url.searchParams.keys()], ['lat', 'lng', 'zoom']);

@@ -1,7 +1,7 @@
 <?php
 /**
  * Calendar files. An event's next date ($id set by index.php), or the subscription of someone's
- * Favorites ($token), which calendar apps fetch again by themselves.
+ * saved events ($token), which calendar apps fetch again by themselves.
  */
 declare(strict_types=1);
 if (!isset($id) && !isset($token)) { http_response_code(404); exit; }
@@ -111,4 +111,4 @@ $entries = [];
 $dates = calendar_dates($saved)['dates'];
 find_venues(array_map(fn($date) => $date[1]['venue'], $dates)); // read together, not one by one
 foreach ($dates as [, $event, $o]) array_push($entries, ...ics_entry($event, $o, $saved['alert']));
-send_calendar(city('name') . ' favorites', $entries, 'favorites.ics', true);
+send_calendar(city('name') . ' saved events', $entries, 'saved-events.ics', true);

@@ -4,6 +4,9 @@ const DiscoveryRanking = (() => {
     const types = new Set(['place', 'event', 'tag', 'term']);
     const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     let entries = [];
+    let likes = []; // the tags, words and places of the reader's interests (Interests), which keeps them
+    let likesKey = '';
+    let taste = () => 0; // (event, place) => how well it fits those interests, 0 to 1
     let revision = 0;
     let cache = new WeakMap();
     const baselineCache = new WeakMap();
@@ -74,10 +77,39 @@ const DiscoveryRanking = (() => {
 
     function reindex() {
         Object.values(indexes).forEach(index => index.clear());
-        entries.forEach(e => indexes[e.type].set(e.id, e));
+        // What is of no interest stays so when an interest has it, too
+        [...likes, ...entries].forEach(e => indexes[e.type].set(e.id, e));
         revision++;
         cache = new WeakMap();
-        if (typeof SimilarityModel !== 'undefined') SimilarityModel.setPreferences(entries);
+        if (typeof SimilarityModel !== 'undefined') SimilarityModel.setPreferences([...entries, ...likes.filter(like => indexes[like.type].get(like.id) === like)]);
+    }
+
+    /**
+     * @param {Array<{type: 'tag'|'term'|'place', id: string, label: string}>} wanted - Liked as well, for as long as the reader's
+     *   interests have them. What is like them comes first; how well an event fits them is said by setTaste
+     * @param {string} [key] - Changes with everything that `taste` goes by
+     */
+    function setLikes(wanted, key = '') {
+        const next = wanted.map(like => clean({ ...like, stance: 1 })).filter(Boolean), nextKey = key + JSON.stringify(next);
+        if (nextKey === likesKey) return;
+        likesKey = nextKey;
+        likes = next;
+        reindex();
+    }
+
+    const setTaste = fit => { taste = fit; };
+
+    /** Forgets these, now that an interest has them. @param {Array<{type: string, id: string}>} taken - Some of `entries()` */
+    function drop(taken) {
+        const keys = new Set(taken.map(({ type, id }) => `${type}:${id}`));
+        entries = entries.filter(({ type, id }) => !keys.has(`${type}:${id}`));
+        publish(false);
+    }
+
+    /** A stored label is "name — venue" or "name — address"; the name can hold a dash too. */
+    function splitLabel(label) {
+        const at = label.lastIndexOf(' — ');
+        return at < 0 ? [label, ''] : [label.slice(0, at), label.slice(at + 3)];
     }
 
     function load() {
@@ -93,11 +125,12 @@ const DiscoveryRanking = (() => {
         reindex();
     }
 
-    function publish(notify = true) {
+    /** @param {string} [type] - what was changed, if it is one kind only: a star changes no other event's score */
+    function publish(notify = true, type = null) {
         reindex();
         try { localStorage.setItem(storageKey, JSON.stringify(entries)); storageAvailable = true; }
         catch (_) { storageAvailable = false; }
-        if (notify) document.dispatchEvent(new CustomEvent('fomo:preferences-changed'));
+        if (notify) document.dispatchEvent(new CustomEvent('fomo:preferences-changed', { detail: { type } }));
     }
 
     function set(type, id, label, stance) {
@@ -106,7 +139,7 @@ const DiscoveryRanking = (() => {
         const index = entries.findIndex(old => old.type === e.type && old.id === e.id);
         if (index < 0 && entries.length >= 200) return false;
         if (index < 0) entries.push(e); else entries[index] = e;
-        publish();
+        publish(true, type);
         return true;
     }
 
@@ -127,15 +160,7 @@ const DiscoveryRanking = (() => {
 
     function remove(type, id) {
         entries = entries.filter(e => !(e.type === type && e.id === id));
-        publish();
-    }
-
-    function renameTerm(id, label) {
-        const old = indexes.term.get(id);
-        const next = old && clean({ ...old, id: label, label });
-        if (!next) return false;
-        entries = entries.filter(e => e.type !== 'term' || (e.id !== id && e.id !== next.id));
-        entries.push(next); publish(); return true;
+        publish(true, type);
     }
 
     function baseline(event) {
@@ -198,7 +223,7 @@ const DiscoveryRanking = (() => {
         const cached = cache.get(event);
         if (cached && cached.pk === pk && cached.description === event.description) return cached.value;
         const matches = [];
-        const add = entry => { if (entry) matches.push(entry); };
+        const add = entry => { if (entry && !likes.includes(entry)) matches.push(entry); }; // `taste` has weighed those
         add(indexes.event.get(String(event.id)));
         const legacyPlace = `${normalize(place?.name)}|${normalize(place?.address)}`;
         add(indexes.place.get(pk) || (!ambiguousPlaces.has(legacyPlace) && indexes.place.get(legacyPlace)));
@@ -212,7 +237,7 @@ const DiscoveryRanking = (() => {
                 if (fields.some(field => field.includes(` ${term} `))) add(entry);
             });
         }
-        const personal = matches.reduce((sum, e) => sum + e.stance, 0);
+        const personal = matches.reduce((sum, e) => sum + e.stance, 0) + taste(event, place);
         const appeal = baseline(event);
         const similarity = typeof SimilarityModel !== 'undefined' ? SimilarityModel.score(event) : 0;
         // event.timing and event.hoursPlace: from FilterManager, for the dates and times on screen
@@ -247,7 +272,7 @@ const DiscoveryRanking = (() => {
             document.dispatchEvent(new CustomEvent('fomo:preferences-changed'));
         }
     });
-    return { normalize, placeKey, set, migratePlaces, migrateTagAliases, remove, renameTerm, details, score, baseline, timing, topPlaces,
+    return { normalize, placeKey, set, migratePlaces, migrateTagAliases, setLikes, setTaste, drop, splitLabel, remove, details, score, baseline, timing, topPlaces,
         entries: () => entries.map(e => ({ ...e })), revision: () => revision,
         canPersist: () => storageAvailable,
         stance: (type, id) => indexes[type]?.get(['tag', 'term'].includes(type) ? normalize(id) : String(id))?.stance || 0 };

@@ -709,8 +709,8 @@ const Utils = (() => {
 
     /**
      * The selector a filter tag belongs to: 'venue' (Venues) or 'tag' (Tags,
-     * plus organizers and search-panel keywords). Selected tags OR within a
-     * facet and AND across facets, so Film + Outdoor means outdoor film events.
+     * plus organizers and search-panel keywords). How selected tags combine is
+     * said by tagGroup.
      * Mirrors the Venues selector's membership when it is loaded.
      */
     function tagFilterFacet(tag) {
@@ -718,18 +718,55 @@ const Utils = (() => {
         return isVenue ? 'venue' : 'tag';
     }
 
+    // Conditions say how an event is (Free, 21+, Virtual), not what it is about. The city config names their
+    // roots; what lies only below one of them is a condition as well: 21+ below Age, but not Online Learning,
+    // which is below Education, too.
+    const conditionRoots = globalThis.__CITY__?.conditionTags || [];
+    let conditions = new Map(conditionRoots.map(root => [root, root])), tagsAbove = {};
+
+    /** Called when the tags have loaded. @param {Object<string, string[]>} parentsOf */
+    function configureTagKinds(parentsOf) {
+        tagsAbove = parentsOf || {};
+        conditions = new Map(conditionRoots.map(root => [root, root]));
+        const rootOf = (tag, seen) => {
+            if (conditions.has(tag)) return conditions.get(tag);
+            const parents = tagsAbove[tag] || [];
+            if (!parents.length || seen.has(tag)) return '';
+            seen.add(tag);
+            const roots = new Set(parents.map(parent => rootOf(parent, seen)));
+            return roots.size === 1 ? [...roots][0] : '';
+        };
+        for (const tag of Object.keys(tagsAbove)) {
+            const root = rootOf(tag, new Set());
+            if (root) conditions.set(tag, root);
+        }
+    }
+
+    /** The root of the conditions a tag belongs to: 'Age' for 21+; '' for a topic. */
+    const conditionOf = tag => conditions.get(tag) || '';
+
+    /** Whether a tag is part of another: Swing of Dance. */
+    function isTagBelow(tag, other, seen = new Set()) {
+        if (seen.has(tag)) return false;
+        seen.add(tag);
+        return (tagsAbove[tag] || []).some(parent => parent === other || isTagBelow(parent, other, seen));
+    }
+
+    /** What a tag is an alternative to: other topics, other venue types, or conditions of the same kind. */
+    const tagGroup = tag => conditionOf(tag) || tagFilterFacet(tag);
+
     /**
-     * Groups selected (non-required) tags by facet. A facet with a required tag
-     * contributes no group: its required tags already gate it, matching the
-     * single-facet rule that required supersedes selected.
-     * @returns {Array<Set>} one Set per facet; an event must match one tag of each
+     * Groups selected (non-required) tags, see tagGroup: Free and Food are free
+     * food. A group with a required tag contributes none: its required tags
+     * already gate it, matching the rule that required supersedes selected.
+     * @returns {Array<Set>} one Set per group; an event must match one tag of each
      */
     function selectedFacetGroups(selectedTags, requiredTags) {
-        const requiredFacets = new Set([...requiredTags].map(tagFilterFacet));
+        const requiredFacets = new Set([...requiredTags].map(tagGroup));
         const groups = new Map();
         for (const tag of selectedTags) {
             if (requiredTags.has(tag)) continue;
-            const facet = tagFilterFacet(tag);
+            const facet = tagGroup(tag);
             if (requiredFacets.has(facet)) continue;
             if (!groups.has(facet)) groups.set(facet, new Set());
             groups.get(facet).add(tag);
@@ -860,6 +897,10 @@ const Utils = (() => {
         matchesTagSets,
         eventFilterTags,
         tagFilterFacet,
+        tagGroup,
+        conditionOf,
+        isTagBelow,
+        configureTagKinds,
         isValidUrl,
         buildEventDateTime,
         formatDateShort,

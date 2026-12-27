@@ -1,5 +1,6 @@
-/* The calendar panel under the Favorites lists (js/ui/favoritesCalendar.js). Follows #interest-editor and its buttons. */
-#calendar-feed { flex-shrink: 0; max-height: 60%; overflow-y: auto; margin-bottom: 16px; border-radius: var(--radius-card); background: var(--menu-bg); }
+/* The calendar panel below what is saved (js/ui/savedCalendar.js, savedView.js) */
+#calendar-feed { border-radius: var(--radius-card); background: var(--menu-bg); font-size: 16px; line-height: 1.35; }
+#calendar-feed :is(p, small) { margin: 0; }
 #calendar-feed > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 8px 14px; border-radius: inherit; color: var(--primary-text); cursor: pointer; list-style: none; }
 #calendar-feed > summary::-webkit-details-marker { display: none; }
 #calendar-feed > summary::after { margin: 0 4px 0 auto; transform: rotate(-90deg); }
@@ -9,7 +10,7 @@
 }
 #calendar-feed > summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 .calendar-feed-body { display: grid; gap: 12px; padding: 4px 14px 14px; }
-#interests-dialog .calendar-feed-small, .calendar-feed-check small { font-size: 14.5px; color: var(--secondary-text); }
+#calendar-feed .calendar-feed-small, .calendar-feed-check small { font-size: 14.5px; color: var(--secondary-text); }
 .calendar-feed-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .calendar-feed-actions :is(button, a) { display: inline-flex; align-items: center; min-height: 36px; box-sizing: border-box; padding: 7px 12px; border: 0; border-radius: var(--radius-pill); background: var(--menu-tint); color: var(--primary-text); font: inherit; letter-spacing: -0.02em; line-height: 1.2; text-decoration: none; cursor: pointer; }
 @media (hover: hover) {
@@ -20,5 +21,6 @@
 .calendar-feed-check input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent-color); }
 .calendar-feed-check small { display: block; }
 .calendar-feed-alert { display: flex; gap: 10px; align-items: center; }
-#interests-dialog #calendar-feed-status { flex-shrink: 0; padding-bottom: 12px; font-size: 14.5px; overflow-wrap: anywhere; }
+#calendar-feed-status { margin: 0; padding: 8px 6px 0; font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; }
+#calendar-feed select { padding: 8px 23px 8px 10px; border: 0; border-radius: var(--radius-pill); background-color: var(--tertiary-bg); color: var(--primary-text); font: inherit; }
 @media (max-width: 768px) { .calendar-feed-actions :is(button, a), #calendar-feed select { min-height: 44px; } }

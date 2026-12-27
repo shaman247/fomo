@@ -115,6 +115,33 @@
     from { background: var(--tertiary-hover-bg); }
 }
 
+/* Something to do with all of a part */
+.list-part-action {
+    align-self: center;
+    margin: -4px 0 -4px auto;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+    color: var(--primary-text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+    cursor: pointer;
+}
+
+@media (hover: hover) {
+    .list-part-action:hover {
+        background: var(--tertiary-hover-bg);
+    }
+}
+
+.list-part-action:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+}
+
 .list-part.is-arrived {
     border-radius: var(--radius-btn);
     animation: list-part-arrive .55s ease-out;
@@ -158,9 +185,14 @@
     align-items: center;
     min-height: 64px;
     box-sizing: border-box;
-    padding: 4px 8px 4px 4px;
+    padding: 4px 36px 4px 4px;
     border-radius: var(--radius-btn-lg);
     cursor: pointer;
+}
+
+/* With the star, which lies beside it (saved.css) */
+.list-row-item {
+    position: relative;
 }
 
 /* Its card is open, or was the last one that was */
@@ -169,7 +201,7 @@
 }
 
 @media (hover: hover) {
-    .list-row:hover {
+    :is(.list-row:hover, .list-row:has(+ .save-toggle:hover)) {
         background-color: var(--tertiary-bg);
     }
 }
@@ -318,6 +350,33 @@
 .list-row-where > * + *::before,
 .list-row-first > * + *::before {
     content: '· ';
+}
+
+/* What it has of the interest that is on, in the color of that interest (--own, InterestLook) */
+.list-row:has(.list-row-why) {
+    grid-template-areas: "time name" "time where" "time why";
+    align-content: center;
+}
+
+.list-row-why {
+    grid-area: why;
+    overflow: hidden;
+    margin-top: 2px;
+    color: var(--secondary-text);
+    font-size: 14px;
+    font-weight: 620;
+    line-height: 1.2;
+    letter-spacing: -.02em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.list-row-reason {
+    color: color-mix(in oklab, var(--own, var(--paper-other)), var(--primary-text) 25%);
+}
+
+:root[data-theme="light"] .list-row-reason {
+    color: color-mix(in oklab, var(--own, var(--paper-other)), var(--primary-text) 62%);
 }
 
 /* === What the List Leaves Out === */

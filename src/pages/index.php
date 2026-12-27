@@ -6,7 +6,7 @@
  *   /event/123-any-words          page            /venue/45-any-words
  *   /event/123-any-words.png      preview picture /venue/45-any-words.png
  *   /event/123-any-words.ics      the next date as a calendar file
- *   /calendar/<32 hex>.ics        a visitor's Favorites as a calendar (api/calendar.php makes them)
+ *   /calendar/<32 hex>.ics        a visitor's saved events as a calendar (api/calendar.php makes them)
  *   /events/brooklyn/free/this-weekend    a list (list.php); with .json at the end, as data
  *   /mcp                            the same lists as tools for AI assistants (mcp.php)
  *   /sitemap.xml, /sitemap-lists.xml, /sitemap-events.xml, /sitemap-venues.xml

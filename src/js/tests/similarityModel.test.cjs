@@ -255,6 +255,15 @@ test('suggestions exclude both stances and prefer related candidates', async () 
     assert.equal(suggestions[0].id, 'trumpet');
 });
 
+test('suggestions can go by a few tags instead of all that is liked', async () => {
+    const { r, m } = setup();
+    r.set('tag', 'Pottery', 'Pottery', 1);
+    await m.load(); await settle();
+    const names = async near => (await m.suggest('tag', ['Jazz', 'Trumpet', 'Pottery', 'Ceramics'], 6, near)).map(({ label }) => label).join();
+    assert.equal(await names(['jazz']), 'Trumpet');
+    assert.equal((await names([])).split(',').length, 4, 'with nothing to go by, what many events have');
+});
+
 test('model arrival invalidates previously cached exact-only scores', async () => {
     const { r, m } = setup();
     const event = { id: 2, tags: [] };
@@ -365,4 +374,14 @@ test('a rotated dct-int8 generation decodes with the same scorer and keeps every
     }
     assert.ok(scores[0].some(value => value !== 0));
     scores[1].forEach((value, i) => assert.ok(Math.abs(value - scores[0][i]) < 1e-6, `${value} != ${scores[0][i]}`));
+});
+
+test('how much an event is about a tag of its own; null where nothing is known', async () => {
+    const { r, m } = setup();
+    assert.equal(m.about({ id: 2 }, 'jazz'), null, 'not loaded yet');
+    r.set('tag', 'jazz', 'Jazz', 1);
+    await m.load(); await settle();
+    assert.equal(m.about({ id: 2 }, 'jazz') > .99, true);
+    assert.equal(m.about({ id: 3 }, 'jazz'), 0);
+    assert.deepEqual([m.about({ id: 99 }, 'jazz'), m.about({ id: 2 }, 'chess')], [null, null]);
 });

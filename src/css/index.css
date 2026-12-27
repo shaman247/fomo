@@ -37,7 +37,9 @@
 @import './sheet.css';         /* Unified list/search sheet (desktop left, mobile bottom) */
 @import './modals.css';        /* Dialogs, settings, and notifications */
 
+@import './own-row.css';       /* Everything, saved events and interests, below the headline */
+@import './saved.css';
 @import './interests.css';
-@import './favorites-calendar.css';
+@import './saved-calendar.css';
 @import 'structured-search.css';
 @import './motion.css';        /* Press feedback; extends the transitions above */

@@ -38,7 +38,10 @@ keywords as `keywords`, venue filter keys as `venue:<name>`, and plain location
 keywords separately. Display labels omit the namespace. Same-name filters remain
 independent in Tags and Venues, including required/excluded states. Selected
 filters OR within a selector and AND across Tags and Venues (Film + Outdoor =
-outdoor film events; `Utils.tagFilterFacet`). Legacy
+outdoor film events; `Utils.tagFilterFacet`). Conditions narrow the topics as
+well (Free + Food = free food): `frontend.condition_tags` names their roots
+(Accessibility, Age, Free, Virtual), and a tag whose parents all lead to one of
+them is a condition of that kind (`Utils.tagGroup`). Legacy
 unambiguous venue links redirect to scoped keys; ambiguous names keep the event
 meaning. Area URLs keep their plain names.
 
@@ -203,7 +206,7 @@ The user rejected genre roots (Horror and Mystery as top-level topics) and asked
      not evidence.
   3. Otherwise the **bare tag**: a search keyword, with no chip and no media root (user ruling F1). The older
      Drama, Musical and Biography splits follow the same rule, including the keyword fallback (F2).
-  4. Old links and Favorites to a bare split name are not redirected (F3).
+  4. Old links and interests with a bare split name are not redirected (F3).
 - **R7. Children of a split tag.**
   - A curated child with < 5 live members is demoted to a keyword (2026-11-20: Body Horror, Supernatural, Vampire,
     Crime Thriller, Psychological Thriller).
@@ -305,7 +308,7 @@ venue memberships, crawl/website names, incoming aliases, rewrite destinations,
 disambiguation references, and DAG edges. Source IDs remain as keyword rows; blocks
 are retained/copied. Format identities and alias chains in the supplied mapping are
 rejected. The public export includes `tag_redirects` for retired name compatibility;
-Favorites and old tag links migrate to canonical names. See
+Interests and old tag links migrate to canonical names. See
 [the format/alias implementation](../notes/format-selector-2026-09-08.md).
 
 **Search/filter contract** (2026-09-08): event text search includes event tags,

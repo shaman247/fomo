@@ -155,14 +155,20 @@
     -webkit-text-stroke-width: 4.5px;
 }
 
-.event-card-name .favorite-toggle[aria-pressed] {
-    width: 26px;
-    height: 26px;
+.event-card-name .save-toggle[aria-pressed] {
+    width: 28px;
+    height: 28px;
     margin: 0 84px 0 2px; /* the end of the name goes to the next line before the star gets onto the picture */
+    background: color-mix(in srgb, currentColor 14%, transparent);
     color: inherit;
     font-size: 19px;
-    letter-spacing: 0;
-    vertical-align: 1px;
+    vertical-align: -5px;
+}
+
+@media (hover: hover) {
+    .event-card-name .save-toggle[aria-pressed]:hover {
+        background: color-mix(in srgb, currentColor 26%, transparent);
+    }
 }
 
 /* Focus is moved here when a card opens or turns: it says what the card is, it is no control */
@@ -349,6 +355,12 @@
     color: var(--ink);
 }
 
+/* What it has of the interests that are on, in the color of that interest */
+.popup-tags-container .tag-button[data-wanted]:not(.state-selected, .state-required, .state-forbidden) {
+    background: var(--own, var(--paper-other));
+    color: var(--ink);
+}
+
 .maplibre-popup-content .tag-button.state-forbidden {
     background: none;
     box-shadow: inset 0 0 0 1px var(--border-color);
@@ -522,7 +534,7 @@
     margin-left: 0;
 }
 
-.event-card-more .event-row + .list-part-more {
+.event-card-more .event-row-item + .list-part-more {
     margin-top: 6px;
 }
 
@@ -534,6 +546,10 @@
     letter-spacing: -.01em;
 }
 
+.event-row-item {
+    position: relative;
+}
+
 .event-row {
     display: flex;
     align-items: center;
@@ -541,7 +557,7 @@
     box-sizing: border-box;
     width: calc(100% + 16px);
     margin: 0 -8px;
-    padding: 5px 8px;
+    padding: 5px 38px 5px 8px;
     border: 0;
     border-radius: var(--radius-control);
     background: none;
@@ -552,7 +568,7 @@
 }
 
 @media (hover: hover) {
-    .event-row:hover {
+    :is(.event-row:hover, .event-row:has(+ .save-toggle:hover)) {
         background: var(--tertiary-bg);
     }
 }
@@ -633,14 +649,6 @@
     border-top: 0;
 }
 
-/* The small controls in running text answer a little beyond their letters: the
-   padding makes them 24px high, the margins keep the text where it was. */
-.maplibre-popup-content :is(h3, .venue-card-name) .favorite-toggle {
-    box-sizing: content-box;
-    padding: 4px;
-    margin: -4px;
-}
-
 /* === Calendar Menu === */
 /* A popover with the surface and rows of the filter menus */
 .popup-calendar-menu {
@@ -703,11 +711,11 @@
    areas grow towards empty space, so they don't take taps meant for the control
    next to them. */
 @media (pointer: coarse) {
-    .maplibre-popup-content :is(.favorite-toggle, .event-card-link, .event-card-about) {
+    .maplibre-popup-content :is(h2 > .save-toggle, .follow-toggle, .event-card-link, .event-card-about) {
         position: relative;
     }
 
-    .maplibre-popup-content :is(.favorite-toggle, .event-card-link, .event-card-about)::before {
+    .maplibre-popup-content :is(h2 > .save-toggle, .follow-toggle, .event-card-link, .event-card-about)::before {
         content: '';
         position: absolute;
         top: 50%;
@@ -717,7 +725,7 @@
         transform: translateY(-50%);
     }
 
-    .maplibre-popup-content .favorite-toggle::before {
+    .maplibre-popup-content h2 > .save-toggle::before {
         left: -2px;
         width: 44px;
     }
