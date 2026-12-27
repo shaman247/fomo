@@ -75,6 +75,10 @@ function full_address(array $venue): string
     return $venue['address'] === '' || stripos($venue['address'], $name) === 0 ? ($venue['address'] ?: $name) : "$name, {$venue['address']}";
 }
 
+/** An address without the country, and a tag without what tells it from its namesakes ("Storytelling / Theater"), as in the app. */
+function short_address(string $address): string { return preg_replace('~, (?:USA|United States)$~D', '', $address) ?? $address; }
+function tag_name(string $tag): string { return explode(' / ', $tag, 2)[0]; }
+
 /** Whether there is no place to go to: the venue is then only who holds it. Hybrid and unclear events are not. */
 function is_online_only(array $event): bool { return !empty($event['onlineOnly']); }
 
@@ -170,7 +174,9 @@ function next_date(array $upcoming): ?array
 }
 
 function clock(DateTimeInterface $time): string { return str_replace(':00', '', $time->format('g:ia')); }
-function hours(array $o): string { return !$o['isTimed'] ? '' : clock($o['start']) . ($o['end'] ? ' – ' . clock($o['end']) : ''); }
+function hours(array $o): string { return !$o['isTimed'] ? '' : clock($o['start']) . ($o['end'] ? ' to ' . clock($o['end']) : ''); }
+function is_live(array $o): bool { return $o['isOn'] && !$o['isRun'] && $o['isTimed']; }
+function live_text(array $o): string { return $o['end'] ? 'Now until ' . clock($o['end']) : 'Now since ' . clock($o['start']); } // as in the app (eventTimes.js)
 function short_day(string $day): string { $d = at($day, 0); return $d->format($d->format('Y') === now()->format('Y') || $d < now()->modify('+6 months') ? 'M j' : 'M j, Y'); }
 
 /** "Tonight", "Today", "Tomorrow" or "Sat, Jan 9". */
@@ -185,11 +191,11 @@ function day_name(array $o): string
 function run_text(array $o): string
 {
     $isOpen = ($o['precision']['end'] ?? '') === 'open';
-    if ($o['day'] > now()->format('Y-m-d')) return short_day($o['day']) . ($isOpen ? ', no end date listed' : ' – ' . short_day($o['lastDay']));
+    if ($o['day'] > now()->format('Y-m-d')) return short_day($o['day']) . ($isOpen ? ', no end date listed' : ' to ' . short_day($o['lastDay']));
     return $isOpen ? 'Ongoing' : 'Through ' . short_day($o['lastDay']);
 }
 
-/** One line for previews and lists: "Sat, Dec 26, 8pm – 10pm". $isRelative: "Tonight" instead of the date. */
+/** One line for previews and lists: "Sat, Dec 26, 8pm to 10pm". $isRelative: "Tonight" instead of the date. */
 function date_line(array $o, bool $isRelative = false): string
 {
     if ($o['isRun']) return run_text($o) . (hours($o) !== '' ? ', ' . hours($o) : '');
@@ -214,7 +220,7 @@ function date_list(array $upcoming): array
     }
     foreach ($ranges as [$from, $to, $text]) {
         $name = fn($day) => at($day, 0)->format('D') . ', ' . short_day($day);
-        $lines[] = [$from, $name($from) . ($to > $from ? ' – ' . $name($to) : '') . ($text !== '' ? ": $text" : '')];
+        $lines[] = [$from, $name($from) . ($to > $from ? ' to ' . $name($to) : '') . ($text !== '' ? ": $text" : '')];
     }
     usort($lines, fn($a, $b) => $a[0] <=> $b[0]);
     return array_column($lines, 1);

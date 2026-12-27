@@ -4,7 +4,7 @@
  * Handles the search input UI functionality including:
  * - Debounced search input handling
  * - Special search term detection (debug, noto)
- * - Mobile sheet auto-open on typing, in front of any open venue
+ * - Mobile sheet auto-open on typing, in front of any open venue and clear of the keyboard
  * - Telling screen readers what a search came to, once typing stops
  * - Search input event management
  *
@@ -28,6 +28,7 @@ const SearchController = (() => {
         searchTimer: null,
         searchVersion: 0,
         settledTimer: null,
+        screenKeyboard: null,   // media query: whether the keyboard is one on the screen
         // DOM elements
         searchInputDOM: null,
         announcementDOM: null,
@@ -49,6 +50,10 @@ const SearchController = (() => {
     function handleSearchKeydown(e) {
         if (e.key === 'Escape') {
             clearSearch({ keepFocus: true });
+        } else if (e.key === 'Enter' && Utils.isMobileLayout()) {
+            // The results are there already: the keyboard goes, and the map comes back above them
+            state.searchInputDOM.blur();
+            Sheet.lowerAfterTyping();
         }
     }
 
@@ -76,7 +81,9 @@ const SearchController = (() => {
     function showResults(on) {
         if (typeof Sheet === 'undefined' || !Utils.isMobileLayout()) return;
         Sheet.showResultsOverDetail(on);
-        if (on && Sheet.getCurrentSnap() < Sheet.SNAP_PEEK) Sheet.open();
+        if (!on) return;
+        if (state.screenKeyboard?.matches) Sheet.raiseForTyping();
+        else if (Sheet.getCurrentSnap() < Sheet.SNAP_PEEK) Sheet.open();
     }
 
     function scheduleSearch(term) {
@@ -147,7 +154,19 @@ const SearchController = (() => {
         state.announcementDOM.setAttribute('role', 'status');
         document.body.appendChild(state.announcementDOM);
 
-        // Add keydown handler for Escape
+        // Fingers type on the screen, and that keyboard covers the lower half of it
+        state.screenKeyboard = window.matchMedia?.('(pointer: coarse)');
+
+        // The button in the box. It leaves the keyboard as it is, unless there is nothing to clear.
+        const clearButton = document.getElementById('clear-search-btn');
+        clearButton?.addEventListener('pointerdown', (e) => e.preventDefault());
+        clearButton?.addEventListener('click', () => {
+            const isTyping = document.activeElement === state.searchInputDOM && !!state.searchInputDOM.value;
+            clearSearch({ keepFocus: isTyping });
+            if (!isTyping) Sheet.lowerAfterTyping();
+        });
+
+        // Add keydown handler for Escape and Enter
         state.searchInputDOM.addEventListener('keydown', handleSearchKeydown);
 
         state.searchInputDOM.addEventListener('input', (e) => {

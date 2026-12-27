@@ -2,21 +2,23 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createUiDocument, load } = require('./helpers/uiHarness.cjs');
 
-function setup({ mobile = false, listed = 0 } = {}) {
+function setup({ mobile = false, listed = 0, touch = false } = {}) {
     const document = createUiDocument();
     const container = document.createElement('div');
     const input = Object.assign(document.createElement('input'), { id: 'omni-search-input', value: '' });
-    document.body.append(input, container);
+    const clearButton = Object.assign(document.createElement('button'), { id: 'clear-search-btn' });
+    document.body.append(input, clearButton, container);
     const log = [], timers = [];
     const app = { allDates: false, missing: null, listed, formats: null, areas: null, times: null, queryActive: false, snap: 0 };
     const sheet = {
         SNAP_PEEK: 0.5, open: () => { log.push('open'); app.snap = 0.5; }, isOpen: () => true, isBrowseVisible: () => true, getOpenCount: () => 1,
-        getCurrentSnap: () => app.snap, showResultsOverDetail: on => log.push(on ? 'results' : 'venue')
+        getCurrentSnap: () => app.snap, showResultsOverDetail: on => log.push(on ? 'results' : 'venue'),
+        raiseForTyping: () => log.push('raise'), lowerAfterTyping: () => log.push('lower')
     };
     const selector = { init() {}, refresh() {} };
     const ctx = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['tags/tagStateManager.js', 'TagStateManager'], ['tags/sectionRenderer.js', 'SectionRenderer'],
         ['tags/searchController.js', 'SearchController'], ['tags/filterPanelUI.js', 'FilterPanelUI']], {
-        document, localStorage: { getItem: () => null }, window: { innerWidth: mobile ? 375 : 1280 },
+        document, localStorage: { getItem: () => null }, window: { innerWidth: mobile ? 375 : 1280, matchMedia: () => ({ matches: touch }) },
         CSS: { escape: String },
         setTimeout: fn => timers.push(fn), clearTimeout() {}, requestAnimationFrame: fn => timers.push(fn),
         Sheet: sheet, TagSelector: selector, VenueSelector: selector, GestureHandler: { init() {} },
@@ -28,7 +30,12 @@ function setup({ mobile = false, listed = 0 } = {}) {
             applyPreset: label => log.push(`preset ${label}`) },
         FomoQueries: { query: () => null, active: () => app.queryActive },
         ListView: { count: events => events.length, render: key => { log.push('list'); app.listKey = key; return app.listed; }, teardown() {},
-            describe: event => ({ time: event.time, venue: event.venue }) },
+            isFoundHeld: () => app.isHeld, createRows: items => items.map(({ event, isOnMap }) => {
+                const row = document.createElement('div'), card = document.createElement('div');
+                card.className = 'list-row'; card.tabIndex = 0; card.textContent = event.name; row.append(card);
+                row.classList.toggle('is-off-map', !isOnMap);
+                return row;
+            }) },
         IconManager: { createElement: () => document.createElement('span'), cacheKey: () => '' },
         Analytics: { count: name => log.push(`count ${name}`) },
         SearchManager: { describe: () => ({ corrected: null, presets: [], isDated: false, isOpen: false, ...app.understood }), groupAndSortResults: results => {
@@ -41,15 +48,42 @@ function setup({ mobile = false, listed = 0 } = {}) {
     const P = ctx.FilterPanelUI;
     P.init({ allAvailableTags: ['Jazz', 'Rock'], resultsContainerDOM: container, onFilterChangeCallback: () => log.push('filtered'),
         performSearch() {}, getSearchTerm: () => '', initialGlobalFrequencies: {} });
-    P.setAppProviders({ getMissingParts: () => app.missing, getEvent: id => app.eventsById?.[id], getLocation: key => app.places?.[key] });
+    P.setAppProviders({ getMissingParts: () => app.missing, getEvent: id => app.eventsById?.[id] ?? { id, name: `Event ${id}`, locationKey: 'k' }, getLocation: key => app.places?.[key] });
     P.initOmniSearch({});
     const message = () => container.querySelector('.results-message p')?.textContent ?? null;
     const buttons = () => container.querySelectorAll('.results-message button').map(b => b.textContent);
     const press = label => container.querySelectorAll('.results-message button').find(b => b.textContent === label).click();
     const type = value => { input.value = value; input.dispatch('input'); };
-    return { ctx, P, app, log, container, input, document, message, buttons, press, type, timers };
+    return { ctx, P, app, log, container, input, document, message, buttons, press, type, timers, clearButton };
 }
 const found = (type, ref, extra = {}) => ({ type, ref, displayName: extra.name || String(ref), isVisible: false, ...extra });
+
+test('back from an event the results are where the reader left them; another search starts at the top', () => {
+    const { P, container } = setup({ mobile: true });
+    const results = [found('event', 1), found('event', 2)];
+    P.render(results, 'jazz');
+    container.clientHeight = 300;
+    container.scrollTop = 200;
+    container.dispatch('scroll');
+    container.clientHeight = 0; // behind the card
+    container.scrollTop = 0;
+    container.dispatch('scroll');
+    P.render(results, 'jazz');
+    P.render(results, 'jazz');
+    assert.equal(container.scrollTop, 200);
+    P.render(results, 'jazz trio');
+    assert.equal(container.scrollTop, 0);
+});
+
+test('the X of an empty search box closes it, for on a phone it is a button until then', () => {
+    const { input, clearButton, document, type } = setup({ mobile: true });
+    input.focus();
+    type('jazz');
+    clearButton.click();
+    assert.deepEqual([input.value, document.activeElement === input], ['', true], 'the keyboard stays for another try');
+    clearButton.click();
+    assert.equal(document.activeElement === input, false);
+});
 
 test('typing on a phone brings the results in front of an open venue; emptying the box brings it back', () => {
     const { app, log, type, input } = setup({ mobile: true });
@@ -64,6 +98,35 @@ test('typing on a phone brings the results in front of an open venue; emptying t
     input.value = 'jazz';
     input.click();
     assert.deepEqual(log, ['results'], 'back from a venue opened out of the results');
+});
+
+test('typed on the screen, the results are raised clear of the keyboard; its search key puts it away', () => {
+    const { log, type, input, document } = setup({ mobile: true, touch: true });
+    input.focus();
+    type('jazz');
+    assert.deepEqual(log, ['results', 'raise']);
+    input.dispatch('keydown', { key: 'Enter' });
+    assert.deepEqual(log, ['results', 'raise', 'lower']);
+    assert.notEqual(document.activeElement, input);
+    assert.equal(input.value, 'jazz', 'the search stays');
+
+    const desktop = setup();
+    desktop.input.focus();
+    desktop.input.dispatch('keydown', { key: 'Enter' });
+    assert.deepEqual([desktop.log, desktop.document.activeElement === desktop.input], [[], true]);
+});
+
+test('the button in the search box empties it, and leaves the keyboard as it was', () => {
+    const { log, type, input, clearButton, document } = setup({ mobile: true, touch: true });
+    input.focus();
+    type('jazz');
+    assert.equal(clearButton.dispatch('pointerdown').defaultPrevented, true, 'the focus is not taken from the box');
+    clearButton.click();
+    assert.deepEqual([input.value, document.activeElement === input, log.includes('lower')], ['', true, false]);
+    type('jazz');
+    input.blur();
+    clearButton.click();
+    assert.deepEqual([input.value, document.activeElement === input, log.at(-1)], ['', false, 'lower']);
 });
 
 test('typing opens a closed phone sheet, and leaves the desktop one to the search', () => {
@@ -177,19 +240,33 @@ test('results are announced once typing stops, and a search that finds nothing i
 test('a long section says how many more there are, and shows them', () => {
     const { P, container, document } = setup();
     const results = Array.from({ length: 70 }, (_, i) => found('event', i + 1));
-    const chips = () => container.querySelectorAll('.tag-button').filter(chip => chip.tagName === 'BUTTON');
-    const more = () => container.querySelector('.search-results-more');
+    const rows = () => container.querySelectorAll('.list-row'), more = () => container.querySelector('.list-part-more');
     P.render(results, 'jazz');
-    assert.deepEqual([chips().length, more().textContent, more().getAttribute('aria-label')], [10, 'Show 50 more of 70', 'Show 50 more of 70 events']);
+    assert.deepEqual([rows().length, more().textContent, more().getAttribute('aria-label')], [6, 'Show 50 more', 'Show 50 more events']);
     more().click();
-    assert.deepEqual([chips().length, more().textContent], [60, 'Show 10 more of 70']);
-    assert.equal(document.activeElement, chips()[10], 'the first new one');
+    assert.deepEqual([rows().length, more().textContent], [56, 'Show 14 more']);
+    assert.equal(document.activeElement, rows()[6], 'the first new one');
     P.render(results, 'jazz'); // the map moved
-    assert.equal(chips().length, 60);
+    assert.equal(rows().length, 56);
     more().click();
-    assert.deepEqual([chips().length, more()], [70, null]);
+    assert.deepEqual([rows().length, more()], [70, null]);
     P.render(results, 'jazzy');
-    assert.equal(chips().length, 10, 'another search starts over');
+    assert.equal(rows().length, 6, 'another search starts over');
+    P.render(results.slice(0, 8), 'jazzy');
+    assert.deepEqual([rows().length, more()], [8, null], 'no button for just two');
+    const places = Array.from({ length: 11 }, (_, i) => found('location', `p${i}`));
+    P.render(places, 'club');
+    assert.deepEqual([container.querySelectorAll('.tag-button').length, more().textContent], [8, 'Show 3 more']);
+});
+
+test('events come last, as rows, with a line between those on the map and the others', () => {
+    const { P, container } = setup();
+    P.render([found('event', 1, { isVisible: true }), found('event', 2), found('event', 3), found('organizer', 'o'), found('location', 'a'), found('tag', 'Jazz')], 'jazz');
+    assert.deepEqual(container.querySelectorAll('.search-results-section').map(section => section.dataset.sectionKey), ['tags', 'locations', 'events', 'organizers']);
+    const list = container.querySelector('[data-section-key="events"]').querySelector('[role="list"]');
+    assert.deepEqual(list.children.map(el => el.textContent), ['Event 1', 'Not on the map now', 'Event 2', 'Event 3']);
+    P.render([found('event', 2), found('event', 3)], 'jazz');
+    assert.equal(container.querySelector('.search-results-note'), null, 'the message above the results says it');
 });
 
 test('tags that would read the same are told apart as in the Tags filter', () => {
@@ -267,19 +344,27 @@ test('the list keeps its order until the filters change', () => {
     assert.notEqual(app.listKey, before);
 });
 
-test('results of the same name are told apart by venue, and by time at the same venue', () => {
+test('the results stay as they are after one was opened, until the search or the filters change', () => {
     const { P, app, container } = setup();
-    app.eventsById = {
-        1: { venue: 'Blue Room', time: 'Dec 23, 8pm' }, 2: { venue: 'Blue Room', time: 'Dec 28, 8pm' },
-        3: { venue: 'Red Room', time: 'Dec 23, 9pm' }, 4: { venue: 'Red Room', time: 'Dec 24, 9pm' }
-    };
-    app.places = { a: { address: '1 Main St, New York, NY' }, b: { address: '2 High St, New York, NY' } };
-    P.render([found('event', 1, { name: 'Jazz' }), found('event', 2, { name: 'Jazz' }), found('event', 3, { name: 'Jazz' }),
-        found('event', 4, { name: 'Big Band' }), found('location', 'a', { name: 'Gallery' }), found('location', 'b', { name: 'Gallery' })], 'jazz');
-    const labels = container.querySelectorAll('button').map(b => b.getAttribute('aria-label')).filter(Boolean);
-    assert.deepEqual(labels.sort(), ['event: Big Band', 'event: Jazz, Dec 23, 8pm · Blue Room', 'event: Jazz, Dec 28, 8pm · Blue Room',
-        'event: Jazz, Red Room', 'location: Gallery, 1 Main St', 'location: Gallery, 2 High St'].sort());
-    assert.equal(container.querySelectorAll('.chip-detail').length, 5);
+    const shown = () => container.querySelectorAll('.list-row').map(el => el.textContent);
+    P.render([found('event', 1), found('event', 2)], 'jazz');
+    app.isHeld = true;
+    P.render([found('event', 2), found('event', 1)], 'jazz'); // the map went to the event
+    assert.deepEqual(shown(), ['Event 1', 'Event 2']);
+    P.render([found('event', 2)], 'jazz trio');
+    assert.deepEqual(shown(), ['Event 2']);
+    P.setTagState('Jazz', 'selected');
+    P.render([found('event', 3)], 'jazz trio');
+    assert.deepEqual(shown(), ['Event 3']);
+});
+
+test('places of the same name are told apart by their address', () => {
+    const { P, app, container } = setup();
+    app.places = { a: { address: '1 Main St, New York, NY' }, b: { address: '2 High St, New York, NY' }, c: { address: '3 Low St, New York, NY' } };
+    P.render([found('location', 'a', { name: 'Gallery' }), found('location', 'b', { name: 'Gallery' }), found('location', 'c', { name: 'Hall' })], 'gallery');
+    assert.deepEqual(container.querySelectorAll('button').map(b => b.getAttribute('aria-label')),
+        ['location: Gallery, 1 Main St', 'location: Gallery, 2 High St', 'location: Hall']);
+    assert.equal(container.querySelectorAll('.chip-detail').length, 2);
 });
 
 test('sections are named groups with headings', () => {
@@ -289,19 +374,16 @@ test('sections are named groups with headings', () => {
     assert.equal(section.getAttribute('role'), 'group');
     const heading = document.getElementById(section.getAttribute('aria-labelledby'));
     assert.equal(heading.tagName, 'H3');
-    assert.equal(heading.textContent, 'Events');
+    assert.equal(heading.textContent, 'Events 1');
 });
 
 test('names from crawled pages are shown as text, never as markup', () => {
     const { P, app, container } = setup();
     const markup = '<img src=x onerror=alert(1)>';
-    app.eventsById = { 1: { venue: markup, time: 'Dec 23' }, 2: { venue: 'Red Room', time: 'Dec 23' } };
     app.places = { a: { address: `${markup}, New York, NY` }, b: { address: '2 High St, New York, NY' } };
-    P.render([found('location', 'a', { name: markup }), found('location', 'b', { name: markup }),
-        found('event', 1, { name: markup }), found('event', 2, { name: markup })], 'img');
-    const chips = ['a', 'b', '1', '2'].map(ref => container.querySelectorAll('button').find(b => String(b.dataset.resultRef) === ref));
-    assert.deepEqual(chips.map(chip => chip.textContent),
-        [markup + markup, `${markup}2 High St`, markup + markup, `${markup}Red Room`], 'the name, then the detail');
+    P.render([found('location', 'a', { name: markup }), found('location', 'b', { name: markup })], 'img');
+    const chips = ['a', 'b'].map(ref => container.querySelectorAll('button').find(b => String(b.dataset.resultRef) === ref));
+    assert.deepEqual(chips.map(chip => chip.textContent), [markup + markup, `${markup}2 High St`], 'the name, then the detail');
     for (const chip of chips) {
         assert.equal(chip.querySelector('img'), null);
         for (const el of [chip, ...chip.querySelectorAll('span')]) assert.equal(el.innerHTML, undefined, 'innerHTML was never set');

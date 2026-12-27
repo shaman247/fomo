@@ -49,10 +49,11 @@ const FilterPanelUI = (() => {
         getSearchTerm: null,
 
         // Provider objects
-        colorProvider: null,  // { getTagColor, assignColorToTag, unassignColorFromTag }
+        colorProvider: null,  // { assignColorToTag, unassignColorFromTag }
 
         // Section management - determined at init time based on device type
         sectionOrder: null,
+        resultsKey: '',       // search, filters and dates of the results on the page
 
         // Hierarchy data
         tagDescendantsOf: {},
@@ -71,17 +72,8 @@ const FilterPanelUI = (() => {
         _availableTagsSet = new Set(state.allAvailableTags);
     }
 
-    /**
-     * Gets the default section order based on device type
-     * Desktop: locations, events, tags
-     * Mobile: tags, events, locations
-     * @returns {Array<string>} Section order array
-     */
-    function getDefaultSectionOrder() {
-        return Utils.isMobileLayout()
-            ? ['tags', 'events', 'locations', 'organizers']
-            : ['locations', 'events', 'tags', 'organizers'];
-    }
+    // Chips take a few lines, the rows of events the rest
+    const SECTION_ORDER = ['tags', 'locations', 'events', 'organizers'];
 
     /**
      * Provider functions from parent application
@@ -170,6 +162,8 @@ const FilterPanelUI = (() => {
      * @param {boolean} [debugMode=false] - Whether debug mode is enabled
      */
     function renderFilters(searchResults = [], searchTerm = '', debugMode = false) {
+        // The same search again, after an event was opened from it: the reader goes on where they were
+        const readTo = searchTerm && searchTerm === state.searchTerm ? state.resultsTop || 0 : 0;
         state.searchTerm = searchTerm;
         state.lastSearchResults = searchResults;
         state.debugMode = debugMode;
@@ -199,6 +193,10 @@ const FilterPanelUI = (() => {
             TagSelector.refresh(); VenueSelector.refresh();
             return;
         }
+
+        const resultsKey = `${searchTerm}|${listContextKey(sheet)}`;
+        if (resultsKey === state.resultsKey && ListView.isFoundHeld()) return;
+        state.resultsKey = resultsKey;
 
         // A search term (or debug mode) takes over the results container — tear
         // down any list view that was showing.
@@ -233,6 +231,8 @@ const FilterPanelUI = (() => {
         SectionRenderer.renderFilters(groupedResults, hiddenResults, searchTerm, debugMode);
 
         if (message) state.resultsContainerDOM.prepend(message);
+        if (readTo) state.resultsContainerDOM.scrollTop = readTo;
+        state.resultsTop = readTo;
     }
 
     // ========================================
@@ -396,18 +396,12 @@ const FilterPanelUI = (() => {
         return message;
     }
 
-    /**
-     * What tells a search result from others of the same name: when and where an
-     * event is, or a venue's street address.
-     * @returns {{ venue: string, time: string }|null}
-     */
-    function describeResult(result) {
-        if (result.type === 'event') {
-            const event = providers.getEvent(result.ref);
-            return event ? ListView.describe(event) : null;
-        }
-        const location = result.type === 'location' ? providers.getLocation(result.ref) : null;
-        return location ? { venue: (location.address || '').split(',')[0], time: '' } : null;
+    /** The rows of the events found, as in the event list. */
+    function createEventRows(results) {
+        const found = results.map(result => ({ result, event: providers.getEvent(result.ref) })).filter(({ event }) => event);
+        const rows = ListView.createRows(found.map(({ result, event }) => ({ event, isOnMap: result.isVisible !== false })));
+        if (state.debugMode) rows.forEach((row, i) => TagStateManager.appendDebugScore(row.querySelector('.list-row-name'), found[i].result));
+        return rows;
     }
 
     // ========================================
@@ -426,7 +420,6 @@ const FilterPanelUI = (() => {
      * @param {Function} config.performSearch - Function to perform search
      * @param {Function} config.getSearchTerm - Function to get current search term
      * @param {Object} config.colorProvider - Provider for tag color operations
-     * @param {Function} config.colorProvider.getTagColor - Get tag color
      * @param {Function} config.colorProvider.assignColorToTag - Assign color to tag
      * @param {Function} config.colorProvider.unassignColorFromTag - Unassign color from tag
      */
@@ -448,6 +441,10 @@ const FilterPanelUI = (() => {
         state.tagEmojiMap = config.tagEmojiMap || {};
         state.getEventFilterTags = config.getEventFilterTags || (event => Utils.eventFilterTags(event));
         state.resultsContainerDOM = config.resultsContainerDOM;
+        // A hidden element is at 0, and the results are drawn afresh behind an open card
+        state.resultsContainerDOM?.addEventListener?.('scroll', () => {
+            if (state.resultsContainerDOM.clientHeight) state.resultsTop = state.resultsContainerDOM.scrollTop;
+        }, { passive: true });
         state.onFilterChangeCallback = config.onFilterChangeCallback;
         state.onSearchResultClick = config.onSearchResultClick;
         state.initialGlobalFrequencies = { ...config.initialGlobalFrequencies };
@@ -460,10 +457,7 @@ const FilterPanelUI = (() => {
             state.getVisibleTagFrequencies = config.getVisibleTagFrequencies;
         }
 
-        // Initialize section order and view states based on device type (only on first init)
-        if (!state.sectionOrder) {
-            state.sectionOrder = getDefaultSectionOrder();
-        }
+        state.sectionOrder ||= [...SECTION_ORDER];
 
         // Initialize tag states
         state.allAvailableTags.forEach(tag => {
@@ -490,7 +484,8 @@ const FilterPanelUI = (() => {
             resultsContainerDOM: state.resultsContainerDOM,
             sectionOrder: state.sectionOrder,
             createSearchResultButton: (result, detail) => TagStateManager.createSearchResultButton(result, state.onSearchResultClick, state.debugMode, detail),
-            describeResult,
+            createEventRows,
+            describePlace: result => (providers.getLocation(result.ref)?.address || '').split(',')[0],
             onSectionReorder: (newOrder) => {
                 state.sectionOrder = newOrder;
             },

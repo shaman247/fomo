@@ -32,7 +32,7 @@ function createUiDocument() {
 
 /** A context with these [file, module name] pairs loaded in order, over the given globals. */
 function load(files, globals) {
-    const Motion = { ping() {}, openPopup() {}, revealRows() {}, unfold() {} };
+    const Motion = { MAP_MS: 300, openPopup() {}, slideCard() {} };
     const context = vm.createContext({ console, Intl, URL, Motion, ...globals });
     for (const [file, name] of files) {
         vm.runInContext(`${fs.readFileSync(path.join(JS, file), 'utf8')}\nthis.${name} = ${name};`, context);

@@ -3,22 +3,26 @@
  * Top Bar and Headline
  * ============================================================================
  *
- * What lies over the top of the map:
- * - The bar: logo, search, then a block for each filter, each on its own paper
+ * What lies over the top of the map, and hides as little of it as it can:
+ * - The bar: the logo straight on the map, search, then a block for each filter, each
+ *   on its own paper. Only filters have a color.
  * - The headline under it: what the map shows, in words that open the filters,
  *   with the number of events and the weather (js/ui/headline.js)
  *
- * On phones the bar has the logo, search and one button for all the filters. What
- * drops down from any of them is in menus.css, the list of events in event-list.css.
+ * On phones it is all one line: the logo, the headline, and a button each for search
+ * and for all the filters. The search button opens into the field. What drops down from
+ * any of them is in menus.css, the list of events in event-list.css.
  */
 
 :root {
-    --bar-height: 36px;     /* everything in the bar, and the width of the logo */
+    --bar-height: 32px;     /* everything in the bar */
+    --logo-size: 38px;
 }
 
 @media (max-width: 768px) {
     :root {
         --bar-height: 42px;
+        --logo-size: 40px;
     }
 }
 
@@ -30,7 +34,8 @@
 :is(#neighborhood-selector-button, #neighborhood-selector-panel, [data-kind="neighborhood"]) { --paper: var(--paper-browsable); }
 :is(#tag-selector-button, #tag-selector-panel, [data-kind="tag"]) { --paper: var(--paper-outing); }
 :is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"]) { --paper: var(--paper-gathering); }
-:is(#logo-container, #omni-search-input) { --paper: var(--paper-other); }
+/* These two are no filters: the app's own surface, as the buttons on the map */
+:is(#omni-search-input, #filters-button) { --paper: var(--menu-bg); }
 
 /* === The Bar === */
 /* It has no ground of its own: the map and the open list show through it */
@@ -44,12 +49,11 @@
     flex-direction: column;
     box-sizing: border-box;
     /* Apps and phones with a notch: below the status bar */
-    padding: max(8px, var(--safe-area-top, env(safe-area-inset-top, 0px))) 8px 0;
+    padding: max(8px, var(--safe-area-top, env(safe-area-inset-top, 0px))) var(--edge-right) 0 var(--edge-left);
 }
 
 #filter-panel > * {
     min-width: 0;
-    transition: opacity 0.15s ease-out;
 }
 
 #filter-container > div:first-child {
@@ -59,7 +63,7 @@
     height: var(--bar-height);
 }
 
-#logo-container, #omni-search-input, #date-picker, .selector-button, #clear-filters-btn, .filters-button {
+#omni-search-input, #date-picker, .selector-button, #clear-filters-btn, .filters-button {
     box-sizing: border-box;
     height: var(--bar-height);
     border: 0;
@@ -73,18 +77,35 @@
     line-height: 1.2;
 }
 
-#logo-container:hover, #date-picker:hover, .selector-button:hover,
-.selector-button[aria-expanded="true"] {
+/* Pressed and open, each in its own color. Flatpickr marks its field `active` meanwhile. */
+#date-picker.active, .selector-button[aria-expanded="true"] {
     background: color-mix(in oklab, var(--paper), white 32%);
 }
+#omni-search-input:focus {
+    background: var(--menu-field);
+}
+@media (hover: hover) {
+    #date-picker:hover, .selector-button:hover {
+        background: color-mix(in oklab, var(--paper), white 32%);
+    }
+    #omni-search-input:hover {
+        background: var(--menu-field);
+    }
+}
 
+/* For who moves around with the keyboard */
 #logo-container:focus-visible, #omni-search-input:focus-visible, #date-picker:focus-visible,
 .selector-button:focus-visible, #clear-filters-btn:focus-visible, .filters-button:focus-visible {
     outline: 2px solid var(--accent-text);
     outline-offset: 2px;
 }
 
+.uses-pointer :is(#logo-container, #omni-search-input, #date-picker):focus-visible {
+    outline-color: transparent;
+}
+
 /* === Logo === */
+/* Straight on the map, with the outline of the map's own labels */
 #logo-menu-wrapper {
     position: relative;
     flex-shrink: 0;
@@ -95,15 +116,27 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: var(--bar-height);
+    width: var(--logo-size);
+    height: var(--logo-size);
+    margin-block: calc((var(--bar-height) - var(--logo-size)) / 2);
     padding: 0;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
     cursor: pointer;
 }
 
 #logo {
     display: block;
-    height: calc(var(--bar-height) - 8px);
+    height: 100%;
+    filter: drop-shadow(0 0 1px var(--secondary-bg)) drop-shadow(0 0 2px var(--secondary-bg));
     pointer-events: none;
+}
+
+@media (hover: hover) {
+    #logo-container:hover #logo {
+        filter: drop-shadow(0 0 1px var(--secondary-bg)) drop-shadow(0 0 2px var(--secondary-bg)) brightness(1.15);
+    }
 }
 
 /* === Search === */
@@ -122,6 +155,7 @@
     flex: 1;
     min-width: 48px;    /* the icon is always visible */
     padding: 4px 10px 4px 27px;
+    color: var(--primary-text);
     font-size: 15.5px;
     font-weight: 500;
     text-align: left;
@@ -129,17 +163,21 @@
 }
 
 #omni-search-input::placeholder {
-    color: rgba(20, 19, 16, .74);
+    color: var(--secondary-text);
     opacity: 1;
 }
 
-.calendar-icon,
+/* On phones only, see below */
+#clear-search-btn {
+    display: none;
+}
+
 .search-icon {
     position: absolute;
     left: 6px;
     top: 50%;
     transform: translateY(-50%);
-    color: var(--ink);
+    color: var(--secondary-text);
     pointer-events: none;
 }
 
@@ -155,11 +193,20 @@
 /* The field is as wide as its text, which the second one is there to measure */
 #date-picker,
 #date-picker-sizer {
-    padding: 4px 6px 4px 26px;
+    padding: 4px 21px 4px 8px;
     font-family: var(--font-display);
     font-size: 15px;
     font-weight: 620;
     letter-spacing: -0.03em;
+}
+
+/* A field cannot hold the arrow that the other filters have in their buttons */
+.date-picker-container .open-arrow {
+    position: absolute;
+    top: calc(50% - 2px);
+    right: 8px;
+    color: var(--ink);
+    pointer-events: none;
 }
 
 #date-picker {
@@ -186,9 +233,8 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    gap: 3px;
     max-width: 180px;
-    padding: 4px 9px;
+    padding: 4px 8px;
     cursor: pointer;
 }
 
@@ -205,8 +251,13 @@
     box-shadow: inset 0 0 0 2px var(--paper);
 }
 
-.selector-button.is-on:is(:hover, [aria-expanded="true"]) {
+.selector-button.is-on[aria-expanded="true"] {
     background: color-mix(in oklab, var(--ink-block), white 12%);
+}
+@media (hover: hover) {
+    .selector-button.is-on:hover {
+        background: color-mix(in oklab, var(--ink-block), white 12%);
+    }
 }
 
 /* Clears every filter but the dates; there only while one is on */
@@ -215,8 +266,10 @@
     color: var(--primary-text);
 }
 
-#clear-filters-btn:hover {
-    background: var(--tertiary-bg);
+@media (hover: hover) {
+    #clear-filters-btn:hover {
+        background: var(--tertiary-bg);
+    }
 }
 
 #clear-filters-btn[hidden] {
@@ -251,10 +304,17 @@
     paint-order: stroke fill;
 }
 
-/* "in", "on": between the words */
+/* Around the outline the map fades, or its dots and lines run right up to the letters. On
+   the whole title: a word's own shadow would lie on the letters of the word before it. */
+.headline-title {
+    --fade: color-mix(in srgb, var(--secondary-bg) 92%, transparent);
+    filter: drop-shadow(0 0 3px var(--fade)) drop-shadow(0 0 7px var(--fade)) drop-shadow(0 0 10px var(--fade));
+}
+
+/* "in", "on": between the words. Not see-through, or the map shows through its outline. */
 .headline-join {
-    opacity: .8;
-    font-weight: 480;
+    color: color-mix(in srgb, var(--primary-text) 82%, var(--secondary-bg));
+    font-weight: 520;
     letter-spacing: -.03em;
 }
 
@@ -271,11 +331,15 @@
     text-decoration: underline transparent 2px;
     text-underline-offset: 4px;
     cursor: pointer;
-    transition: text-decoration-color .15s ease;
 }
 
-.headline-word:is(:hover, [aria-expanded="true"]) {
+.headline-word[aria-expanded="true"] {
     text-decoration-color: currentColor;
+}
+@media (hover: hover) {
+    .headline-word:hover {
+        text-decoration-color: currentColor;
+    }
 }
 
 :is(.headline-word, .headline-count):focus-visible {
@@ -323,11 +387,13 @@
     filter: drop-shadow(0 0 1px rgba(0, 0, 0, .6));
 }
 
-/* How many events. Closed, it is the button that opens the list. */
+/* How many events: the button that opens the list to its right, and closes it again */
 .headline-count {
-    padding: 0;
+    margin-left: -2px;
+    padding: 5px 9px;
     border: 0;
-    background: none;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
     color: inherit;
     font: inherit;
     font-weight: 700;
@@ -335,26 +401,18 @@
     cursor: pointer;
 }
 
-.headline-count:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+@media (hover: hover) {
+    .headline-count:hover {
+        background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
+    }
 }
 
-.headline-count[aria-expanded="false"] {
-    margin-left: -2px;
-    padding: 5px 9px;
-    border-radius: var(--radius-btn);
-    background: var(--tertiary-bg);
+.headline-count::after {
+    transform: rotate(-90deg);
 }
 
-.headline-count[aria-expanded="false"]:hover {
-    background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
-    text-decoration: none;
-}
-
-.headline-count[aria-expanded="false"]::after {
-    content: ' ▸';
-    content: ' ▸' / '';
+.headline-count[aria-expanded="true"]::after {
+    transform: rotate(90deg);
 }
 
 /* One button for all the filters, on phones only */
@@ -366,12 +424,12 @@
 @media (min-width: 769px) {
     :root {
         --headline-top: calc(var(--top-bar-height) + 6px);
+        --search-width: 218px;
     }
 
-    /* Search is as wide as the list below it, so the filters begin where the list ends */
     #omni-search-filter {
         flex: none;
-        width: calc(var(--sheet-width) - 16px - var(--bar-height) - 6px);
+        width: var(--search-width);
     }
 
     #date-filter-container {
@@ -381,9 +439,9 @@
     #headline {
         position: fixed;
         top: var(--headline-top);
-        left: 8px;
+        left: var(--edge-left);
         z-index: calc(var(--z-sheet) + 2);
-        width: calc(var(--sheet-width) - 16px);
+        width: calc(var(--list-width) - 16px);
         padding: 5px 4px 6px 2px;
     }
 
@@ -396,7 +454,7 @@
 /* Where the window has no room for all the filters, their row scrolls sideways */
 @media (min-width: 769px) and (max-width: 1240px) {
     #omni-search-filter {
-        flex: 0 1 calc(var(--sheet-width) - 16px - var(--bar-height) - 6px);
+        flex: 0 1 var(--search-width);
         min-width: 150px;
     }
 
@@ -422,9 +480,17 @@
     .selector-buttons::-webkit-scrollbar {
         display: none;
     }
+
+    /* Up to the edge of the screen, not to where a phone's rounded corner starts */
+    .selector-controls:has(> #clear-filters-btn[hidden]) .selector-buttons {
+        margin-right: calc(-1 * var(--edge-right));
+        padding-right: var(--edge-right);
+    }
 }
 
 /* === Phones === */
+/* The headline lies between the logo and the two buttons. Nothing else of the bar is there:
+   the map below it takes every touch that does not land on one of them. */
 @media (max-width: 768px) {
     #filter-panel {
         padding: max(6px, var(--safe-area-top, env(safe-area-inset-top, 0px))) 6px 0;
@@ -435,8 +501,68 @@
         padding-top: max(6px, var(--safe-area-top, 36px));
     }
 
+    #filter-panel, #filter-container, #filter-container > div, #headline {
+        pointer-events: none;
+    }
+
+    :is(#logo-menu-wrapper, #omni-search-filter, #filters-button, .headline-word) {
+        pointer-events: auto;
+    }
+
     #logo-menu-wrapper {
         position: static;
+        margin-right: auto;
+    }
+
+    /* A button until it is pressed, or has something in it. It is the field itself, so the
+       press opens the keyboard. */
+    #omni-search-filter {
+        flex: 0 0 var(--bar-height);
+    }
+
+    #omni-search-filter .search-icon {
+        left: 10px;
+        width: 22px;
+        height: 22px;
+        color: var(--primary-text);
+    }
+
+    #omni-search-input {
+        min-width: 0;
+        padding: 0 0 0 var(--bar-height);
+        cursor: pointer;
+    }
+
+    #omni-search-filter:is(:focus-within, :has(#omni-search-input:not(:placeholder-shown))) {
+        flex-basis: calc(100% - var(--logo-size) - var(--bar-height) - 12px);
+    }
+
+    #omni-search-filter:is(:focus-within, :has(#omni-search-input:not(:placeholder-shown))) #omni-search-input {
+        padding: 0 40px 0 36px;
+        cursor: text;
+    }
+
+    /* As large as the search icon's side is wide. Phones have no Escape key. */
+    #omni-search-filter:is(:focus-within, :has(#omni-search-input:not(:placeholder-shown))) #clear-search-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 42px;
+        height: 100%;
+        padding: 0;
+        border: 0;
+        border-radius: var(--radius-pill);
+        background: none;
+        color: var(--primary-text);
+        cursor: pointer;
+    }
+
+    #clear-search-btn:focus-visible {
+        outline-color: var(--accent-text);
+        outline-offset: -4px;
     }
 
     /* The list of filters has their menus and says what they are set to. The fields stay
@@ -452,48 +578,89 @@
     }
 
     .filters-button {
-        --paper: var(--paper-participatory);
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 0 11px;
-        font-size: 16px;
-        letter-spacing: -.02em;
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: var(--bar-height);
+        padding: 0;
+        color: var(--primary-text);
         cursor: pointer;
     }
 
+    .filters-button[aria-expanded="true"] {
+        background: var(--tertiary-bg);
+    }
+
+    /* The filters' own colors. On a light ground they need the ink around them. */
+    .filters-button g {
+        stroke: var(--paper);
+        fill: var(--paper);
+    }
+
+    [data-theme="light"] .filters-button g {
+        stroke: var(--ink);
+        stroke-width: 1.7;
+    }
+
+    .filters-button-count:empty {
+        display: none;
+    }
+
+    /* How many are on */
     .filters-button-count:not(:empty) {
-        min-width: 19px;
+        position: absolute;
+        right: -3px;
+        bottom: -5px;
+        min-width: 18px;
         padding: 2px 0;
-        border-radius: 10px;
-        background: var(--ink-block);
-        color: var(--paper);
-        font-size: 13px;
+        box-sizing: border-box;
+        border-radius: 9px;
+        background: var(--accent-color);
+        color: var(--ink);
+        font-size: 12.5px;
+        font-weight: 700;
+        letter-spacing: 0;
+        line-height: 14px;
         text-align: center;
     }
 
-    /* The headline is the last line of the bar, and the only one about the filters */
     #headline {
         display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 12px;
-        margin-top: 6px;
-        padding: 3px 4px 4px 2px;
+        align-items: center;
+        min-height: var(--bar-height);
+        margin-top: calc(-1 * var(--bar-height));
+        padding: 0 calc(2 * var(--bar-height) + 14px) 0 calc(var(--logo-size) + 8px);
     }
 
-    #headline[data-length="medium"] .headline-title {
-        font-size: 24px;
+    /* The open search field takes its place, and it goes below */
+    /* (a :has() inside another one is not allowed, so this is said differently than above) */
+    :root:has(#omni-search-filter:focus-within, #omni-search-input:not(:placeholder-shown)) #headline {
+        margin-top: 3px;
+        padding-inline: 4px;
     }
 
-    #headline[data-length="long"] .headline-title {
-        font-size: 20px;
+    /* On its side a phone has no room for it there: the results begin right below the field */
+    @media (max-height: 480px) {
+        :root:has(#omni-search-filter:focus-within, #omni-search-input:not(:placeholder-shown)):has(#sheet.open:not(.is-detail)) #headline {
+            visibility: hidden;
+        }
+    }
+
+    #headline .headline-title {
+        flex: 1;
+        min-width: 0;
+        font-size: 25px;
+        line-height: 1.04;
     }
 
     /* Nothing else shows that these can be pressed */
     .headline-word {
-        text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+        /* Answers a little above and below its letters, which stay where they are */
+        margin-block: -6px;
+        padding-block: 6px;
+        text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
         text-decoration-thickness: 1.5px;
+        text-underline-offset: 3px;
     }
 
     .headline-word[aria-expanded="true"] {
@@ -501,21 +668,34 @@
         text-decoration-thickness: 2.5px;
     }
 
-    /* The sheet has the number of events */
-    .headline-note {
-        flex-shrink: 0;
-        margin-top: 3px;
-        font-size: 16px;
+    :is(.headline-count, .weather-name) {
+        display: none;
     }
 
-    :is(.headline-count, .weather-name) {
+    /* On the closed sheet's strip, beside its number of events */
+    .headline-note {
+        margin: 0;
+    }
+
+    #weather {
+        position: fixed;
+        right: 12px;
+        bottom: calc(var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)) + 5px);
+        font-size: 15px;
+    }
+
+    #weather .weather-icon {
+        font-size: 17px;
+    }
+
+    :root:has(#sheet.open) #weather {
         display: none;
     }
 }
 
-@media (max-width: 340px) {
-    #omni-search-input {
-        padding-right: 4px;
-        font-size: 15px;
+/* iPhones and iPads zoom the page into a field with smaller text, and leave it zoomed */
+@media (max-width: 768px), (pointer: coarse) {
+    :is(#omni-search-input, .neighborhood-search, .time-selector-range select) {
+        font-size: 16px;
     }
 }

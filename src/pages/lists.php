@@ -189,4 +189,9 @@ function occurrence_json(array $o): array
         'end' => $o['isRun'] ? ($open ? null : $o['lastDay']) : ($o['end'] ? $o['end']->format('c') : null)]);
 }
 
-function web_links(array $event): array { return array_values(array_filter($event['urls'], fn($url) => (bool) preg_match('~^https?://~i', $url))); }
+/** The pages an event is listed on. A picture of its flyer is none, unless there is nothing else (as in the app's card). */
+function web_links(array $event): array
+{
+    $links = array_values(array_filter($event['urls'], fn($url) => (bool) preg_match('~^https?://~i', $url)));
+    return array_values(array_filter($links, fn($url) => !preg_match('~\.(?:jpe?g|png|gif|webp|avif)$~i', parse_url($url, PHP_URL_PATH) ?: ''))) ?: $links;
+}

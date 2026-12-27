@@ -30,8 +30,8 @@
         :root,
         :root[data-theme="dark"] {
             color-scheme: dark;
-            --primary-bg: #111;
-            --primary-text: #eee;
+            --primary-bg: #171717;
+            --primary-text: #ddd;
             --secondary-text: #bfbfbf;
             --accent-color: #74b3a5;
             --accent-hover: #bcf4e8;
@@ -40,9 +40,9 @@
         /* Light theme */
         :root[data-theme="light"] {
             color-scheme: light;
-            --primary-bg: #ebe7df;
+            --primary-bg: #f0f0f0;
             --primary-text: #222;
-            --secondary-text: #555;
+            --secondary-text: #333;
             --accent-color: #256a5b;
             --accent-hover: #1a4d42;
         }
@@ -59,13 +59,15 @@
         }
 
         h1 {
-            color: var(--accent-color);
+            font-size: 1.9em;
+            letter-spacing: -0.036em;
+            line-height: 1.1;
             margin-top: 40px;
             margin-bottom: 10px;
         }
 
         h2 {
-            color: var(--accent-color);
+            font-weight: 650;
             margin-top: 30px;
             margin-bottom: 15px;
             font-size: 1.2em;
@@ -83,7 +85,7 @@
         a {
             color: var(--accent-color);
             text-decoration: none;
-            font-weight: bold;
+            font-weight: 600;
         }
 
         a:hover {

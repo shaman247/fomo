@@ -4,15 +4,16 @@
  * the words are in view while they change. Below it: the number of events, which opens and
  * closes the list (Sheet), and the weather (Weather).
  *
- * On desktop it lies on the map or the open list, below the top bar. On a phone it is the
- * last line of the bar, so the app counts it when it centers the map.
+ * On desktop it lies on the map or the open list, below the top bar. On a phone it is in the
+ * bar, between the logo and the buttons, so the app counts it when it centers the map.
  */
 const Headline = (() => {
     const LONG = 44, MEDIUM = 28;               // letters, from which it is set smaller
     const LEAST_SIZE = { phone: 20, desktop: 24 }; // px, down to which it is fitted into one line
+    const PHONE_LINES = 2, LEAST_WRAPPED = 16;  // beside the logo there is room for so many
     const phone = window.matchMedia('(max-width: 768px)');
 
-    let element, title, note;
+    let element, title;
     let getView = () => null;
     let siteName = '', shown = '', countText = '', queued = false;
     let wordMenu = '';  // the filter whose menu a word opened
@@ -87,14 +88,13 @@ const Headline = (() => {
     function paintTitle(parts) {
         const text = parts.map(part => part.text).join(' ');
         if (text === shown) return;
-        const isFirst = !shown, focusedKind = title.contains(document.activeElement) && document.activeElement.dataset.kind;
+        const focusedKind = title.contains(document.activeElement) && document.activeElement.dataset.kind;
         shown = text;
         title.replaceChildren(...parts.flatMap((part, i) => i ? [' ', createPart(part)] : [createPart(part)]));
         if (focusedKind) title.querySelector(`[data-kind="${focusedKind}"]`)?.focus({ preventScroll: true });
         element.dataset.length = text.length > LONG ? 'long' : text.length > MEDIUM ? 'medium' : 'short';
         document.title = `${text} | ${siteName}`;
         markOpen();
-        if (!isFirst) Motion.unfold(title);
     }
 
     function paint() {
@@ -129,13 +129,24 @@ const Headline = (() => {
         title.style.fontSize = '';
         title.style.whiteSpace = 'nowrap';
         const style = getComputedStyle(element);
-        const beside = phone.matches && note.offsetWidth ? note.offsetWidth + (parseFloat(style.columnGap) || 0) : 0;
-        const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - beside;
+        const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const ratio = room / title.scrollWidth;
         const size = Math.floor(parseFloat(getComputedStyle(title).fontSize) * ratio * 2) / 2;
         const isFitted = ratio < 1 && size >= LEAST_SIZE[phone.matches ? 'phone' : 'desktop'];
         if (isFitted) title.style.fontSize = `${size}px`;
-        if (ratio < 1 && !isFitted) title.style.whiteSpace = '';
+        if (ratio >= 1 || isFitted) return;
+        title.style.whiteSpace = '';
+        if (phone.matches) fitWrapped();
+    }
+
+    /** As many lines as there is room for on a phone, in the largest letters that allows. */
+    function fitWrapped() {
+        const { fontSize, lineHeight } = getComputedStyle(title);
+        const leading = parseFloat(lineHeight) / parseFloat(fontSize);
+        for (let size = Math.floor(parseFloat(fontSize)); size >= LEAST_WRAPPED; size--) {
+            title.style.fontSize = `${size}px`;
+            if (title.offsetHeight <= PHONE_LINES * size * leading + 2) return;
+        }
     }
 
     function measure() {
@@ -156,7 +167,6 @@ const Headline = (() => {
         getView = config.getView;
         element = document.getElementById('headline');
         title = element.querySelector('.headline-title');
-        note = element.querySelector('.headline-note');
         siteName = document.title;
         const place = () => document.getElementById(phone.matches ? 'filter-panel' : 'app-container').append(element);
         phone.addEventListener('change', () => { place(); update(); });
@@ -168,11 +178,9 @@ const Headline = (() => {
         for (const kind of FilterList.KINDS) if (kind !== 'date') FilterList.menuOf(kind).addEventListener('beforetoggle', markSoon);
         UIManager.onCalendarToggle(markSoon);
 
-        // The weather comes late, and takes room from the title. A frame later, because
+        // Also when the search field on a phone takes its place. A frame later, because
         // measuring changes the sizes that are watched.
-        const resized = new ResizeObserver(() => requestAnimationFrame(() => { measure(); config.onResize(); }));
-        resized.observe(element);
-        resized.observe(note);
+        new ResizeObserver(() => requestAnimationFrame(() => { measure(); config.onResize(); })).observe(element);
     }
 
     return { init, update, menuPlace };

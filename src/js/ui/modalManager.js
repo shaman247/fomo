@@ -105,7 +105,7 @@ const ModalManager = (() => {
     function initWelcomeModal() {
         const dialog = document.getElementById('welcome-modal');
 
-        // Closes on a click anywhere, inside it or out
+        // Closes on a click anywhere, inside it or out, so its button needs nothing of its own
         dialog?.addEventListener('click', () => dialog.close());
     }
 

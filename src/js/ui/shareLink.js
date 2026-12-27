@@ -32,12 +32,12 @@ const ShareLink = (() => {
     async function copy(url) {
         try {
             await navigator.clipboard.writeText(url);
-            ToastNotifier.showToast('Link copied to clipboard!', 'success', 3000);
+            ToastNotifier.showToast('Link copied', 'success', 3000);
             return 'copied';
         } catch (err) {
             console.error('Failed to copy to clipboard:', err);
             // Fallback: show the URL in a toast for manual copying
-            ToastNotifier.showToast('Could not copy automatically. URL: ' + url, 'info', 5000);
+            ToastNotifier.showToast('Could not copy the link: ' + url, 'info', 10000);
             return 'failed';
         }
     }

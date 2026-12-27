@@ -142,58 +142,114 @@ const FomoQueries = (() => {
                 matching_occurrences: DataManager.parseOccurrences(item.occurrences.map(o => o.raw)), queryRank: rank };
         }).filter(Boolean);
     }
+    // ---- The search in words, beside the logo (css/structured-search.css) ----
+
+    const dayText = (date, timeZone, options = {}) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone, ...options });
+    function windowText(w) {
+        if (w.kind === 'date_range') {
+            const from = new Date(`${w.startDate}T12:00:00Z`), to = new Date(Date.parse(`${w.endDateExclusive}T12:00:00Z`) - 864e5);
+            if (+from === +to) return dayText(from, 'UTC', { weekday: 'short' });
+            return from.getUTCMonth() === to.getUTCMonth() && to - from < 31 * 864e5 ? `${dayText(from, 'UTC')}–${to.getUTCDate()}` : `${dayText(from, 'UTC')} – ${dayText(to, 'UTC')}`;
+        }
+        const from = new Date(w.start), to = new Date(w.endExclusive);
+        const time = date => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: w.timezone }).replace(':00', '').replace(/\s/g, '').toLowerCase();
+        const zone = w.timezone === window.__CITY__.timezone ? '' : ` ${new Intl.DateTimeFormat('en-US', { timeZoneName: 'short', timeZone: w.timezone }).formatToParts(from).find(part => part.type === 'timeZoneName').value}`;
+        // "8pm to 4am" is one night; over more than a day, the end needs its date
+        const end = to - from < 864e5 ? time(to) : `${dayText(to, w.timezone)}, ${time(to)}`;
+        return `${{ starts: 'Starting ', overlaps: '', contained: 'All between ' }[w.relation]}${dayText(from, w.timezone)}, ${time(from)} to ${end}${zone}`;
+    }
     function label(p) {
         const record = p.id && catalog?.record(p.id);
-        if (p.id) return ((p.kind === 'format' && record?.displayName) || record?.name || p.id) + (p.kind === 'tag' && p.scope !== 'event' ? ` (${p.scope})` : '');
-        if (p.kind === 'circle') return `Within ${(p.radiusMeters / 1000).toFixed(2)} km of ${p.center.latitude.toFixed(4)}, ${p.center.longitude.toFixed(4)}`;
-        if (p.kind === 'bounds') return `Area ${p.south.toFixed(3)}, ${p.west.toFixed(3)} to ${p.north.toFixed(3)}, ${p.east.toFixed(3)}`;
-        return `“${p.value}” (${p.fields.join(', ')})`;
+        if (p.id) return record?.displayName || record?.name || p.id;
+        if (p.kind === 'circle') {
+            const isMetric = !/-(US|GB|LR|MM)$/i.test(globalThis.navigator?.language || 'en-US');
+            const distance = Math.max(0.1, Math.round(p.radiusMeters / (isMetric ? 1000 : 1609.344) * 10) / 10);
+            return `Within ${distance} ${isMetric ? 'km' : distance === 1 ? 'mile' : 'miles'} of a point`;
+        }
+        if (p.kind === 'bounds') return 'One part of the map';
+        return `“${p.value}”`;
+    }
+    /** The filter that a part stands for, whose color it gets; '' for none, or several. */
+    function filterOf(parts) {
+        const kinds = new Set(parts.map(p => ({ format: 'format', region: 'neighborhood', circle: 'neighborhood', bounds: 'neighborhood', place: 'venue' })[p.kind]
+            || (p.kind === 'tag' && (p.scope === 'place' ? 'venue' : 'tag')) || ''));
+        return kinds.size === 1 ? [...kinds][0] : '';
     }
     function render() {
         let panel = document.getElementById('structured-search');
         if (!panel) {
-            panel = document.createElement('section'); panel.id = 'structured-search'; panel.setAttribute('aria-label', 'Applied search');
+            panel = document.createElement('section'); panel.id = 'structured-search'; panel.setAttribute('aria-label', 'Search from a link');
             document.getElementById('filter-container').after(panel);
         }
+        const hadFocus = panel.contains?.(document.activeElement);
         document.documentElement.classList.toggle('structured-query-active', !!current);
         panel.hidden = !current; panel.replaceChildren();
-        if (!current) return;
-        const status = document.createElement('p'); status.setAttribute('role', 'status');
-        const count = result?.definite.length || 0;
-        status.textContent = `${count} ${count === 1 ? 'event' : 'events'}${snapshot?.coverage.complete ? '' : ' · Partial data'}${result?.unknownCount ? ` · ${result.unknownCount} with unconfirmed details` : ''}`;
-        panel.append(status);
-        const button = (text, action) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'tag-button'; b.textContent = text; b.onclick = action; panel.append(b); };
-        const remove = fn => { const q = clone(current); fn(q); applyFromUI(q); };
-        if (current.time.kind === 'windows') button(current.time.windows.map(w => {
-            if (w.kind === 'date_range') return `${w.startDate} to before ${w.endDateExclusive}`;
-            const f = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: w.timezone });
-            return `${{ starts: 'Starting', overlaps: 'Happening', contained: 'Entirely between' }[w.relation]} ${f.format(new Date(w.start))} – ${f.format(new Date(w.endExclusive))}`;
-        }).join(' OR ') + ' ×', () => remove(q => { q.time = { kind: 'all_published' }; }));
-        current.groups.forEach((g, i) => button(g.anyOf.map(label).join(' OR ') + ' ×', () => remove(q => q.groups.splice(i, 1))));
-        current.exclude.forEach((p, i) => button('Exclude ' + label(p) + ' ×', () => remove(q => q.exclude.splice(i, 1))));
-        const sort = document.createElement('p'); sort.textContent = `${{ earliest: 'Soonest first', distance: 'Nearest first', personalized: 'Your interests first' }[current.sort.kind]} · Unconfirmed matches ${current.unknownPolicy === 'separate' ? 'listed separately' : 'excluded'}`; panel.append(sort);
-        if (result?.possible.length) {
-            const details = document.createElement('details'), summary = document.createElement('summary');
-            summary.textContent = `${result.possible.length} possible matches — incomplete evidence`; details.append(summary);
-            for (const item of result.possible.slice(0, 50)) {
-                const a = document.createElement('a'); a.textContent = item.event.name; a.href = /^https?:\/\//i.test(item.event.urls?.[0] || '') ? item.event.urls[0] : '#';
-                a.target = '_blank'; a.rel = 'noopener noreferrer'; details.append(a);
-            }
-            panel.append(details);
-        }
-        button('Share search', () => app.shareCurrentView());
-        button('Use filters', () => { clear(); HistoryManager.push(); });
+        if (current) fill(panel);
+        // The title and the list are below the bar, which may have another row now
+        if (typeof Sheet !== 'undefined') Sheet.measureTopOffset();
+        if (current && hadFocus) panel.querySelector('button')?.focus({ preventScroll: true });
     }
+    function fill(panel) {
+        const status = document.createElement('p'); status.className = 'visually-hidden'; status.setAttribute('role', 'status');
+        const count = result?.definite.length || 0;
+        status.textContent = `${count} ${count === 1 ? 'event matches' : 'events match'} this search`;
+        panel.append(status);
+        const button = (className, text, action) => {
+            const b = document.createElement('button'), span = document.createElement('span');
+            b.type = 'button'; b.className = className; span.textContent = text; b.append(span); b.onclick = action; panel.append(b); return b;
+        };
+        const part = (text, filter, fn) => {
+            const b = button('query-part', text, () => { const q = clone(current); fn(q); applyFromUI(q); });
+            b.title = text; b.setAttribute('aria-label', `Remove ${text}`);
+            if (filter) b.setAttribute('data-kind', filter);
+        };
+        const words = parts => [...new Set(parts.map(label))].join(' or ');
+        if (current.time.kind === 'windows') part(current.time.windows.map(windowText).join(' or '), 'date', q => { q.time = { kind: 'all_published' }; });
+        current.groups.forEach((g, i) => part(words(g.anyOf), filterOf(g.anyOf), q => q.groups.splice(i, 1)));
+        current.exclude.forEach((p, i) => part(`Without ${label(p)}`, '', q => q.exclude.splice(i, 1)));
+        if (result?.possible.length) panel.append(possibleMatches(result.possible));
+        button('query-clear', 'Clear', () => {
+            clear(); HistoryManager.push();
+            // The button is gone; stay in the same row
+            ['filters-button', 'time-selector-button'].map(id => document.getElementById(id)).find(el => el?.offsetParent)?.focus({ preventScroll: true });
+        });
+    }
+    /** Events whose sites leave out something that the search asks for. */
+    function possibleMatches(items) {
+        const details = document.createElement('details'), summary = document.createElement('summary'), menu = document.createElement('div'), note = document.createElement('p');
+        details.className = 'query-possible';
+        summary.textContent = `${items.length} more may match`;
+        note.textContent = 'Their sites leave out something that this search asks for.';
+        menu.append(note);
+        for (const { event } of items.slice(0, 50)) {
+            const url = (event.urls || []).find(url => /^https?:\/\//i.test(url));
+            const a = document.createElement(url ? 'a' : 'p'); a.textContent = event.name;
+            if (url) { a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+            menu.append(a);
+        }
+        details.append(summary, menu);
+        // Closes as the other menus do
+        const onPress = event => { if (!details.isConnected) document.removeEventListener('pointerdown', onPress); else if (!details.contains(event.target)) details.open = false; };
+        document.addEventListener?.('pointerdown', onPress);
+        details.onkeydown = event => { if (event.key === 'Escape' && details.open) { details.open = false; summary.focus(); } };
+        return details;
+    }
+    /** A link whose search cannot be shown: the map stays as it is without one. */
     function showLinkError(error) {
-        const panel = document.createElement('section'); panel.id = 'structured-search-error'; panel.className = 'structured-search-error';
-        panel.setAttribute('role', 'alert');
-        const text = document.createElement('p'); text.textContent = `This search link could not be opened (${error.code || 'data unavailable'}). The map has not applied it.`;
-        const button = document.createElement('button'); button.className = 'tag-button'; button.textContent = 'Use map filters';
-        button.onclick = () => { panel.remove(); const url = new URL(location.href); url.searchParams.delete('q'); url.searchParams.delete('qv'); history.replaceState(history.state, '', url); };
-        panel.append(text, button); document.getElementById('filter-container').after(panel);
+        console.warn('Search link not applied:', error);
+        const isNotLoaded = !error?.code || ['data_incomplete', 'snapshot_mismatch', 'unavailable'].includes(error.code);
+        const show = () => ToastNotifier.showToast(isNotLoaded ? 'Could not load the search from this link. Reload the page to try again.'
+            : 'The search in this link does not work, so the map shows all events.', 'error', 10000);
+        if (!isNotLoaded) {
+            const url = new URL(location.href); url.searchParams.delete('q'); url.searchParams.delete('qv'); history.replaceState(history.state, '', url);
+        }
+        // On a first visit the welcome would hide it
+        const dialog = document.querySelector('dialog[open]');
+        if (dialog) dialog.addEventListener('close', show, { once: true }); else show();
     }
     function showError(error) {
-        ToastNotifier.showToast(`Search could not be applied: ${error.code || error.message || 'unavailable'}`, 'error', 6000);
+        console.warn('Search not applied:', error);
+        ToastNotifier.showToast('Could not change this search. Please try again.', 'error', 6000);
     }
     function commit(query, r, history = true) {
         const before = { current, result, viewEvents, revision, searchTerm: app.state.searchTerm, input: app.elements.omniSearchInput.value };

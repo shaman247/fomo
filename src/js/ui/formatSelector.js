@@ -63,7 +63,7 @@ function createSelectorPanel({ id, noun, label, isOn, draw, search: searchBox, w
         disclosure.dataset.focusKey = key;
         disclosure.setAttribute('aria-controls', list.id);
         const arrow = document.createElement('span');
-        arrow.textContent = '›';
+        arrow.className = 'open-arrow';
         arrow.setAttribute('aria-hidden', 'true');
         disclosure.append(arrow);
         const showExpanded = () => {
@@ -90,13 +90,13 @@ function createSelectorPanel({ id, noun, label, isOn, draw, search: searchBox, w
         return element;
     }
 
-    /** Below the button, or below the headline when one of its words opened the panel. */
+    /** Below the button, or below the headline when one of its words opened the panel. It begins where they do, if the window is wide enough. */
     function position() {
         const wanted = Math.min(typeof width === 'function' ? width(panel) : width, window.innerWidth - 16);
         const word = typeof Headline === 'undefined' ? null : Headline.menuPlace(id);
-        const rect = word || button.getBoundingClientRect(), left = word ? word.left : rect.right - wanted;
+        const rect = word || button.getBoundingClientRect();
         panel.style.width = `${wanted}px`;
-        panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - wanted - 8))}px`;
+        panel.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - wanted - 8))}px`;
         panel.style.top = `${rect.bottom + 6}px`;
         panel.style.maxHeight = `${Math.max(100, window.innerHeight - rect.bottom - 22)}px`;
     }

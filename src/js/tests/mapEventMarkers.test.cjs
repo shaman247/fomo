@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const { createDocument } = require('./helpers/miniDom.cjs');
+const { titleVersions } = vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '../core/utils.js'), 'utf8')}; Utils`);
 function harness({ reducedMotion = true } = {}) {
     const images = new Map(), layouts = new Map(), requests = [];
     const layers = new Map(), filters = new Map(), filterCalls = [], featureStates = new Map();
@@ -96,7 +97,7 @@ function harness({ reducedMotion = true } = {}) {
         document: Object.assign(document, { getElementById: id => id === 'map-container' ? { getBoundingClientRect: () => rect } : null }),
         Utils: { isMobileLayout: () => false,
             getCurrentTheme: () => theme,
-            stripCountryFlagEmoji: value => value,
+            stripCountryFlagEmoji: value => value, titleVersions,
             parseLocationKey: key => { const [lat, lng] = key.split(',').map(Number); return { lat, lng }; }
         },
         ColorUtils: { oklchHueFromHex: () => 30, oklchToHex: () => '#123456' },
@@ -111,7 +112,7 @@ function harness({ reducedMotion = true } = {}) {
                 [...new Set([...pinned, ...candidates.map(c => c.key).filter(key => promotable(key))])].slice(0, limit)) }
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../core/formatColors.js'), 'utf8'), context);
-    vm.runInContext("FormatColors.configure({Performance:['Concert'], Participatory:['Workshop']})", context);
+    vm.runInContext("FormatColors.configure({Performance:['Concert'], Participatory:['Workshop']}); this.FormatColors = FormatColors", context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../map/mapManager.js'), 'utf8'), context);
     const manager = vm.runInContext('MapManager', context); manager.init(map);
     const key = '40.7,-74', locations = { [key]: { name: 'Venue', emoji: '🏛️' } };
@@ -197,15 +198,24 @@ test('hover keeps every promoted icon and label in collision placement without r
     assert.equal(h.layers.get('marker-symbols-hover').layout['icon-ignore-placement'], true);
     assert.equal(h.layers.get('marker-pill-on').layout['text-ignore-placement'], true);
 });
-test('icon and name lie on a tile and a pill, and once more in the accent color for what is highlighted', () => {
+test('icon and name lie on a tile and a pill, and once more in the color of its event for what is highlighted', () => {
     const h = harness(); h.render([{ id: 1, name: 'Painting', icon_id: 'paint' }]);
     assert.deepEqual([...h.layers.keys()], ['marker-dots', 'marker-tile', 'marker-pill', 'marker-symbols',
         'marker-tile-on', 'marker-pill-on', 'marker-symbols-hover', 'marker-hit-targets']);
     const shape = id => { const { width, height, data } = h.images.get(id); return { width, height, corner: data[3], middle: [...data.slice((21 * 42 + 21) * 4, (21 * 42 + 21) * 4 + 4)] }; };
     for (const id of ['marker-tile', 'marker-pill']) assert.deepEqual(shape(id), { width: 42, height: 42, corner: 0, middle: [255, 255, 255, 255] });
-    assert.deepEqual(shape('marker-pill-on').middle, [0x70, 0xa8, 0x92, 255]);
+    const { FormatColors } = h.context, plain = value => JSON.parse(JSON.stringify(value));
+    for (const category of Object.keys(FormatColors.PAPERS)) for (const id of ['marker-tile', 'marker-pill']) {
+        const rgb = [1, 3, 5].map(i => parseInt(FormatColors.paper(category).slice(i, i + 2), 16));
+        assert.deepEqual(shape(`${id}-${category}`).middle, [...rgb, 255], `${id} of ${category}`);
+    }
+    // Icon and name know whose color it is
+    const [icon, name] = h.data().features.map(feature => feature.properties.formatCategory);
+    assert.ok(icon in FormatColors.PAPERS);
+    assert.equal(name, icon);
+    assert.deepEqual(plain(h.layers.get('marker-tile-on').layout['icon-image']), ['concat', 'marker-tile-', ['get', 'formatCategory']]);
     // An icon feature has no name and so no pill
-    assert.deepEqual(JSON.parse(JSON.stringify(h.layers.get('marker-pill-on').layout['icon-image'])).slice(2), ['', 'marker-pill-on']);
+    assert.deepEqual(plain(h.layers.get('marker-pill-on').layout['icon-image']).slice(2), ['', ['concat', 'marker-pill-', ['get', 'formatCategory']]]);
     h.context.DotDensityLayer = { create: () => ({ id: 'marker-dot-density' }) };
     h.setTheme('dark'); h.manager.applyThemeToLayers();
     assert.deepEqual(shape('marker-tile').middle, [0x3b, 0x3c, 0x42, 255], 'redrawn for the other theme');
@@ -229,10 +239,14 @@ test('replacing marker data clears hover on the old sparse label IDs', () => {
 });
 test('list hover switches artwork and name together and clears both overrides', () => {
     const h = harness(); h.render([{ id: 1, name: 'Painting', icon_id: 'paint' }]);
-    h.manager.highlightLocationByKey(h.key, { labelEvent: { name: 'Jazz night', icon_id: 'jazz' } });
+    const jazz = { name: 'Jazz night', icon_id: 'jazz', event_type: 'Concert' }, colors = ['marker-tile-on icon-image', 'marker-pill-on icon-image'];
+    const category = JSON.stringify(h.context.FormatColors.categoryFor(jazz));
+    h.manager.highlightLocationByKey(h.key, { labelEvent: jazz });
     assert.ok(JSON.stringify(h.layouts.get('marker-symbols-hover icon-image')).includes('icon-jazz-1'));
     assert.ok(JSON.stringify(h.layouts.get('marker-pill-on text-field')).includes('Jazz night'));
+    for (const id of colors) assert.ok(JSON.stringify(h.layouts.get(id)).includes(category), id);
     h.manager.clearHoverHighlight();
+    for (const id of colors) assert.ok(!JSON.stringify(h.layouts.get(id)).includes(category), id);
     assert.ok(!JSON.stringify(h.layouts.get('marker-symbols-hover icon-image')).includes('icon-jazz-1'));
     assert.ok(!JSON.stringify(h.layouts.get('marker-pill-on text-field')).includes('Jazz night'));
 });
@@ -247,9 +261,16 @@ test('map and hover labels compose accents before layout and truncation', () => 
     assert.ok(!hoverText.includes('\u0301'));
     assert.equal(event.name, 'Simo\u0301n Willson Quartet');
 
-    // This short name fits without an ellipsis once its accents are composed.
-    h.render([{ ...event, short_name: 'Cafe\u0301 Cafe\u0301 Cafe\u0301 Cafe\u0301 Cafe\u0301' }]);
-    assert.equal(h.data().features[1].properties.eventLabel, 'Café Café Café Café Café');
+    // This name fits without an ellipsis once its accents are composed.
+    h.render([{ ...event, name: 'Cafe\u0301 Cafe\u0301 Cafe\u0301 Cafe\u0301 Cafe\u0301' }]);
+    assert.deepEqual(Array.from(h.data().features.slice(1), f => f.properties.eventLabel), ['Café Café Café Café Café']);
+});
+test('a marker tries the full name, then its shorter titles, and cuts only the last of them', () => {
+    const h = harness();
+    h.render([{ id: 1, name: 'Harbor Film Club: The Long Way Home (1962)', icon_id: 'film',
+        short_titles: ['Harbor Film Club: The Long Way Home', 'The Long Way Home'] }]);
+    assert.deepEqual(Array.from(h.data().features.slice(1), f => [f.properties.labelTier, f.properties.eventLabel]), [
+        [0, 'Harbor Film Club: The Long Way Home (1962)'], [1, 'Harbor Film Club: The Long Way Home'], [2, 'The Long Way Home']]);
 });
 test('theme reload discards late sprites from the previous theme', async () => {
     const h = harness(); h.render([{ id: 1, name: 'Go', icon_id: 'game-go' }]);

@@ -28,10 +28,11 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
         Analytics: { count: name => counted.push(name) },
         URLParams: { generateEventUrl: ({ id }) => `https://events.test/?event=${id}` },
         PopoverSupport: { supported: true, isOpen: el => el.dataset.open === 'true' },
-        // Calls back once with what `folded` says of the text it watches
+        // Calls back once with what `folded` says of the text it watches: its lines, of 20px each
+        getComputedStyle: () => ({ lineHeight: '20px' }),
         ResizeObserver: class {
             constructor(fn) { this.fn = fn; }
-            observe(el) { Object.assign(el, { scrollHeight: folded.length ? 300 : 80, clientHeight: 80 }); this.fn(); }
+            observe(el) { Object.assign(el, { scrollHeight: 20 * (folded.at(-1) || 4) }); this.fn(); }
             disconnect() {}
         },
         TransitLines: { createNearby: venue => {
@@ -52,7 +53,7 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
         DiscoveryRanking: { placeKey: () => 'place', score: () => 0 },
         FormatSelector: { isSoleSelection: () => false, toggleSole: format => toggled.push(format),
             displayName: format => ({ Service: 'Worship Service' })[format] || format },
-        Motion: { unfold() {}, turnCard() {} }
+        Motion: { slideCard() {} }
     });
     for (const [file, name] of [['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['core/colorUtils.js', 'ColorUtils'], ['core/formatColors.js', 'FormatColors'],
         ['core/schedule.js', 'Schedule'], ['ui/eventTimes.js', 'EventTimes'], ['ui/calendarLinks.js', 'CalendarLinks'], ['ui/popupContentBuilder.js', 'PopupContentBuilder']]) {
@@ -137,7 +138,7 @@ test('a venue with much on lists a few events, and all of them on request', () =
     assert.equal(rowsOf(open(ids(6))).length, 5, 'one more is shown rather than announced');
     const root = open(ids(9));
     assert.deepEqual(rowIds(root), ['2', '3', '4', '5']);
-    root.querySelector('.event-card-more .event-card-link').click();
+    root.querySelector('.event-card-more .list-part-more').click();
     assert.equal(rowsOf(root).length, 8);
     assert.equal(document.activeElement, rowsOf(root)[4], 'the button goes away and hands over the focus');
 });
@@ -146,9 +147,14 @@ test('the rest of a long description waits behind a button; a short one has none
     const { document, open, event, folded } = setup();
     const more = root => root.querySelectorAll('.event-card-link').find(button => button.textContent === 'Read more');
     assert.equal(more(open([event(1)])).hidden, true);
-    folded.push(true);
+    folded.push(5);
+    const oneMore = open([event(1)]);
+    assert.equal(more(oneMore).hidden, true, 'the button would take the line the text needs');
+    assert.equal(oneMore.querySelector('.event-card-text').classList.contains('is-whole'), true);
+    folded.push(6);
     const root = open([event(1)]);
     assert.equal(more(root).hidden, false);
+    assert.equal(root.querySelector('.event-card-text').classList.contains('is-whole'), false);
     more(root).click();
     assert.equal(more(root), undefined);
     const text = root.querySelector('.event-card-text');

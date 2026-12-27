@@ -1,4 +1,4 @@
-# Vanity route: /feedback opens the app with the Submit Feedback modal.
+# Vanity route: /feedback opens the app with the Send feedback dialog.
 # FeedbackManager sees the #feedback hash, opens the modal, and replaceState()s
 # the address bar back to the bare domain (same cleanup share links get).
 # NE keeps the '#' literal in the Location header; QSD drops any query string

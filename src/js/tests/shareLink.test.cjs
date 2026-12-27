@@ -44,7 +44,7 @@ test('copies with a toast when there is no share sheet', async () => {
     const { mod, toasts } = shareLink({ clipboard: clipboard(writes) });
     assert.equal(await mod.share({ url: 'https://fomo.nyc/?lat=1', title: 't' }), 'copied');
     assert.deepEqual(writes, ['https://fomo.nyc/?lat=1']);
-    assert.deepEqual(toasts, [['Link copied to clipboard!', 'success']]);
+    assert.deepEqual(toasts, [['Link copied', 'success']]);
 });
 
 test('falls back to copying when sharing fails or the data cannot be shared', async () => {
@@ -60,7 +60,7 @@ test('falls back to copying when sharing fails or the data cannot be shared', as
 test('shows the url when the clipboard is unavailable', async () => {
     const { mod, toasts } = shareLink({});
     assert.equal(await mod.share({ url: 'https://fomo.nyc/' }), 'failed');
-    assert.deepEqual(toasts, [['Could not copy automatically. URL: https://fomo.nyc/', 'info']]);
+    assert.deepEqual(toasts, [['Could not copy the link: https://fomo.nyc/', 'info']]);
 });
 
 function urlParams(search = '') {

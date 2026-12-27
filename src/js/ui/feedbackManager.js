@@ -5,7 +5,7 @@
  *
  * Features:
  * - Modal open/close (a native <dialog>, see ModalManager)
- * - Character count display
+ * - A count of the characters left, once there are few
  * - Form validation
  * - API submission with loading states
  * - Success feedback via a toast, errors in the dialog
@@ -152,19 +152,12 @@ const FeedbackManager = (() => {
     // ========================================
 
     /**
-     * Updates the character count display
+     * Says how many characters are left when the end is near
      */
     function updateCharCount() {
         if (state.textarea && state.charCount) {
-            const count = state.textarea.value.length;
-            state.charCount.textContent = `${count} / ${CONFIG.MAX_LENGTH}`;
-
-            // Visual warning when approaching limit
-            if (count > CONFIG.MAX_LENGTH * 0.9) {
-                state.charCount.classList.add('warning');
-            } else {
-                state.charCount.classList.remove('warning');
-            }
+            const left = CONFIG.MAX_LENGTH - state.textarea.value.length;
+            state.charCount.textContent = left < CONFIG.MAX_LENGTH * 0.1 ? `${left.toLocaleString('en-US')} characters left` : '';
         }
     }
 
@@ -206,7 +199,7 @@ const FeedbackManager = (() => {
 
         state.isSubmitting = true;
         state.submitBtn.disabled = true;
-        setStatus('Submitting...', 'loading');
+        setStatus('Sending…', 'loading');
 
         try {
             const response = await fetch(CONFIG.API_ENDPOINT, {
@@ -231,12 +224,12 @@ const FeedbackManager = (() => {
                     ToastNotifier.showToast('Thank you for your feedback!', 'success');
                 }
             } else {
-                const errorMsg = data.error || 'Failed to submit feedback';
+                const errorMsg = data.error || 'Could not send your feedback. Please try again.';
                 setStatus(errorMsg, 'error');
             }
         } catch (error) {
             console.error('Feedback submission error:', error);
-            setStatus('Network error. Please try again.', 'error');
+            setStatus('Could not reach the server. Please try again.', 'error');
         } finally {
             state.isSubmitting = false;
             validateForm();

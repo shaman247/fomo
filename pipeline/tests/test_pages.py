@@ -1,4 +1,4 @@
-"""Event and venue pages, their data, and the calendar of Favorites (src/pages, api/calendar.php, page_data.py).
+"""Event and venue pages, their data, and the calendar of saved events (src/pages, api/calendar.php, page_data.py).
 
 Runs the real files under PHP's built-in server with the site's own rewrite rules, on a
 small export made here. ?now= sets the clock; PHP accepts it from this server only.
@@ -246,10 +246,21 @@ class PagesTests(unittest.TestCase):
 
     # ---- Pages ----
 
+    def test_addresses_and_tags_are_worded_as_in_the_app(self):
+        code = f"require '{ROOT}/src/pages/lib.php'; echo json_encode([short_address('33 E 17th St, New York, NY 10003, USA'), short_address('USA Hall'), tag_name('Storytelling / Theater'), tag_name('Jazz')]);"
+        out = subprocess.run([PHP, '-r', code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), ['33 E 17th St, New York, NY 10003', 'USA Hall', 'Storytelling', 'Jazz'])
+
+    def test_a_picture_is_no_page_unless_it_is_all_there_is(self):
+        code = (f"require '{ROOT}/src/pages/lib.php'; require '{ROOT}/src/pages/lists.php'; $links = fn(...$urls) => web_links(['urls' => $urls]);"
+                "echo json_encode([$links('https://a.test/flyer.JPG?w=2', 'https://a.test/show', 'mailto:x@a.test'), $links('https://a.test/flyer.png')]);")
+        out = subprocess.run([PHP, '-r', code], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [['https://a.test/show'], ['https://a.test/flyer.png']])
+
     def test_event_page_shows_the_next_date_and_escapes_everything(self):
         text = self.page('/event/1-trio-friends-b' + NOW)
         self.assertIn('Trio &amp; &quot;Friends&quot; &lt;b&gt;', text)
-        self.assertIn('Fri, Mar 12: 8pm – 10pm', text)
+        self.assertIn('Fri, Mar 12: 8pm to 10pm', text)
         self.assertNotIn('<script>alert(1)', text)
         data = json.loads(re.search(r'ld\+json">(.*?)</script>', text, re.S)[1])
         source, trail = data.pop(), data.pop()

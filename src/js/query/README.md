@@ -81,7 +81,7 @@ to `unknownPolicy`. Earliest ranking uses definite matching occurrences, distanc
 needs an explicit origin, and personalization only changes order.
 
 Queries replace the active structured view. Filter chips expose their actual
-constraints; removing one edits the structured query. “Use filters” restores the
+constraints; removing one edits the structured query. “Clear” restores the
 ordinary manual filter mode. Empty results do not relax constraints. Browser
 history and share links retain the structured view. Large queries can execute
 within 32 KiB but cannot be shared if their encoded URL exceeds 8 KiB.

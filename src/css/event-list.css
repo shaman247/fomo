@@ -36,7 +36,7 @@
     z-index: 3;
     display: flex;
     flex-shrink: 0;
-    gap: 4px;
+    gap: 3px;
     padding: 5px 6px 7px 4px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -49,23 +49,25 @@
 
 .list-view-tab {
     flex-shrink: 0;
-    padding: 5px 7px;
+    padding: 4px 6px;
     border: 0;
     border-radius: var(--radius-btn);
     background: var(--tertiary-bg);
     color: var(--secondary-text);
     font-family: var(--font-display);
-    font-size: 12.5px;
+    font-size: 14px;
     font-weight: 600;
-    letter-spacing: -.01em;
+    letter-spacing: -.02em;
     line-height: 1.2;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
 }
 
-.list-view-tab:hover {
-    color: var(--primary-text);
+@media (hover: hover) {
+    .list-view-tab:hover {
+        color: var(--primary-text);
+    }
 }
 
 .list-view-tab.active {
@@ -121,21 +123,23 @@
 .list-part-more {
     align-self: flex-start;
     margin: 3px 0 4px 4px;
-    padding: 7px 12px;
+    padding: 6px 9px;
     border: 0;
     border-radius: var(--radius-control);
     background: var(--tertiary-bg);
     color: var(--primary-text);
     font-family: var(--font-display);
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 600;
-    letter-spacing: -.015em;
+    letter-spacing: -.02em;
     line-height: 1.1;
     cursor: pointer;
 }
 
-.list-part-more:hover {
-    background: var(--tertiary-hover-bg);
+@media (hover: hover) {
+    .list-part-more:hover {
+        background: var(--tertiary-hover-bg);
+    }
 }
 
 .list-part-more:focus-visible {
@@ -159,8 +163,15 @@
     cursor: pointer;
 }
 
-.list-row:hover {
-    background-color: var(--tertiary-bg);
+/* Its card is open, or was the last one that was */
+.list-row.is-opened {
+    background-color: color-mix(in srgb, var(--tertiary-bg) 70%, transparent);
+}
+
+@media (hover: hover) {
+    .list-row:hover {
+        background-color: var(--tertiary-bg);
+    }
 }
 
 .list-row::before {
@@ -279,9 +290,9 @@
     white-space: nowrap;
     margin-top: 2px;
     color: var(--secondary-text);
-    font-size: 13.5px;
+    font-size: 14px;
     line-height: 1.2;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
 }
 
 .list-row-first {
@@ -324,8 +335,7 @@
 .list-view-footer p + p { margin-top: 6px; }
 
 :is(.list-view-note, .list-view-footer) button,
-.list-row-others,
-.search-results-more {
+.list-row-others {
     border: none;
     background: none;
     padding: 4px 0;
@@ -337,73 +347,120 @@
     cursor: pointer;
 }
 
-:is(.list-view-note, .list-view-footer) button:hover,
-:is(.list-row-others, .search-results-more):hover {
-    color: var(--accent-text-hover);
+@media (hover: hover) {
+    :is(.list-view-note, .list-view-footer) button:hover,
+    .list-row-others:hover {
+        color: var(--accent-text-hover);
+    }
 }
 
 .list-row-others {
     /* Under the title: past the row's padding and its block */
     display: block;
-    margin: -9px 0 5px 111px;
-    font-size: 12.5px;
+    margin: -4px 0 5px 111px;    /* clear of the row's ground when that is hovered */
+    font-size: 14px;
 }
 
 /* === Search Results === */
+/* Headings, rows and buttons are the list's own */
 .search-results-section {
     display: flex;
+    flex-direction: column;
     flex-shrink: 0;
-    flex-wrap: wrap;
-    gap: 5px;
-    height: auto;
-    margin-bottom: 14px;
-    padding: 2px;
 }
 
-.search-results-section .tag-button {
+.search-results-section:first-child > .list-part {
+    padding-top: 5px;
+}
+
+.search-results-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 1px 4px 2px;
+}
+
+.search-results-chips .tag-button {
     max-width: 100%;
     box-sizing: border-box;
 }
 
-.search-results-more {
-    flex-basis: 100%;
-    font-size: 0.85em;
+.search-results-chips + .list-part-more {
+    margin-top: 6px;
+}
+
+/* Between the events on the map and the others */
+.search-results-note {
+    margin: 0;
+    padding: 7px 6px 3px;
+    color: var(--secondary-text);
+    font-size: 14px;
+    line-height: 1.2;
 }
 
 /* What the results container says when there is nothing in it, or nothing on the map */
 .results-message {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 6px;
+    gap: 7px;
+    padding: 5px 4px 6px;
 }
 
 .results-message p {
     flex-basis: 100%;
     margin: 0;
+    padding: 0 2px;
     color: var(--secondary-text);
-    font-size: 0.85em;
+    font-size: 15px;
     line-height: 1.3;
 }
 
 /* === Phones === */
 @media (max-width: 768px) {
     :is(.list-view-note, .list-view-footer) button,
-    .list-row-others,
-    .search-results-more {
+    .list-row-others {
         padding-block: 8px;
     }
 
     .list-row-others {
+        /* Above the rows it lies between, which would take its presses */
+        position: relative;
+        z-index: 1;
         margin-block: -13px 1px;
     }
 
-    .results-message button {
-        min-height: 32px;
+    /* As high as their text needs. An edge that is not painted takes the presses above
+       and below. */
+    :is(.list-view-tab, .list-part-more, #sheet #results-container .tag-button) {
+        border: solid transparent;
+        border-width: 5px 0;
+        border-radius: 5px / 10px;
+        background-clip: padding-box !important;
+    }
+
+    .list-view-tabs {
+        padding-block: 0 2px;
     }
 
     .list-view-tab {
-        padding: 7px 9px;
-        font-size: 13px;
+        padding: 5px 8px;
+        font-size: 15px;
+    }
+
+    .list-part-more {
+        margin-block: -2px -1px;
+    }
+
+    .search-results-chips {
+        gap: 0 5px;
+        padding-block: 0;
+    }
+
+    .search-results-chips + .list-part-more {
+        margin-top: 0;
+    }
+
+    #sheet #results-container .tag-button {
+        padding: 4px 8px;
     }
 }

@@ -77,11 +77,14 @@ const MapManager = (() => {
     const SHAPE_MARGIN = 5;  // around the tile in its image, for its smooth edge
     const NAME_AT = 18;      // where a name begins, from the middle of the emoji
     const PILL_END = 10;     // from the end of the name to the end of the pill
-    // `on`: the one that is hovered or open, in the accent color
     const PILL_COLORS = {
-        dark: { fill: '#3b3c42', text: '#ececec', onFill: '#74b3a5', onText: '#141310' },
-        light: { fill: '#ffffff', text: '#141310', onFill: '#70a892', onText: '#141310' }
+        dark: { fill: '#3b3c42', text: '#ececec' },
+        light: { fill: '#ffffff', text: '#141310' }
     };
+    // What is hovered or open is in the color of its event, as in the list and on the card
+    const TEXT_ON_PAPER = '#141310'; // --ink
+    const CATEGORY = ['get', 'formatCategory'];
+    const _tileOf = category => ['concat', 'marker-tile-', category];
 
     // MapLibre sets `map.style` to null when the WebGL context is lost (iOS
     // Safari drops it in background tabs) and deletes it on remove(); 5.x then
@@ -173,7 +176,7 @@ const MapManager = (() => {
         });
 
         // Each location emits an icon feature and its event name, once per length
-        // (_buildEventLabel). Tile, pill and icon are three layers, and the same three
+        // (_labelTiers). Tile, pill and icon are three layers, and the same three
         // again on top for what is hovered or open. MapLibre places the top layer
         // first, so a name never covers another place's icon.
         _drawShapes();
@@ -219,9 +222,9 @@ const MapManager = (() => {
         // The name starts right beside the emoji, so the emoji may not claim that room
         addLayer('marker-symbols', iconLayout(_getIconImageExpression(), { 'icon-ignore-placement': false, 'icon-padding': [2, -8, 2, 2] }),
             { 'icon-opacity': iconOpacity });
-        addLayer('marker-tile-on', iconLayout('marker-tile-on'));
+        addLayer('marker-tile-on', iconLayout(_tileOf(CATEGORY)));
         addLayer('marker-pill-on', pillLayout(_pillWhere(_getTextFieldExpression()), { 'text-allow-overlap': true, 'text-ignore-placement': true }),
-            { 'text-color': colors.onText });
+            { 'text-color': TEXT_ON_PAPER });
         addLayer('marker-symbols-hover', iconLayout(_getIconImageExpression()));
 
         // Freshly created layers have the default hover text-field (no
@@ -398,7 +401,7 @@ const MapManager = (() => {
     const _pillColors = () => PILL_COLORS[Utils.getCurrentTheme() === 'dark' ? 'dark' : 'light'];
 
     /** A pill only behind a name: an icon feature has none, unless a list row lends it one. */
-    const _pillWhere = name => ['case', ['==', ['to-string', name], ''], '', 'marker-pill-on'];
+    const _pillWhere = (name, category = CATEGORY) => ['case', ['==', ['to-string', name], ''], '', ['concat', 'marker-pill-', category]];
 
     /** The pixels of a tile: a square with round corners. */
     function _shape(fill, dpr) {
@@ -412,15 +415,17 @@ const MapManager = (() => {
         return { width: side, height: side, data };
     }
 
-    /** Puts the tile and the pill into the map's images, in the colors of the theme. */
+    /** Puts the tile and the pill into the map's images: in the colors of the theme, and in each format's own. */
     function _drawShapes() {
         const map = state.mapInstance, colors = _pillColors(), dpr = Math.min(window.devicePixelRatio || 1, 2);
         const end = SHAPE_MARGIN + TILE, grows = [[18 * dpr, (end + SHAPE_MARGIN - 18) * dpr]];
         const pill = { pixelRatio: dpr, stretchX: grows, stretchY: grows, content: [SHAPE_MARGIN, SHAPE_MARGIN, end, end].map(v => v * dpr) };
-        for (const [id, fill, options] of [['marker-tile', colors.fill, { pixelRatio: dpr }], ['marker-pill', colors.fill, pill],
-            ['marker-tile-on', colors.onFill, { pixelRatio: dpr }], ['marker-pill-on', colors.onFill, pill]]) {
-            if (map.hasImage(id)) map.removeImage(id);
-            map.addImage(id, _shape(fill, dpr), options);
+        const papers = Object.keys(FormatColors.PAPERS).map(category => [`-${category}`, FormatColors.paper(category)]);
+        for (const [name, fill] of [['', colors.fill], ...papers]) {
+            for (const [id, options] of [[`marker-tile${name}`, { pixelRatio: dpr }], [`marker-pill${name}`, pill]]) {
+                if (map.hasImage(id)) map.removeImage(id);
+                map.addImage(id, _shape(fill, dpr), options);
+            }
         }
     }
 
@@ -435,69 +440,18 @@ const MapManager = (() => {
     }
 
     /**
-     * Recolors an event label by keeping a base color's hue but pinning its
-     * OKLCH lightness and chroma to theme-dependent targets, so every label
-     * reads as equally bright and equally saturated regardless of hue.
-     * Returns an sRGB hex (parsed equally well by CSS and MapLibre).
-     * OKLCH math lives in the shared ColorUtils module (core/colorUtils.js).
-     *   opts.lightness — OKLCH L as a 0–100 percentage
-     *   opts.chroma    — OKLCH chroma (≈0–0.37); gamut-clamped per hue
+     * The versions of the first event's title, longest first (Utils.titleVersions):
+     * the main layer places the longest one that fits. How many more events there
+     * are is for the card to say.
      */
-    // Memo for _toEventLabelColor: pure math over a bounded input space
-    // (emoji-derived palette × theme × the few fixed opts variants).
-    const _labelColorCache = new Map();
-
-    function _toEventLabelColor(hexColor, opts = {}) {
-        const theme = Utils.getCurrentTheme();
-        const cacheKey = `${theme}|${hexColor}|${opts.lightness ?? ''}|${opts.chroma ?? ''}`;
-        const cached = _labelColorCache.get(cacheKey);
-        if (cached !== undefined) return cached;
-        const themeL = Utils.getCurrentTheme() === 'dark' ? 74 : 50;
-        const hue = ColorUtils.oklchHueFromHex(hexColor || '#888');
-        const targetL = (opts.lightness ?? themeL) / 100;
-        const targetC = hue === null ? 0 : (opts.chroma ?? 0.06);
-        const result = ColorUtils.oklchToHex(targetL, targetC, hue ?? 0);
-        if (_labelColorCache.size >= 4096) _labelColorCache.clear(); // safety valve; never expected to hit
-        _labelColorCache.set(cacheKey, result);
-        return result;
-    }
-
-    // Label lengths tried, longest first. A name longer than the first is
-    // capped there; the main layer then places the longest one that fits.
-    const LABEL_TIER_LENGTHS = [56, 46, 38, 31, 26, 22];
-
-    /**
-     * Builds the event label parts.
-     * Returns the first event's name as `tiers` — the full name (capped at
-     * the longest tier length), then shorter ellipsized variants. `name` is
-     * the longest tier. How many more events there are is for the card to say.
-     */
-    function _buildEventLabel(events) {
-        if (!events || events.length === 0) return { name: '', tiers: [] };
-        const first = events[0];
+    function _labelTiers([first] = []) {
+        if (!first) return [];
         // Strip country-flag emoji on every platform: the SDF label font has no
         // glyph for regional-indicator pairs, so they render as tofu in labels.
         // Compose accents before SDF glyph layout and truncation: decomposed
         // names such as "Simo\u0301n" otherwise give the accent its own advance.
-        const rawName = Utils.stripCountryFlagEmoji((first && (first.short_name || first.name)) || '').normalize('NFC');
-        if (!rawName) return { name: '', tiers: [] };
-
-        // Only truncate when it actually saves space — slicing 23 chars down
-        // to "22 chars + …" leaves the label the same length but less readable.
-        const MIN_SAVINGS = 3;
-        const tiers = [];
-        if (rawName.length <= LABEL_TIER_LENGTHS[0] + MIN_SAVINGS) tiers.push(rawName);
-        for (const len of LABEL_TIER_LENGTHS) {
-            if (rawName.length <= len + MIN_SAVINGS) continue;
-            // Prefer ending on a whole word when one ends close to the cut.
-            let cut = rawName.slice(0, len);
-            const space = cut.lastIndexOf(' ');
-            if (rawName[len] !== ' ' && space >= len - 8) cut = cut.slice(0, space);
-            const tier = cut.replace(/[\s,:;&/|+–—-]+$/, '') + '…';
-            if (tier !== tiers.at(-1)) tiers.push(tier);
-        }
-
-        return { name: tiers[0], tiers };
+        const drawable = text => Utils.stripCountryFlagEmoji(text || '').normalize('NFC');
+        return Utils.titleVersions({ name: drawable(first.name), short_titles: first.short_titles?.map(drawable) });
     }
 
     // ========================================
@@ -752,7 +706,7 @@ const MapManager = (() => {
             }
             state.locationKeyToEventId.set(locationKey, ranked[0].id);
             const { iconImageId, color, formatCategory } = _eventIcon(ranked[0]);
-            const { tiers: eventLabelTiers } = _buildEventLabel(ranked);
+            const eventLabelTiers = _labelTiers(ranked);
             state.rankedPlaces.push({ key: locationKey, coordinates: [lng, lat], formatCategory,
                 score: ranked.length ? DiscoveryRanking.score(ranked[0], locationInfo) : 0 });
 
@@ -784,6 +738,7 @@ const MapManager = (() => {
                         labelType: 'expanded',
                         labelTier,
                         eventLabel,
+                        formatCategory,
                         color,
                         sortKey: -5000 - lat + labelTier * 1e-7
                     }
@@ -932,12 +887,12 @@ const MapManager = (() => {
         const icon = (iconFid !== undefined && state.sourceDataCache)
             ? state.sourceDataCache.features[iconFid]
             : null;
-        const { name } = _buildEventLabel([labelEvent]);
+        const [name = ''] = _labelTiers([labelEvent]);
         if (!icon || !name) {
             _clearHoverLabelEvent();
             return;
         }
-        const hoverImageId = _eventIcon(labelEvent).iconImageId;
+        const { iconImageId: hoverImageId, formatCategory } = _eventIcon(labelEvent);
         state.hoverIconImageId = hoverImageId;
         _addIconImage(hoverImageId);
         const sig = `${locationKey}|${name}|${hoverImageId}`;
@@ -946,12 +901,14 @@ const MapManager = (() => {
         map.setLayoutProperty('marker-symbols-hover', 'icon-image',
             ['case', ['==', ['get', 'locationKey'], locationKey], hoverImageId, _getIconImageExpression()]);
         _setHoverName(['case', ['==', ['get', 'locationKey'], locationKey],
-            ['case', IS_ICON, name, ''], _getTextFieldExpression()]);
+            ['case', IS_ICON, name, ''], _getTextFieldExpression()],
+        ['case', ['==', ['get', 'locationKey'], locationKey], formatCategory, CATEGORY]);
     }
 
-    function _setHoverName(name) {
+    function _setHoverName(name, category = CATEGORY) {
         state.mapInstance.setLayoutProperty('marker-pill-on', 'text-field', name);
-        state.mapInstance.setLayoutProperty('marker-pill-on', 'icon-image', _pillWhere(name));
+        state.mapInstance.setLayoutProperty('marker-pill-on', 'icon-image', _pillWhere(name, category));
+        state.mapInstance.setLayoutProperty('marker-tile-on', 'icon-image', _tileOf(category));
     }
 
     /** Restore the hover layer's default event icon and label. */
@@ -1507,7 +1464,6 @@ const MapManager = (() => {
         _syncDotTheme();
         _drawShapes();
         map.setPaintProperty('marker-pill', 'text-color', _pillColors().text);
-        map.setPaintProperty('marker-pill-on', 'text-color', _pillColors().onText);
         _clearHoverLabelEvent();
 
         if (state.sourceDataCache) {
@@ -1537,7 +1493,7 @@ const MapManager = (() => {
 
     /**
      * Clears active marker highlight state.
-     * Called by the Sheet on detail close to remove the highlight ring.
+     * Called by the Sheet on detail close to remove the highlight.
      */
     function clearActiveState() {
         const map = state.mapInstance;
@@ -1585,7 +1541,6 @@ const MapManager = (() => {
 
     return {
         init,
-        toEventLabelColor: _toEventLabelColor,
         applyThemeToLayers,
         getMap,
         getCurrentPopup,

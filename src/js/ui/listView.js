@@ -27,6 +27,8 @@
  * filters and dates), so a pan only adds and removes rows. Opening a row freezes
  * the list as it stands, because the camera then moves without the reader asking:
  * they come back to the same rows. It thaws when they move the map themselves.
+ * The row whose card was opened last is marked, and its card can go on to the rows
+ * around it (`steps`), so nobody has to come back here between two events.
  *
  * Rows read like a timetable: when and the icon on a block in the color of the
  * event's family of formats, the title, then venue and neighborhood. The time column
@@ -34,6 +36,10 @@
  * keeps it right while the list is open. Hovering a row highlights the location's
  * marker and clicking it opens that location's popup (desktop: floating
  * popup; mobile: detail mode inside the sheet).
+ *
+ * The events that a search finds are the same rows (`createRows`), in the order of the
+ * results: SectionRenderer puts them on the page, and here they open, are marked and
+ * step to one another like the rows of the list.
  *
  * What the list leaves out, it says: a title at several venues is one row with
  * the others under a button, a note names runs without listed hours, and the
@@ -85,8 +91,10 @@ const ListView = (() => {
 
         // Built rows, `String(event id) -> { event, day, look, el, time }`, reused across renders
         rows: new Map(),
+        found: new Map(),       // the same for the rows of search results, in their order
         list: null,             // the list the rows show, { items, parts, others, total }
         wrapper: null,          // the element the rows are in
+        isEmpty: false,         // drawn, and nothing to list
         tabs: null,             // the parts by name above it, if there are several
         pressed: null,          // { key, top }: the tab pressed last, until the reader scrolls on
         spied: null,            // the container whose scrolling moves the tabs along
@@ -102,6 +110,10 @@ const ListView = (() => {
         rankDistances: null,
         scores: new Map(),      // event id -> discovery score
         frozen: false,          // hold the list as it is since a row was opened
+        isFoundHeld: false,     // the same for search results
+        openedId: null,         // the row opened last, until another card is opened from elsewhere
+        isOpening: false,       // a row is being opened just now
+        isStepping: false,      // from the card of another row
         map: null,              // the map `thaw` listens to
     };
 
@@ -319,7 +331,7 @@ const ListView = (() => {
      */
     function partOf(event, now, [firstDay, lastDay]) {
         const isOneDay = firstDay === lastDay;
-        const untimed = { key: 'untimed', order: 3e6, label: 'Time unspecified', tab: 'Unspecified', byRank: isOneDay };
+        const untimed = { key: 'untimed', order: 3e6, label: 'No time listed', tab: 'No time', byRank: isOneDay };
         if (Schedule.isMultiDay(event)) return { key: 'runs', order: 1e6, label: 'Multi-day', byRank: true };
         const occurrence = Schedule.next(event, now);
         if (!occurrence || Utils.isRun(occurrence)) return untimed; // a run here is a show with only its season listed
@@ -507,17 +519,70 @@ const ListView = (() => {
     // ROWS
     // ========================================
 
+    /** The rows on the page: those of a search, or the list's. */
+    const isSearch = () => Boolean(state.found.values().next().value?.el.isConnected);
+    const rowOf = id => (isSearch() ? state.found : state.rows).get(id);
+
     function openRow(id) {
-        const { event } = state.rows.get(id);
+        const event = rowOf(id)?.event || state.list.items.find(item => item.id === id)?.event;
         const ll = Utils.parseLocationKey(event.locationKey);
         if (!ll) return;
-        state.frozen = true;
-        MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, event.id);
+        if (isSearch()) state.isFoundHeld = true; else state.frozen = true;
+        markOpened(id);
+        state.isOpening = true;
+        try {
+            MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, event.id);
+        } finally {
+            state.isOpening = false;
+        }
+    }
+
+    function markOpened(id) {
+        const mark = (key, on) => rowOf(key)?.el.firstElementChild.classList.toggle('is-opened', on);
+        if (state.openedId !== null) mark(state.openedId, false);
+        state.openedId = id;
+        if (id !== null) mark(id, true);
+    }
+
+    /**
+     * The way from the open card to the ones before and after it in the list.
+     * @returns {{previous: ?Function, next: ?Function}|null} null when it was not opened from here
+     */
+    function steps() {
+        if (state.openedId === null || !(state.list || isSearch())) return null;
+        const items = isSearch() ? [...state.found].map(([id, { event }]) => ({ id, event })) : state.list.items;
+        const ids = items.filter(({ event }) => event?.locationKey).map(({ id }) => id);
+        const at = ids.indexOf(state.openedId);
+        if (at < 0) return null;
+        const to = id => id === undefined ? null : () => {
+            state.isStepping = true;
+            try { openRow(id); } finally { state.isStepping = false; }
+        };
+        return { previous: to(ids[at - 1]), next: to(ids[at + 1]) };
+    }
+
+    /** Back from a card: the row it was about is in view, also after steps to others. */
+    function showOpened() {
+        const container = state.getContainer(), card = rowOf(state.openedId)?.el.firstElementChild;
+        if (!container || !card) return;
+        const box = container.getBoundingClientRect(), row = card.getBoundingClientRect();
+        const top = box.top + (state.tabs?.isConnected ? state.tabs.offsetHeight : 0);
+        if (row.top < top) container.scrollTop -= top - row.top;
+        else if (row.bottom > box.bottom) container.scrollTop += row.bottom - box.bottom;
     }
 
     function thaw(e) {
         // Only for a move the reader made: MapLibre passes their DOM event along.
-        if (e.originalEvent) state.frozen = false;
+        if (e.originalEvent) state.frozen = state.isFoundHeld = false;
+    }
+
+    function watchMap() {
+        const map = getMap();
+        if (!map || map === state.map) return;
+        state.map = map;
+        for (const type of ['movestart', 'dragstart', 'zoomstart']) map.on(type, thaw);
+        // A card from a marker or a link: none of the rows'
+        map.on('popupopen', () => { if (!state.isOpening) markOpened(null); });
     }
 
     function span(className, text) {
@@ -567,7 +632,26 @@ const ListView = (() => {
         button.setAttribute('aria-expanded', String(isOpen));
     }
 
-    function buildRow(event, text) {
+    /**
+     * Rows for the events that a search found, which open and step to one another.
+     * @param {Array<{event: Event, isOnMap: boolean}>} items
+     * @returns {HTMLElement[]}
+     */
+    function createRows(items) {
+        watchMap();
+        state.isFoundHeld = false;
+        const now = new Date();
+        state.found = new Map(items.map(({ event, isOnMap }) => {
+            const el = buildRow(event, rowText(event, now), isOnMap), row = { event, day: null, el, time: null };
+            el.classList.toggle('is-off-map', !isOnMap);
+            el.firstElementChild.classList.toggle('is-opened', String(event.id) === state.openedId);
+            paintTime(row, now);
+            return [String(event.id), row];
+        }));
+        return [...state.found.values()].map(({ el }) => el);
+    }
+
+    function buildRow(event, text, isOnMap = true) {
         const card = document.createElement('div');
         card.className = 'list-row';
         card.tabIndex = 0;
@@ -592,16 +676,15 @@ const ListView = (() => {
         card.addEventListener('keydown', e => {
             if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); card.click(); }
         });
-        if (event.locationKey) {
+        if (event.locationKey && isOnMap) {
             card.addEventListener('mouseenter', () => {
-                MapManager.highlightLocationByKey(event.locationKey, { labelEvent: state.rows.get(id).event });
-                Motion.ping(event.locationKey);
+                MapManager.highlightLocationByKey(event.locationKey, { labelEvent: rowOf(id).event });
             });
             card.addEventListener('mouseleave', () => {
                 MapManager.clearHoverHighlight();
             });
-            card.addEventListener('click', () => openRow(id));
         }
+        if (event.locationKey) card.addEventListener('click', () => openRow(id));
 
         card.dataset.eventId = id;
         const el = document.createElement('div');
@@ -625,7 +708,7 @@ const ListView = (() => {
     /** Moves the countdowns on. The app calls this while the page is in view. */
     function refreshTimes() {
         const now = new Date();
-        for (const row of state.rows.values()) paintTime(row, now);
+        for (const row of (isSearch() ? state.found : state.rows).values()) paintTime(row, now);
     }
 
     // ========================================
@@ -659,7 +742,7 @@ const ListView = (() => {
         if (inner.dataset.shows === signature) return;
         inner.dataset.shows = signature;
         if (mark === 'head') inner.replaceChildren(part.label, ' ', span('list-part-count', count));
-        else inner.textContent = part.hidden > PART_MORE ? `Show ${PART_MORE} more of ${part.hidden.toLocaleString('en-US')}` : `Show ${part.hidden} more`;
+        else inner.textContent = `Show ${Math.min(part.hidden, PART_MORE)} more`;
     }
 
     /** The parts of the list by name, above it. They stay in view, say where you are and take you there. */
@@ -675,6 +758,13 @@ const ListView = (() => {
             state.tabs.className = 'list-view-tabs';
             state.tabs.setAttribute('role', 'group');
             state.tabs.setAttribute('aria-label', 'Parts of the list');
+            // A mouse wheel only turns up and down: over tabs that do not all fit, it moves them
+            state.tabs.addEventListener('wheel', e => {
+                const { scrollWidth, clientWidth } = e.currentTarget;
+                if (e.deltaX || scrollWidth <= clientWidth) return;
+                e.preventDefault();
+                e.currentTarget.scrollLeft += e.deltaY;
+            }, { passive: false });
             container.insertBefore(state.tabs, state.wrapper);
         }
         const signature = named.map(part => part.key + part.label).join('|');
@@ -813,12 +903,7 @@ const ListView = (() => {
         const container = state.getContainer();
         if (!container) return 0;
 
-        const map = getMap();
-        if (map && map !== state.map) {
-            state.map = map;
-            for (const type of ['movestart', 'dragstart', 'zoomstart']) map.on(type, thaw);
-        }
-
+        watchMap();
         const fresh = contextKey !== state.contextKey;
         if (fresh) startOrder(contextKey);
 
@@ -827,6 +912,7 @@ const ListView = (() => {
         state.list = list;
         if (list.items.length === 0) {
             teardown();
+            state.isEmpty = true;
             return 0;
         }
 
@@ -840,6 +926,7 @@ const ListView = (() => {
             state.rows.clear();
             state.marks.clear();
         } else if (fresh) container.scrollTop = 0;
+        state.isEmpty = false;
         const version = ++state.renderVersion;
         wrapper.setAttribute('aria-label', 'Events');
         updateTabs(container, list);
@@ -896,6 +983,7 @@ const ListView = (() => {
             }
             const row = { event, day: item.day, look, el, time: el === old?.el ? old.time : null };
             state.rows.set(id, row);
+            el.firstElementChild.classList.toggle('is-opened', id === state.openedId);
             paintTime(row, now);
             paintOthers(row);
             place(el);
@@ -948,6 +1036,7 @@ const ListView = (() => {
      */
     function teardown() {
         state.renderVersion++;
+        state.isEmpty = false;
         state.rows.clear();
         state.marks.clear();
         const container = state.getContainer();
@@ -965,13 +1054,20 @@ const ListView = (() => {
         init,
         render,
         teardown,
+        createRows,
+        /** Whether search results stay as they are, because one of their events was opened. */
+        isFoundHeld: () => state.isFoundHeld && isSearch(),
         describe,
         refreshTimes,
         /** Later on, other events start soon: ranks afresh, unless a row was opened. */
         rankAgain: () => { if (!state.frozen) startOrder(null); },
+        steps,
+        showOpened,
+        /** Whether the card now opening is one step on from another, not a new one. */
+        isStepping: () => state.isStepping,
 
-        /** How many events the list holds while it is there, else 0. */
-        total: () => state.wrapper?.isConnected ? state.list.total : 0,
+        /** How many events the list holds, or null while there is none (closed, or search results). */
+        total: () => state.wrapper?.isConnected ? state.list.total : state.isEmpty ? 0 : null,
         /** Rows these events make (by default the ones on the map), for the button that opens the list. */
         count: (events = state.getMatchingEvents() || []) => countRows(events),
     };

@@ -49,7 +49,7 @@ if (!$item) {
     usort($rows, fn($a, $b) => [$a['next']['isRun'], $a['next']['isRun'] ? $a['next']['lastDay'] : $a['next']['start'], $a['name']]
         <=> [$b['next']['isRun'], $b['next']['isRun'] ? $b['next']['lastDay'] : $b['next']['start'], $b['name']]);
     $title = "Upcoming events at $heading | $name";
-    $summary = shorten(implode('. ', array_filter([count($rows) === 1 ? '1 upcoming event' : count($rows) . ' upcoming events', $item['address'], plain($item['text'])])), 200);
+    $summary = shorten(implode('. ', array_filter([count($rows) === 1 ? '1 upcoming event' : count($rows) . ' upcoming events', short_address($item['address']), plain($item['text'])])), 200);
 }
 $canonical = $site . ($path ?? '/');
 $picture = $path ? "$canonical.png" : "$site/images/share-card.png";
@@ -90,17 +90,17 @@ function structured(array $event, ?array $venue, array $dates, string $url, stri
 }
 
 $row = function (array $e, array $o, bool $isUnderDay = false) use ($withNow): string {
-    $line = $o['isOn'] && !$o['isRun'] && $o['isTimed'] ? 'On now' . ($o['end'] ? ', til ' . clock($o['end']) : '')
+    $line = is_live($o) ? live_text($o)
         : ($isUnderDay && !$o['isRun'] ? (hours($o) ?: 'No time listed') : date_line($o, true));
     return '<li><a href="' . h(page_path('event', $e) . $withNow) . '"><img src="/images/event-icons/' . h($e['icon']) . '" alt="" width="26" height="26" loading="lazy">'
-        . '<span><b>' . h(plain($e['name'])) . '</b><small' . ($o['isOn'] && !$o['isRun'] && $o['isTimed'] ? ' class="live"' : '') . '>' . h($line) . '</small></span></a></li>';
+        . '<span><b>' . h(plain($e['name'])) . '</b><small' . (is_live($o) ? ' class="live"' : '') . '>' . h($line) . '</small></span></a></li>';
 };
 $isOver = $kind === 'event' && !$next;
 $trail = $item ? area_trail($kind === 'venue' ? $item : ($isOnline ? null : $venue)) : [];
 frame_top(['title' => $title, 'summary' => $summary, 'heading' => $item ? ($kind === 'event' ? $heading : "Events at $heading") : $title,
     'picture' => $picture, 'alt' => $item ? $heading : $name, 'canonical' => $item ? $canonical : null, 'noindex' => !$item || $isOver,
     'data' => !$item || $isOver ? null : [...($kind === 'event' ? structured($item, $venue, $dates, $canonical, $picture) : []), trail_data($trail, $heading), ...($kind === 'event' ? [about_page($item, $canonical)] : [])],
-    'style' => $kind === 'event' && $item ? '--type-dark: ' . city('colors')[$item['category']][0] . '; --type-light: ' . city('colors')[$item['category']][1] : null,
+    'style' => $kind === 'event' && $item ? '--paper: ' . city('colors')[$item['category']][0] : null,
     'map' => $item ? $map($venue ?? $item, $kind === 'event' && $next ? $item['id'] : null) : '/', 'mapText' => $item ? 'See on the map' : 'Open the map']);
 if ($trail): ?>
 <nav class="trail" aria-label="Breadcrumb"><ol><?php foreach ($trail as [$step, $address]): ?><li><a href="<?= h($address . $withNow) ?>"><?= h($step) ?></a></li><?php endforeach; ?></ol></nav>
@@ -112,22 +112,22 @@ if ($trail): ?>
 </section>
 <?php elseif ($kind === 'event'): ?>
 <article class="card">
-<div class="title"><img class="icon" src="/images/event-icons/<?= h($item['icon']) ?>" alt="" width="56" height="56"><div><p class="type"><?= h($item['type'] === 'Other' ? 'Event' : $item['type']) ?></p><h1><?= h($heading) ?></h1></div></div>
+<div class="title on-paper"><img class="icon" src="/images/event-icons/<?= h($item['icon']) ?>" alt="" width="56" height="56"><div><p class="type"><?= h($item['type'] === 'Other' ? 'Event' : $item['type']) ?></p><h1><?= h($heading) ?></h1></div></div>
 <dl>
 <div><dt>When</dt><dd>
 <?php if (!$next): ?><p class="when">This event is over</p>
-<?php else: $isLive = $next['isOn'] && !$next['isRun'] && $next['isTimed']; ?>
-<p class="when<?= $isLive ? ' live' : '' ?>"><?= h($isLive ? 'On now' . ($next['end'] ? ', til ' . clock($next['end']) : '') : date_line($next, true)) ?></p>
+<?php else: ?>
+<p class="when<?= is_live($next) ? ' live' : '' ?>"><?= h(is_live($next) ? live_text($next) : date_line($next, true)) ?></p>
 <?php if (!$next['isRun'] && in_array(day_name($next), ['Today', 'Tonight', 'Tomorrow'], true)): ?><p><?= h(at($next['day'], 0)->format('l, F j')) ?></p><?php endif; ?>
 <?php if (!$next['isTimed'] && !$next['isRun']): ?><p>No time is listed. Check the event’s site.</p><?php endif; ?>
 <?php $list = date_list($dates); if (count($dates) > 1): ?>
-<details<?= count($list) <= DATES ? ' open' : '' ?>><summary><?= count($dates) ?> dates</summary><ul><?php foreach ($list as $line): ?><li><?= h($line) ?></li><?php endforeach; ?></ul></details>
+<details<?= count($list) <= DATES ? ' open' : '' ?>><summary><?= ($days = count(array_unique(array_column($dates, 'day')))) > 1 ? "$days dates" : count($dates) . ' times' ?></summary><ul><?php foreach ($list as $line): ?><li><?= h($line) ?></li><?php endforeach; ?></ul></details>
 <?php endif; endif; ?>
 </dd></div>
 <?php if ($isOnline): $host_name = online_host($venue); ?>
 <div><dt>Where</dt><dd><p><b>Online</b></p><?php if ($host_name): ?><p>Hosted by <a href="<?= h(page_path('venue', $venue) . $withNow) ?>"><?= h($host_name) ?></a></p><?php endif; ?></dd></div>
 <?php elseif ($venue): ?>
-<div><dt>Where</dt><dd><p><a href="<?= h(page_path('venue', $venue) . $withNow) ?>"><b><?= h(plain($venue['name'])) ?></b></a><?= $item['room'] !== '' ? ' · ' . h(plain($item['room'])) : '' ?></p><?php if ($venue['address'] !== ''): ?><p><?= h($venue['address']) ?></p><?php endif; if (!empty($item['online'])): ?><p>Also listed as online. Check its site for how to attend.</p><?php endif; ?></dd></div>
+<div><dt>Where</dt><dd><p><a href="<?= h(page_path('venue', $venue) . $withNow) ?>"><b><?= h(plain($venue['name'])) ?></b></a><?= $item['room'] !== '' ? ' · ' . h(plain($item['room'])) : '' ?></p><?php if ($venue['address'] !== ''): ?><p><?= h(short_address($venue['address'])) ?></p><?php endif; if (!empty($item['online'])): ?><p>Also listed as online. Check its site for how to attend.</p><?php endif; ?></dd></div>
 <?php endif; if ($item['by']): ?>
 <div><dt>Via</dt><dd><p><?= h(implode(', ', $item['by'])) ?></p></dd></div>
 <?php endif; ?>
@@ -140,7 +140,7 @@ if ($trail): ?>
 </div>
 <?php if ($item['text'] !== ''): foreach (preg_split('~\n{2,}~', plain($item['text'])) as $paragraph): ?><p class="text"><?= nl2br(h($paragraph)) ?></p>
 <?php endforeach; endif; ?>
-<?php if ($item['tags']): ?><ul class="tags" aria-label="Tags"><?php foreach (array_slice($item['tags'], 0, 12) as $tag): ?><li><a href="/?<?= h(http_build_query(['tags' => $tag])) ?>"><?= h($tag) ?></a></li><?php endforeach; ?></ul><?php endif; ?>
+<?php if ($item['tags']): ?><ul class="tags" aria-label="Tags"><?php foreach (array_slice(array_unique(array_combine($item['tags'], array_map('tag_name', $item['tags']))), 0, 12) as $tag => $shown): ?><li><a href="/?<?= h(http_build_query(['tags' => (string) $tag])) ?>"><?= h($shown) ?></a></li><?php endforeach; ?></ul><?php endif; ?>
 <?php if (count($links) > 1):
     $label = fn(string $url): string => $host($url) . (($p = rtrim(parse_url($url, PHP_URL_PATH) ?? '', '/')) !== '' ? shorten($p, 60) : ''); ?>
 <details class="sources"><summary>Listed on <?= count($links) ?> pages</summary><ul><?php foreach ($links as $url): ?><li><a href="<?= h($url) ?>" rel="noopener nofollow"><?= h($label($url)) ?></a></li><?php endforeach; ?></ul></details><?php endif; ?>
@@ -157,7 +157,7 @@ if ($more): ?>
 <?php if (count($more) > 5): ?><p class="actions"><a class="action" href="<?= h(page_path('venue', $venue) . $withNow) ?>">All <?= count($more) + 1 ?> events here</a></p><?php endif; ?></section>
 <?php endif; else: ?>
 <section class="card">
-<div class="title"><img class="icon" src="/images/event-icons/<?= h($item['icon']) ?>" alt="" width="56" height="56"><div><h1><?= h($heading) ?></h1><p><?= h($item['address']) ?></p></div></div>
+<div class="title"><img class="icon" src="/images/event-icons/<?= h($item['icon']) ?>" alt="" width="56" height="56"><div><h1><?= h($heading) ?></h1><p><?= h(short_address($item['address'])) ?></p></div></div>
 <?php if ($item['text'] !== ''): ?><p class="text"><?= h(plain($item['text'])) ?></p><?php endif; ?>
 <div class="actions">
 <?php if ($isWeb($item['url'])): ?><a class="action main" href="<?= h($item['url']) ?>" rel="noopener nofollow"><?= svg('out') ?><span><?= h($host($item['url'])) ?></span></a><?php endif; ?>

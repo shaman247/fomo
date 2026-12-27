@@ -30,7 +30,7 @@ const EventTimes = (() => {
         const day = daysAway === 0 ? 'Today' : daysAway === 1 ? 'Tomorrow' : Utils.formatDay(start, daysAway > 0 && daysAway < 7);
 
         if (run) {
-            const hours = Schedule.hours(event, now), lastDay = Utils.formatDateShort(new Date(Utils.effectiveEndMs(run)));
+            const hours = Schedule.hours(event, now).replace('–', ' to '), lastDay = Utils.formatDateShort(new Date(Utils.effectiveEndMs(run)));
             if (Utils.isOccurrenceOver(run, now)) return say('Ended', lastDay);
             // The end of an open run is not a published date
             const isOpenEnded = run.precision?.end === 'open';
@@ -48,7 +48,7 @@ const EventTimes = (() => {
         if (!isTimed(occurrence)) return say(day, 'time on the event’s site', { comma: true });
         const end = Utils.listedEnd(occurrence), minutes = Math.ceil((start - now) / 60000);
         if (minutes <= 0) return say('Now', end ? `until ${time(end)}` : `since ${time(start)}`, { isLive: true });
-        if (minutes < COUNTDOWN_MINUTES) return say(`In ${minutes} min`, time(start) + (end ? ` – ${time(end)}` : ''), { comma: true, isLive: true });
+        if (minutes < COUNTDOWN_MINUTES) return say(`In ${minutes} min`, time(start) + (end ? ` to ${time(end)}` : ''), { comma: true, isLive: true });
         if (daysAway !== 0) return say(`${day}, ${time(start)}`, end ? `to ${time(end)}` : '');
         return say(time(start), end ? `to ${time(end)}` : 'today');
     }

@@ -18,7 +18,7 @@ test('the time of an event is said by how far away it is', () => {
     const cases = [
         [occ('2026-12-26', '1pm', '4pm'), 'Now until 4pm'],
         [occ('2026-12-26', '1pm'), 'Now since 1pm'],
-        [occ('2026-12-26', '2:25pm', '4pm'), 'In 25 min, 2:25pm – 4pm'],
+        [occ('2026-12-26', '2:25pm', '4pm'), 'In 25 min, 2:25pm to 4pm'],
         [occ('2026-12-26', '3pm'), '3pm today'],
         [occ('2026-12-26', '8pm', '10pm'), '8pm to 10pm'],
         [occ('2026-12-27', '8pm'), 'Tomorrow, 8pm'],
@@ -36,7 +36,7 @@ test('the time of an event is said by how far away it is', () => {
 
 test('what is on for days goes by its last day', () => {
     const run = (from, to, ...times) => text('Exhibition', occ(from, times[0], times[1], to));
-    assert.equal(run('2026-12-01', '2027-01-30', '12pm', '6pm'), 'Through Jan 30, 12pm–6pm');
+    assert.equal(run('2026-12-01', '2027-01-30', '12pm', '6pm'), 'Through Jan 30, 12pm to 6pm');
     assert.equal(run('2026-12-01', '2027-01-30'), 'Through Jan 30');
     assert.equal(run('2027-01-05', '2027-01-30'), 'Opens Jan 5 to Jan 30');
     assert.equal(run('2026-12-01', '2026-12-20'), 'Ended Dec 20');

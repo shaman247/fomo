@@ -255,13 +255,6 @@ const PreferenceUI = (() => {
             label: item?.name || splitLabel(entry.label)[0] };
     }
 
-    function dateText(occurrence, now, isRun = Utils.isRun(occurrence)) {
-        // Of a run that is on, only the end matters: "Through Feb 7"
-        const isOn = isRun && occurrence.start <= now;
-        const shown = isOn ? { ...occurrence, precision: { ...occurrence.precision, start: 'as_of' } } : occurrence;
-        return Utils.buildEventDateTime({ occurrences: [shown] }).matchingText;
-    }
-
     /** What a saved event's row says. `over` puts it with the events that are over or gone. */
     function describeEvent(entry, now, everythingLoaded) {
         const event = getState().eventsById?.[entry.id];
@@ -272,18 +265,13 @@ const PreferenceUI = (() => {
         }
         const place = getState().locationsByLatLng?.[event.locationKey];
         const venue = Utils.formatPlain(Utils.getDisplayName(place) || event.location || '');
-        const occurrences = event.occurrences || [];
-        const left = occurrences.filter(occurrence => !Utils.isOccurrenceOver(occurrence, now));
-        if (!left.length) {
-            const last = occurrences.at(-1);
-            return { entry, name: event.name, details: ['Over', last ? dateText(last, now) : '', venue], over: true,
-                icon: event, order: [Infinity, 0, 0] };
+        // Whatever dates the map shows. In the words of the cards
+        const saved = { ...event, matching_occurrences: null }, when = EventTimes.words(saved, now).text;
+        if (!(event.occurrences || []).some(occurrence => !Utils.isOccurrenceOver(occurrence, now))) {
+            return { entry, name: event.name, details: [when || 'Ended', venue], over: true, icon: event, order: [Infinity, 0, 0] };
         }
-        // Like the event list: a dated session is more use than the run it belongs to
-        const run = Schedule.isOpenDaily(event) ? Schedule.runOf(event, now) : null;
-        const next = run || left.find(occurrence => !Utils.isRun(occurrence)) || left[0];
-        const isRun = Boolean(run) || Utils.isRun(next);
-        return { entry, name: event.name, details: [dateText(next, now, isRun), isRun ? '' : Schedule.howOften(event, now), venue], over: false, icon: event,
+        const run = Schedule.runOf(saved, now), next = run || Schedule.next(saved, now), isRun = Boolean(run) || Utils.isRun(next);
+        return { entry, name: event.name, details: [when, isRun ? '' : Schedule.howOften(saved, now), venue], over: false, icon: event,
             locationKey: event.locationKey,
             // A run that is on counts as today, after the day's dated events, the first to end first
             order: [Math.max(Utils.dayIndexInZone(next.start), Utils.dayIndexInZone(now)), Number(isRun),
@@ -294,10 +282,10 @@ const PreferenceUI = (() => {
         const { locationKey, place } = findPlace(entry.id) || {};
         const [name, address] = splitLabel(entry.label);
         if (!place) {
-            return { entry, name, details: [everythingLoaded ? 'No upcoming events' : NOT_LOADED, address],
+            return { entry, name, details: [everythingLoaded ? 'No upcoming events' : NOT_LOADED, Utils.formatAddress(address)],
                 isWaiting: !everythingLoaded, icon: { emoji: '📍' } };
         }
-        return { entry, name: Utils.formatPlain(place.name), details: [place.address || ''], icon: place, locationKey };
+        return { entry, name: Utils.formatPlain(place.name), details: [Utils.formatAddress(place.address)], icon: place, locationKey };
     }
 
     // ========================================
@@ -328,12 +316,7 @@ const PreferenceUI = (() => {
         const canOpen = Boolean(item.locationKey) && !over;
         const main = canOpen ? button('', () => openOnMap(entry)) : document.createElement('div');
         main.className = 'saved-main';
-        main.appendChild(IconManager.createElement(item.icon, { className: 'saved-icon event-icon', onAccent: color => {
-            if (canOpen && entry.type === 'event' && color) {
-                const isLight = Utils.getCurrentTheme() === 'light';
-                main.style.setProperty('--saved-accent', MapManager.toEventLabelColor(color, { lightness: isLight ? 48 : 76, chroma: 0.13 }));
-            }
-        } }));
+        main.appendChild(IconManager.createElement(item.icon, { className: 'saved-icon event-icon' }));
         const details = item.details.filter(Boolean);
         const text = document.createElement('span'); text.className = 'saved-text';
         for (const [className, content] of [['saved-name', name], ['saved-details', details.join(' · ')]]) {
@@ -403,8 +386,7 @@ const PreferenceUI = (() => {
         const chip = button('', () => { if (!chip.dataset.dragged) editEntry(entry); });
         const display = chipDisplay(entry);
         Utils.appendChipContent(chip, display.emoji, display.label, { tagIcon: entry.type === 'tag', iconRecord: display });
-        if (entry.stance === 1) chip.style.setProperty('--chip-color', TagColorManager.getColorForEmoji(display.emoji));
-        chip.className = 'tag-button interest-chip ' + (entry.stance === 1 ? 'state-selected' : 'state-unselected');
+        chip.className = 'tag-button interest-chip state-unselected';
         chip.dataset.interestType = entry.type; chip.dataset.interestId = entry.id;
         chip.title = entry.label; chip.setAttribute('aria-expanded', 'false');
         chip.setAttribute('aria-controls', 'interest-editor');
@@ -612,7 +594,7 @@ const PreferenceUI = (() => {
                 title.setAttribute('aria-label', `Add ${item.label} to Favorites`);
                 title.title = savedLabel;
             }
-            if (query && item.context) { const context = document.createElement('small'); context.textContent = item.context; title.appendChild(context); }
+            if (query && item.context) { const context = document.createElement('small'); context.textContent = Utils.formatAddress(item.context); title.appendChild(context); }
             row.appendChild(title);
             if (query) row.appendChild(createControls(type, item.id, savedLabel));
             results.appendChild(row);
@@ -632,7 +614,7 @@ const PreferenceUI = (() => {
         finder.value = '';
         results.replaceChildren(); results.hidden = true;
         if (!dialog.open) dialog.showModal();
-        dialog.querySelector('#interests-close').focus();
+        title.focus(); // not its button: Safari would draw a ring around that after a tap
         renderProfile(); announce('');
         profileList.scrollTop = 0;
         if (!DiscoveryRanking.entries().some(entry => entry.stance === 1)) suggestions();
@@ -643,7 +625,7 @@ const PreferenceUI = (() => {
         dialog = document.createElement('dialog');
         dialog.className = 'modal-content';
         dialog.id = 'interests-dialog'; dialog.setAttribute('aria-labelledby', 'interests-title');
-        dialog.innerHTML = `<div class="modal-header"><h2 id="interests-title" tabindex="-1">⭐ Favorites</h2><button type="button" id="interests-close" class="modal-close-btn" aria-label="Close Favorites">×</button></div>
+        dialog.innerHTML = `<div class="modal-header"><h2 id="interests-title" tabindex="-1" autofocus>⭐ Favorites</h2><button type="button" id="interests-close" class="modal-close-btn" aria-label="Close Favorites"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
             <div class="modal-body interests-body"><div class="interests-search-area"><div class="interests-finder"><select id="interest-type" aria-label="Type of favorite to add"><option value="place">Place</option><option value="tag">Tag</option><option value="event">Event</option><option value="term">Search</option></select>
             <input id="interest-finder" type="search" maxlength="200" autocomplete="off" aria-controls="interest-suggestions"></div>
             <ul id="interest-suggestions" role="list" aria-label="Favorites to add" tabindex="-1" hidden></ul></div>

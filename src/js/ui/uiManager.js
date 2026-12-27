@@ -222,7 +222,8 @@ const UIManager = (() => {
         getBoundingClientRect() {
             const word = typeof Headline === 'undefined' ? null : Headline.menuPlace('date');
             const { left, bottom } = word || input.getBoundingClientRect();
-            return { left, right: left + input.offsetWidth, top: bottom + 2, bottom: bottom + 2 };
+            // With the 2px of its own it hangs as far below as the other menus
+            return { left, right: left + input.offsetWidth, top: bottom + 4, bottom: bottom + 4 };
         }
     });
 
@@ -232,6 +233,18 @@ const UIManager = (() => {
             picker.jumpToDate(picker.selectedDates[0]);
             updatePresetButtons(picker);
         } else if (picker.selectedDates.length === 1) picker.close(); // one day picked: a range of one
+    }
+
+    /**
+     * Marks the weeks that the calendar in the phone's list of filters leaves out (menus.css):
+     * a week that is over has no day to pick, and one of the next month comes with that month.
+     */
+    function markSpareWeek(day, instance) {
+        const date = day.dateObj, place = (date.getDay() - instance.l10n.firstDayOfWeek + 7) % 7;
+        const dayOfWeek = n => new Date(date.getFullYear(), date.getMonth(), date.getDate() - place + n);
+        const isOver = dayOfWeek(6) < instance.config.minDate;
+        const isNextMonths = dayOfWeek(0) > new Date(instance.currentYear, instance.currentMonth + 1, 0);
+        day.classList.toggle('is-spare-week', isOver || isNextMonths);
     }
 
     function onCalendarToggle(callback) {
@@ -264,6 +277,8 @@ const UIManager = (() => {
         return [from, end ? clamp(end) : new Date(from)];
     }
 
+    const arrowIcon = path => `<svg viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+
     /**
      * Initializes the date picker with Flatpickr
      * @param {Object} elements - DOM element references
@@ -285,11 +300,14 @@ const UIManager = (() => {
             minDate: config.START_DATE,
             maxDate: config.END_DATE,
             monthSelectorType: "static",
+            prevArrow: arrowIcon('M15 5l-7 7 7 7'), // as in a card, to the event before and after it
+            nextArrow: arrowIcon('M9 5l7 7-7 7'),
             positionElement: calendarAnchor(elements.datePicker),
             onReady: (selectedDates, dateStr, instance) => {
                 injectDatePresets(instance, elements);
                 updateDatePickerDisplay(instance, elements);
             },
+            onDayCreate: (selectedDates, dateStr, instance, day) => markSpareWeek(day, instance),
             // The page may have been open since the afternoon
             onOpen: (selectedDates, dateStr, instance) => updatePresetButtons(instance),
             onChange: (selectedDates, dateStr, instance) => {
@@ -375,6 +393,16 @@ const UIManager = (() => {
     // ========================================
 
     /**
+     * Notes whether the visitor points or moves around with Tab. Browsers draw a focus ring
+     * on a field that was clicked, and Safari on a button that focus comes back to after a tap.
+     */
+    function watchPointer() {
+        const note = uses => document.documentElement.classList.toggle('uses-pointer', uses);
+        document.addEventListener('pointerdown', () => note(true), true);
+        document.addEventListener('keydown', e => { if (e.key === 'Tab') note(false); }, true);
+    }
+
+    /**
      * Initializes the logo menu with dropdown functionality
      * @param {Object} callbacks - Callback functions
      */
@@ -453,8 +481,10 @@ const UIManager = (() => {
         isCalendarOpen: () => Boolean(picker?.isOpen),
         onCalendarToggle,
         showDockedCalendar,
+        markSpareWeek,
 
         // Event listeners
+        watchPointer,
         initLogoMenu
     };
 })();

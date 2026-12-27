@@ -39,7 +39,7 @@ function setup(saved, { now = '2026-12-27T01:30:00Z', missing = null } = {}) {
     const store = new Map([[KEY, JSON.stringify(saved)]]);
     const opened = [], counted = [], toasts = [], timers = [];
     const env = { missing };
-    const ctx = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['core/schedule.js', 'Schedule'],
+    const ctx = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['core/schedule.js', 'Schedule'], ['ui/eventTimes.js', 'EventTimes'],
         ['data/discoveryRanking.js', 'DiscoveryRanking'], ['ui/preferenceUI.js', 'PreferenceUI']], {
         document, Date: fixedDate(now), FormatColors: { categoryFor: () => 'Other' }, location: { host: 'test' }, window: { addEventListener() {} },
         localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) },
@@ -47,7 +47,6 @@ function setup(saved, { now = '2026-12-27T01:30:00Z', missing = null } = {}) {
         setTimeout: fn => timers.push(fn), clearTimeout() {}, performance: { now: () => 0 },
         DataLoader: { missingParts: () => env.missing },
         IconManager: { createElement: () => document.createElement('span'), createTagElement: () => document.createElement('span') },
-        TagColorManager: { getColorForEmoji: () => '#000' },
         ModalManager: { closeOnBackdropClick() {} },
         ToastNotifier: { showToast: text => toasts.push(text) },
         Analytics: { count: name => counted.push(name) },
@@ -91,8 +90,8 @@ test('saved events are listed by their next date that is not over, with the venu
     addEvent(4, 'Late', occ('2026-12-27', '9pm'));
     addEvent(5, 'Tonight', occ('2026-12-26', '9pm', '11pm'));
     open();
-    assert.deepEqual(rows('Events'), ['Tonight | Dec 26, 9pm–11pm · Main Hall', 'Show | Through Feb 7 · Main Hall',
-        'Weekly | Dec 27, 7pm · Sundays · Main Hall', 'Late | Dec 27, 9pm · Main Hall', 'Far | Feb 12, 8pm · Main Hall']);
+    assert.deepEqual(rows('Events'), ['Tonight | In 30 min, 9pm to 11pm · Main Hall', 'Show | Through Feb 7 · Main Hall',
+        'Weekly | Tomorrow, 7pm · Sundays · Main Hall', 'Late | Tomorrow, 9pm · Main Hall', 'Far | Fri, Feb 12, 8pm · Main Hall']);
 });
 
 test('events that are over or gone are kept apart, cannot be opened, and are cleared together', () => {
@@ -100,8 +99,8 @@ test('events that are over or gone are kept apart, cannot be opened, and are cle
     t.addEvent(1, 'Matinee', t.occ('2026-12-26', '2pm', '3pm'));
     t.addEvent(3, 'Tonight', t.occ('2026-12-26', '9pm'));
     t.open();
-    assert.deepEqual(t.rows('Events'), ['Tonight | Dec 26, 9pm · Main Hall']);
-    assert.deepEqual(t.rows(GONE), ['Matinee | Over · Dec 26, 2pm–3pm · Main Hall', 'Part 1 — The End | Old Hall']);
+    assert.deepEqual(t.rows('Events'), ['Tonight | In 30 min, 9pm · Main Hall']);
+    assert.deepEqual(t.rows(GONE), ['Matinee | Ended today, 2pm · Main Hall', 'Part 1 — The End | Old Hall']);
     assert.deepEqual(t.section(GONE).querySelectorAll('button').map(b => b.textContent), ['Clear']);
 
     const before = t.stored();
@@ -123,7 +122,7 @@ test('nothing is called gone while events are loading, and the dates fill in as 
     assert.equal(t.section(GONE), undefined);
     t.addEvent(1, 'Far', t.occ('2027-02-12', '8pm'));
     t.runTimers();
-    assert.deepEqual(t.rows('Events'), ['Far | Feb 12, 8pm · Main Hall', 'Gone | Not loaded yet · Old Hall']);
+    assert.deepEqual(t.rows('Events'), ['Far | Fri, Feb 12, 8pm · Main Hall', 'Gone | Not loaded yet · Old Hall']);
     t.env.missing = 'details'; // only descriptions are still missing
     t.runTimers();
     assert.deepEqual(t.rows(GONE), ['Gone | Old Hall']);
@@ -136,7 +135,7 @@ test('a row opens its event on the map and hands it the focus', () => {
     t.addEvent(12, 'Far', t.occ('2027-02-12', '8pm'));
     t.open();
     const button = t.row('Far').querySelector('button.saved-main');
-    assert.equal(button.getAttribute('aria-label'), 'Open Far, Feb 12, 8pm, Main Hall');
+    assert.equal(button.getAttribute('aria-label'), 'Open Far, Fri, Feb 12, 8pm, Main Hall');
     button.click();
     assert.deepEqual(t.opened, [[40, -74, 12]]);
     assert.deepEqual(t.counted, ['favorite_open']);
@@ -188,7 +187,7 @@ test('what is saved comes before Not interested, and an empty profile says how t
     const move = t.document.querySelector('#interest-editor').querySelector('button');
     assert.equal(move.textContent, 'Move to Favorites');
     move.click();
-    assert.deepEqual(t.rows('Events'), ['Dull | Dec 26, 9pm · Main Hall']);
+    assert.deepEqual(t.rows('Events'), ['Dull | In 30 min, 9pm · Main Hall']);
     assert.equal(t.document.activeElement, t.row('Dull').querySelector('button.saved-main'));
 
     const empty = setup([]);

@@ -62,3 +62,15 @@ test('welcome opens on the first visit only and closes on any click', () => {
     again.M.showWelcomeModalIfFirstVisit();
     assert.equal(again.timers.length, 0);
 });
+
+test('the button of the welcome closes it; the focus starts on the text, and Tab goes on to the button', () => {
+    const { M, welcome, document, timers } = setup({ visited: null });
+    const button = Object.assign(document.createElement('button'), { id: 'welcome-close-btn' });
+    welcome.append(button);
+    M.showWelcomeModalIfFirstVisit();
+    timers.forEach(fn => fn());
+    button.click();
+    assert.equal(welcome.open, false);
+    const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
+    assert.match(html, /class="modal-body" tabindex="-1" autofocus>\s*\{\{WELCOME_MODAL\}\}\s*<\/div>\s*<button id="welcome-close-btn" class="modal-close-btn" aria-label="Close welcome">/);
+});

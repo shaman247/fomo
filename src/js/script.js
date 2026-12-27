@@ -336,6 +336,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // The button is hidden now; stay in the same row
                 document.getElementById('time-selector-button').focus({ preventScroll: true });
             });
+            UIManager.watchPointer();
             UIManager.initLogoMenu({
                 onShareView: () => this.shareCurrentView()
             });
@@ -428,7 +429,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 dates: "Some events for these dates didn't load",
                 events: "Some other dates didn't load",
                 details: "Some event details didn't load"
-            }[missing] : status === 'dates' ? 'Loading more events for these dates' : 'Showing available events · loading more dates';
+            }[missing] : status === 'dates' ? 'Loading more events for these dates' : 'Loading more dates';
             const label = indicator.querySelector('.phase2-label');
             // The label is a live region: write it only when it changes.
             if (label.textContent !== text) label.textContent = text;
@@ -831,30 +832,14 @@ document.addEventListener('DOMContentLoaded', () => {
         },
 
         /**
-         * Handle click on a search result
-         * Flies to the location and opens the marker popup
+         * Opens the place that a search found. Tags and organizers it found are filters
+         * (TagStateManager.createSearchResultButton), and events rows of ListView.
          * @memberof App
-         * @param {Object} result - The search result object
-         * @param {string} result.type - Result type ('location' or 'event')
-         * @param {string} result.ref - Reference to location key or event ID
+         * @param {Object} result - The search result; `ref` is the location key
          */
         handleSearchResultClick(result) {
-            if (result.type === 'location' || result.type === 'event') {
-                let key;
-                if (result.type === 'location') {
-                    key = result.ref;
-                } else { // event
-                    const event = this.state.eventsById[result.ref];
-                    if (!event) return;
-                    key = event.locationKey;
-                }
-                const ll = Utils.parseLocationKey(key);
-                if (!ll) return;
-                MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, result.type === 'event' ? result.ref : null);
-            }
-            // Organizer results are rendered as interactive tag chips (see
-            // TagStateManager.createSearchResultButton) and toggle the organizer
-            // filter directly, so they never reach this fly-to handler.
+            const ll = Utils.parseLocationKey(result.ref);
+            if (ll) MarkerController.flyToLocationAndOpenPopup(ll.lat, ll.lng, null);
         },
 
         /**
@@ -974,7 +959,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             this.state.map.addControl(navControl, 'bottom-right');
 
-            // Override the compass click to use a faster reset animation
+            // The compass turns the map back at the speed of its other moves
             // The compass button resets bearing and pitch to 0
             const compassButton = document.querySelector('.maplibregl-ctrl-compass');
             if (compassButton) {
@@ -984,7 +969,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     this.state.map.easeTo({
                         bearing: 0,
                         pitch: 0,
-                        duration: 150
+                        duration: Motion.MAP_MS
                     });
                 }, true); // Use capture to intercept before MapLibre's handler
             }
@@ -1078,25 +1063,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     // fit-pan must re-run (instantly) or the popup reopens
                     // cut off. Capture the flag now — it may clear before rAF.
                     const restoring = HistoryManager.isRestoring();
-                    if (!restoring) {
-                        Motion.openPopup(popup);
-                        Motion.ping(locationKey);
-                    }
+                    if (!restoring) Motion.openPopup(popup);
                     if (!popup && Utils.isMobileLayout()) {
                         // Bottom sheet (mobile) — pan marker to visible area above the sheet
-                        requestAnimationFrame(() => {
-                            const { filterPanelHeight } = ViewportManager.getFilterPanelDimensions();
-                            const viewportHeight = window.innerHeight;
-                            const sheetHeight = viewportHeight * Sheet.SNAP_PEEK;
-                            const visibleCenter = filterPanelHeight + (viewportHeight - filterPanelHeight - sheetHeight) / 2;
-                            const offsetY = visibleCenter - viewportHeight / 2;
-
-                            this.state.map.easeTo({
-                                center: [lngLat.lng, lngLat.lat],
-                                offset: [0, offsetY],
-                                duration: restoring ? 0 : 300
-                            });
-                        });
+                        requestAnimationFrame(() => this._centerAboveSheet(lngLat, restoring ? 0 : Motion.MAP_MS));
                     } else {
                         // Desktop popup — measure and pan to fit
                         requestAnimationFrame(() => {
@@ -1115,7 +1085,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             );
 
                             if (panOffset) {
-                                this.state.map.panBy([-panOffset.panX, -panOffset.panY], { animate: !restoring, duration: 100 });
+                                this.state.map.panBy([-panOffset.panX, -panOffset.panY], { animate: !restoring, duration: Motion.MAP_MS });
                             }
                         });
                     }
@@ -1123,7 +1093,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     // Re-run search to update the UI with the selected location
                     this.performSearch(this._getCurrentSearchTerm());
 
-                    HistoryManager.push();
+                    // From card to card is one visit: "back" leads out of it, not through all of them
+                    if (ListView.isStepping()) HistoryManager.replace(); else HistoryManager.push();
                 }
             });
 
@@ -1240,14 +1211,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 getVisibleTagFrequencies: () => this.state.visibleTagFrequencies,
                 getEventFilterTags: event => Utils.eventFilterTags(event, this.state.locationsByLatLng[event.locationKey]),
                 colorProvider: {
-                    getTagColor: (tag) => TagColorManager.getTagColor(tag),
                     assignColorToTag: (tag) => TagColorManager.assignColorToTag(tag),
                     unassignColorFromTag: (tag) => TagColorManager.unassignColorFromTag(tag)
                 }
             });
             // Moves the map to where these events are, beside or above the open sheet
             const showOnMap = events => ViewportManager.fitToLocations(this.state.map, [...new Set(events.map(e => e.locationKey))],
-                !Sheet.isOpen() ? {} : Utils.isMobileLayout() ? { bottom: window.innerHeight * Sheet.SNAP_PEEK } : { left: document.getElementById('sheet').offsetWidth });
+                !Sheet.isOpen() ? {} : Utils.isMobileLayout() ? { bottom: window.innerHeight * Sheet.getCurrentSnap() } : { left: document.getElementById('sheet').offsetWidth });
             FilterPanelUI.setAppProviders({
                 getSelectedLocationKey: () => this.state.selectedLocationKey,
                 getEvent: id => this.state.eventsById[id],
@@ -1294,17 +1264,43 @@ document.addEventListener('DOMContentLoaded', () => {
             // dismissed), re-render the panel so the (otherwise skipped) list
             // view populates.
             if (typeof Sheet !== 'undefined') {
+                ScreenKeyboard.init();
                 Sheet.init({
                     onToggle: (open, { opened } = {}) => {
                         // Events may have come after the last render
                         if (open && DataLoader.viewPending) this.filterAndDisplayEvents();
                         else if (open) FilterPanelUI.rerender();
                         this._updateListLabel();
-                        if (opened) Motion.revealRows(document.getElementById('results-container'));
+                        if (open && !opened) ListView.showOpened();
                         setTimeout(() => MapManager.refreshPromotedMarkers(), 300);
-                    }
+                    },
+                    // The map it uncovers needs its names: once it is there (sheet.css, 0.42s)
+                    onSnap: () => {
+                        this._keepOpenPlaceInView();
+                        setTimeout(() => MapManager.refreshPromotedMarkers(), 450);
+                    },
+                    getSteps: ListView.steps,
+                    getBrowseName: () => this.state.searchTerm.trim() ? 'Results' : 'List'
                 });
             }
+        },
+
+        /** Phones: puts a place in the middle of the map that the open sheet leaves free. */
+        _centerAboveSheet({ lng, lat }, duration) {
+            const { filterPanelHeight } = ViewportManager.getFilterPanelDimensions();
+            const sheetHeight = window.innerHeight * Math.max(Sheet.getCurrentSnap(), Sheet.SNAP_PEEK);
+            this.state.map.easeTo({ center: [lng, lat], offset: [0, (filterPanelHeight - sheetHeight) / 2], duration });
+        },
+
+        /** A sheet pulled up over the place its card is about takes the map along. */
+        _keepOpenPlaceInView() {
+            const MARKER_ROOM = 30;
+            const key = Sheet.getCurrentLocationKey(), at = key && key === this.state.selectedLocationKey && Utils.parseLocationKey(key);
+            if (!at) return;
+            const { map } = this.state, height = window.innerHeight;
+            const y = map.getContainer().getBoundingClientRect().top + map.project([at.lng, at.lat]).y;
+            const wasInView = y > 0 && y < height * (1 - Sheet.SNAP_PEEK);
+            if (wasInView && y > height * (1 - Sheet.getCurrentSnap()) - MARKER_ROOM) this._centerAboveSheet(at, 300);
         },
 
         /**
@@ -1585,8 +1581,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         /** "353 events", or how many are elsewhere when the map shows none. */
         _countText() {
-            // An open list leaves out what it covers itself
-            const inView = (Sheet.isBrowseVisible() && ListView.total()) || ListView.count();
+            // An open list leaves out what it covers itself, down to nothing
+            const inView = (Sheet.isBrowseVisible() ? ListView.total() : null) ?? ListView.count();
             const count = inView || ListView.count(this.state.currentlyMatchingEvents);
             if (!count) return 'No events';
             return `${count.toLocaleString('en-US')} ${count === 1 ? 'event' : 'events'}${inView ? '' : ' elsewhere'}`;
@@ -1642,7 +1638,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ShareLink.share({ url: this._currentViewUrl(), title: document.title });
             } catch (error) {
                 console.error('Error generating share URL:', error);
-                ToastNotifier.showToast('Failed to generate share link', 'error', 3000);
+                ToastNotifier.showToast('Could not make a link to this view', 'error', 3000);
             }
         }
     };

@@ -146,8 +146,11 @@ const HeadlineText = (() => {
         const adjectives = topics.filter(tag => ADJECTIVES.has(tag)).join(' '), nouns = list(topics.filter(tag => !ADJECTIVES.has(tag)));
         const kind = kinds() || (FormatSelector.selection() ? (nouns ? 'Events' : 'Some Events') : '');
         const noun = [nouns, kind].filter(Boolean).join(' ') || (adjectives ? 'Events' : '');
+        // Picked from its results, a tag says what was searched for
+        const isPicked = [...chosen.map(name), ...(FormatSelector.selection() || []).map(FormatSelector.displayName)]
+            .some(picked => picked.toLowerCase() === term.toLowerCase());
         return {
-            term: term && `“${term}”`,
+            term: term && !isPicked && `“${term}”`,
             subject: [adjectives, noun].filter(Boolean).join(' '),
             isFormat: Boolean(kind && !adjectives && !nouns),
             venues: list(chosen.filter(isVenue).map(tag => plural(name(tag)))),

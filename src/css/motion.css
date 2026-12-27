@@ -3,42 +3,43 @@
  * Motion
  * ============================================================================
  *
- * What answers a press. Movements that need the map or the order of events are
- * in js/ui/motion.js. Comes last: it extends the transitions of components.
+ * What moves, and why, is one rule: see js/ui/motion.js. Here is what opens over the page,
+ * and what answers a press. Comes last: it extends the transitions of components. The rule
+ * for visitors who prefer reduced motion is in layout.css.
  */
 
+/* === What Opens Over the Page === */
+/* Each time one of these is shown, it comes down from its button */
+@keyframes arrive {
+    from {
+        opacity: 0;
+        transform: translateY(-8px);
+    }
+}
+
+#logo-menu,
+#filter-list,
+.selector-panel,
+.popup-calendar-menu,
+.flatpickr-calendar.animate.open,
+.modal-content {
+    animation: arrive var(--arrive);
+}
+
+/* === A Press === */
+/* Every button gives in a little; a row, which is wide, less */
+:is(button, .popup-action, .tag-button, #date-picker, #logo-menu a, .list-row) {
+    transition: scale .16s var(--ease-settle), background-color .15s ease, color .15s ease, text-decoration-color .15s ease;
+}
+
 @media (prefers-reduced-motion: no-preference) {
-    :is(.tag-button, .popup-action, #logo-container, #clear-filters-btn, .selector-button, .filters-button, .filter-list-foot button, .flatpickr-preset-btn, .list-part-more) {
-        transition: transform 0.16s var(--ease-settle), background-color 0.15s ease, color 0.15s ease;
+    :is(button, .popup-action, .tag-button, #date-picker):active {
+        scale: .94;
+        transition-duration: .04s;
     }
 
-    :is(.tag-button, .popup-action, #logo-container, #clear-filters-btn, .selector-button, .filters-button, .filter-list-foot button, .flatpickr-preset-btn, .list-part-more):active {
-        transform: scale(0.94);
-        transition-duration: 0.04s;
+    :is(.list-row, .event-row, .filter-list-row, #logo-menu a, #logo-menu button):active {
+        scale: .985;
+        transition-duration: .04s;
     }
-
-    .list-row {
-        transition: background-color 0.12s ease, transform 0.16s var(--ease-settle);
-    }
-
-    .list-row:active {
-        transform: scale(0.985);
-    }
-}
-
-/* Popups open above their marker and grow out of it */
-.maplibregl-popup-content {
-    transform-origin: 50% 100%;
-}
-
-/* Spreads from a marker, see Motion.ping */
-.marker-ring {
-    position: absolute;
-    width: 36px;
-    height: 36px;
-    margin: -18px 0 0 -18px;
-    box-sizing: border-box;
-    border: 2px solid var(--primary-text);
-    border-radius: 50%;
-    pointer-events: none;
 }

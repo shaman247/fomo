@@ -74,8 +74,10 @@
     height: 35px;
 }
 
-.maplibregl-ctrl-group button:hover {
-    background-color: var(--tertiary-bg);
+@media (hover: hover) {
+    .maplibregl-ctrl-group button:hover {
+        background-color: var(--tertiary-bg);
+    }
 }
 
 .maplibregl-ctrl-group button + button {
@@ -118,7 +120,7 @@
 .maplibregl-ctrl-bottom-right {
     /* Offset from the enlarged container edge into the visible viewport */
     /* 20vw brings it to viewport edge, then 12px for standard MapLibre margin */
-    right: calc(20vw + 12px) !important;
+    right: calc(20vw + max(12px, var(--edge-right))) !important;
     bottom: calc(20vh + 12px) !important;
     bottom: calc(20dvh + 12px) !important;
     bottom: calc(var(--app-height, 100dvh) * 0.2 + 12px) !important;
@@ -131,6 +133,11 @@
     .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group:not(:has(#transit-toggle)),
     .maplibregl-ctrl-group > button:not(#transit-toggle) {
         display: none;
+    }
+
+    #transit-toggle {
+        width: 42px;
+        height: 42px;
     }
 
     .maplibregl-ctrl-bottom-right {
@@ -151,14 +158,13 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 14px;
-    background: color-mix(in srgb, var(--primary-bg) 87%, transparent);
+    padding: 9px 13px;
+    background: var(--menu-bg);
     color: var(--primary-text);
-    border-radius: var(--radius-round);
-    font-size: 13px;
+    border-radius: var(--radius-menu);
+    font-size: 15px;
     line-height: 1;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
-    backdrop-filter: blur(8px);
+    box-shadow: var(--menu-shadow);
     -webkit-backdrop-filter: blur(8px);
     opacity: 0;
     pointer-events: none;

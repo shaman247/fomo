@@ -14,14 +14,21 @@
  *   floating MapLibre popups.
  *
  *   Mobile (≤768px): a bottom sheet with a drag grip and snap points
- *   CLOSED ↔ PEEK (48vh) ↔ FULL (85vh). CLOSED is a mini strip, not fully
+ *   CLOSED ↔ PEEK (48vh) ↔ FULL (72vh). CLOSED is a mini strip, not fully
  *   hidden: a CSS min-height keeps the sheet's top edge (the grip) peeking
  *   at the bottom of the screen, so reopening is a tap or drag-up on the
- *   strip itself. The sheet also has a DETAIL mode: tapping a marker shows
- *   the location popup content inside the sheet (in `.sheet-detail`, swapped
- *   with the browse content); a horizontal swipe dismisses it back to browse.
- *   Typing a search puts the results in front of an open venue, and emptying
- *   the box brings the venue back (showResultsOverDetail).
+ *   strip itself. The map is the point of the app, so the sheet is slow to cover
+ *   it: a pull goes one stop at a time, to FULL only when the finger goes most of
+ *   the way, and FULL leaves some of the map in view.
+ *   The sheet also has a DETAIL mode: tapping a marker shows the location popup
+ *   content inside the sheet (in `.sheet-detail`, swapped with the browse
+ *   content). Beside the grip is then the way back to the list (.sheet-nav) and,
+ *   for an event opened from it, to the events before and after it there; a
+ *   horizontal swipe does the same. A venue's card is dragged by its head as by
+ *   the grip. Typing a search puts the results in front of an open venue, and
+ *   emptying the box brings the venue back (showResultsOverDetail). While it is
+ *   typed on the screen the sheet is higher than FULL (raiseForTyping): the
+ *   keyboard covers PEEK.
  *
  * This module owns only the open/snap/detail state — it does not render the
  * browse content. Whenever the browse content newly becomes visible (desktop
@@ -40,11 +47,16 @@ const Sheet = (() => {
     const STORAGE_KEY_OPEN = 'leftSheetOpen';   // legacy key — only cleared now, no longer written
 
     const SNAP_PEEK = 0.48;          // Content visible
-    const SNAP_FULL = 0.85;          // Full content view
-    const VELOCITY_THRESHOLD = 0.5;  // px/ms — threshold for velocity-based snap
+    const SNAP_FULL = 0.72;          // Full content view, with some of the map above it
+    const TYPING_HEIGHT = 0.85;      // Of which the keyboard covers half
+    const RAISE_SHARE = 0.55;        // of the way from PEEK to FULL: a pull that ends below this goes back to PEEK
+    const VELOCITY_THRESHOLD = 0.5;  // px/ms — a swipe up that opens the closed sheet
     const DISMISS_VELOCITY = 0.3;    // px/ms — threshold for swipe-to-close
     const MAX_VELOCITY_SAMPLES = 5;
     const DETAIL_SWIPE_THRESHOLD = 35; // px — minimum horizontal distance to dismiss detail
+    const HEAD_DRAG_START = 8;       // px — vertical distance from which a card's head drags the sheet
+    const CARD_HEAD = '.event-card-head, .venue-card-head';
+    const PULL_START = 3;            // px — from here on it is clear where a finger on the list is going
 
     // ========================================
     // STATE
@@ -57,7 +69,9 @@ const Sheet = (() => {
         sheet: null,        // #sheet
         dragArea: null,     // .sheet-drag-area (mobile grip)
         contentEl: null,    // .sheet-content (everything below the grip)
+        navEl: null,        // .sheet-nav (mobile: back to the list, previous and next event)
         browseEl: null,     // #tags-wrapper
+        listEl: null,       // #results-container, which scrolls in it
         detailEl: null,     // .sheet-detail
         toggleButton: null, // #list-toggle (desktop: the number of events in the headline)
 
@@ -66,6 +80,8 @@ const Sheet = (() => {
 
         // Mobile snap state
         currentSnap: 0,
+        isRaised: false,    // higher because of the keyboard, not because the reader put it there
+        snapBeforeTyping: 0,
 
         // Detail mode (mobile)
         activeLocationKey: null,
@@ -86,7 +102,14 @@ const Sheet = (() => {
         // Detail horizontal swipe gesture
         detailSwipeStartX: 0,
         detailSwipeStartY: 0,
+        isHeadPressed: false, // the touch began on the card's head, which drags the sheet
 
+        // Where a finger landed on a list that was at its top, until it is clear where it goes
+        pullStart: null,
+
+        getSteps: null,     // () => { previous, next }: opens the event before or after the open one in the list; null each where there is none
+        getBrowseName: null, // () => what is behind a card: "List"
+        onSnap: null,       // callback() — another height on a phone, so another part of the map is in view
         onToggle: null,     // callback(true, { opened }) — re-render content when browse becomes visible; callback(false) — closed
         initialized: false,
         wasDesktop: null,   // breakpoint tracking for resize transitions
@@ -152,6 +175,7 @@ const Sheet = (() => {
             label.textContent = text;
             el.setAttribute('aria-label', `Event list: ${text}`);
         }
+        _paintBrowseName();
     }
 
     /**
@@ -202,10 +226,19 @@ const Sheet = (() => {
         state.sheet?.classList.add('is-detail');
     }
 
-    function _snapTo(snapRatio) {
+    /** At FULL it leaves the search box free, also in a window the keyboard has made low. */
+    function _heightOf(snapRatio, isRaised) {
+        const height = window.innerHeight * (isRaised ? TYPING_HEIGHT : snapRatio);
+        if (snapRatio < SNAP_FULL) return height;
+        const box = document.getElementById('omni-search-input')?.getBoundingClientRect();
+        return box ? Math.min(height, window.innerHeight - box.bottom - 6) : height;
+    }
+
+    function _snapTo(snapRatio, { isRaised = false } = {}) {
         const prev = state.currentSnap;
         state.currentSnap = snapRatio;
-        const h = window.innerHeight * snapRatio;
+        state.isRaised = isRaised;
+        const h = _heightOf(snapRatio, isRaised);
         // Snap 0 leaves the CSS min-height floor in charge — the mini strip.
         state.sheet.style.height = `${h}px`;
         state.sheet.classList.toggle('open', snapRatio > 0);
@@ -218,6 +251,7 @@ const Sheet = (() => {
             if (!_isDetailShowing()) _emitBrowseShown(true);
         }
         if (prev > 0 && snapRatio <= 0) _emitClosed();
+        if (prev !== snapRatio) state.onSnap?.();
     }
 
     function _clearDetail() {
@@ -284,19 +318,20 @@ const Sheet = (() => {
         if (!state.isDragging) return;
 
         const touch = e.touches[0];
+        // Pulling down → prevent browser scroll, drag sheet
+        if (touch.clientY > state.dragStartY) e.preventDefault();
+        _dragTo(touch);
+    }
+
+    function _dragTo(touch) {
         const deltaY = touch.clientY - state.dragStartY;
         if (Math.abs(deltaY) > 2) state.dragMoved = true;
-
-        // Pulling down → prevent browser scroll, drag sheet
-        if (deltaY > 0) {
-            e.preventDefault();
-        }
 
         const viewportHeight = window.innerHeight;
         let newHeight = state.dragStartHeight - deltaY;
 
-        // Rubber-band above full snap
-        const maxH = viewportHeight * SNAP_FULL;
+        // Rubber-band above the next stop
+        const maxH = Math.max(viewportHeight * (state.currentSnap > 0 ? SNAP_FULL : SNAP_PEEK), state.dragStartHeight);
         if (newHeight > maxH) {
             const overshoot = newHeight - maxH;
             newHeight = maxH + overshoot * 0.3;
@@ -328,56 +363,135 @@ const Sheet = (() => {
         const viewportHeight = window.innerHeight;
         const currentRatio = currentHeight / viewportHeight;
 
-        // Fast upward swipe → full
-        if (velocity < -VELOCITY_THRESHOLD) {
-            _snapTo(SNAP_FULL);
-            HistoryManager.push();
-            return;
-        }
-
-        // Fast downward swipe → close
+        // Fast downward swipe → close, or from the top to half height first
         if (velocity > DISMISS_VELOCITY) {
-            _clearAndClose(true);
+            const stopsHalfway = state.currentSnap >= SNAP_FULL && currentRatio > SNAP_PEEK;
+            if (stopsHalfway) _snapTo(SNAP_PEEK);
+            else _clearAndClose(true);
             HistoryManager.push();
             return;
         }
 
-        // Snap to nearest of CLOSED, PEEK, FULL
-        const snaps = [0, SNAP_PEEK, SNAP_FULL];
-        const nearest = snaps.reduce((best, snap) =>
-            Math.abs(currentRatio - snap) < Math.abs(currentRatio - best) ? snap : best
-        );
-
-        if (nearest <= 0) {
-            _clearAndClose(true);
-        } else {
-            _snapTo(nearest);
-        }
+        // To FULL only by going there: a swipe up from PEEK is as often meant for the list's rows
+        const isHigh = currentRatio >= SNAP_PEEK + (SNAP_FULL - SNAP_PEEK) * RAISE_SHARE;
+        if (state.currentSnap > 0 && isHigh) _snapTo(SNAP_FULL);
+        else if (currentRatio >= SNAP_PEEK / 2 || velocity < -VELOCITY_THRESHOLD) _snapTo(SNAP_PEEK);
+        else _clearAndClose(true);
         HistoryManager.push();
     }
 
-    // --- Detail horizontal swipe (dismiss back to browse) ---
+    // --- Pulling the list down by its rows ---
+
+    function _onListTouchStart(e) {
+        const canPull = !isDesktop() && !state.isDragging && e.touches.length === 1
+            && state.currentSnap > 0 && state.listEl.scrollTop <= 0;
+        const touch = e.touches[0];
+        state.pullStart = canPull ? { x: touch.clientX, y: touch.clientY } : null;
+        // A list drawn afresh takes the touched row away, and then its events pass by the list
+        if (canPull) for (const type of ['touchend', 'touchcancel']) e.target.addEventListener(type, _onDragEnd, { once: true });
+    }
+
+    /** At its top the list has nothing more to scroll to: a finger going down takes the sheet along.
+     *  Browsers do not give a touch back once they scroll with it, so this decides at once. */
+    function _onListTouchMove(e) {
+        if (state.pullStart) {
+            const touch = e.touches[0];
+            const dx = Math.abs(touch.clientX - state.pullStart.x), dy = touch.clientY - state.pullStart.y;
+            if (Math.max(dx, Math.abs(dy)) < PULL_START) return;
+            state.pullStart = null;
+            if (dy > dx && e.cancelable && e.touches.length === 1) _onDragStart(e);
+        }
+        if (!state.isDragging) return;
+        e.preventDefault();
+        _dragTo(e.touches[0]);
+    }
+
+    function _onListTouchEnd() {
+        state.pullStart = null;
+        _onDragEnd();
+    }
+
+    // --- A card's way back, and on to the next one ---
+
+    /** Also while a card is open: a search can be cleared above it. */
+    function _paintBrowseName() {
+        const name = state.navEl?.querySelector('.sheet-back span');
+        if (name) name.textContent = state.getBrowseName?.() || 'List';
+    }
+
+    function _paintNav() {
+        const steps = state.getSteps?.();
+        for (const button of state.navEl?.querySelectorAll('.sheet-step') || []) {
+            const isEnd = !steps?.[button.dataset.step];
+            button.hidden = !steps;
+            // Not `disabled`: the button would lose the focus at the end of the list
+            button.setAttribute('aria-disabled', String(isEnd));
+        }
+        _paintBrowseName();
+    }
+
+    function _backToBrowse() {
+        _clearDetail();
+        HistoryManager.push();
+    }
+
+    /** Opens the event before or after this one in the list, at the height the sheet is at. */
+    function _step(which) {
+        const open = state.getSteps?.()?.[which];
+        if (!open) return false;
+        open();
+        Motion.slideCard(state.detailEl.firstElementChild, which === 'next' ? 1 : -1);
+        return true;
+    }
+
+    function _onNavClick(e) {
+        const button = e.target.closest('button');
+        if (!button) return;
+        if (button.dataset.step) _step(button.dataset.step); else _backToBrowse();
+    }
+
+    // --- Detail horizontal swipe (to the next or previous event, or back to browse) ---
 
     function _onDetailSwipeStart(e) {
         if (!state.activeLocationKey) return;
         const touch = e.touches[0];
         state.detailSwipeStartX = touch.clientX;
         state.detailSwipeStartY = touch.clientY;
+        state.isHeadPressed = e.touches.length === 1 && !!e.target.closest(CARD_HEAD);
+    }
+
+    /** Up or down on the card's head drags the sheet. The browser has no gesture of its own
+     *  there (touch-action in popups.css), so nothing needs preventing. */
+    function _onDetailMove(e) {
+        if (!state.isHeadPressed) return;
+        const touch = e.touches[0];
+        if (!state.isDragging) {
+            const dx = Math.abs(touch.clientX - state.detailSwipeStartX);
+            const dy = Math.abs(touch.clientY - state.detailSwipeStartY);
+            if (Math.max(dx, dy) < HEAD_DRAG_START) return;
+            if (dx > dy) { state.isHeadPressed = false; return; } // a swipe
+            _onDragStart(e);
+        }
+        _dragTo(touch);
     }
 
     function _onDetailSwipeEnd(e) {
+        state.isHeadPressed = false;
+        if (state.isDragging) { _onDragEnd(); return; }
         if (!state.activeLocationKey) return;
         const touch = e.changedTouches?.[0];
         if (!touch) return;
 
-        const dx = Math.abs(touch.clientX - state.detailSwipeStartX);
+        const across = touch.clientX - state.detailSwipeStartX;
+        const dx = Math.abs(across);
         const dy = Math.abs(touch.clientY - state.detailSwipeStartY);
 
         // Must be primarily horizontal and past threshold
-        if (dx >= DETAIL_SWIPE_THRESHOLD && dx > dy * 1.5) {
-            _clearDetail();
-            HistoryManager.push();
-        }
+        if (dx < DETAIL_SWIPE_THRESHOLD || dx <= dy * 1.5) return;
+        const isNext = across < 0;
+        if (_step(isNext ? 'next' : 'previous')) return;
+        // Before the first event is the list. After the last there is nothing.
+        if (!isNext || !state.getSteps?.()) _backToBrowse();
     }
 
     // --- Taps ---
@@ -471,7 +585,7 @@ const Sheet = (() => {
         if (desktop) {
             _measureTopOffset();
         } else if (state.currentSnap > 0) {
-            _snapTo(state.currentSnap); // recompute px height for the new viewport
+            _snapTo(state.currentSnap, { isRaised: state.isRaised }); // recompute px height for the new viewport
         }
     }
 
@@ -524,6 +638,24 @@ const Sheet = (() => {
         return _isSheetShowing() && !_isDetailShowing();
     }
 
+    /** While a search is typed on the screen, the results need the room above the keyboard. */
+    function raiseForTyping() {
+        if (isDesktop() || state.isRaised) return;
+        state.snapBeforeTyping = state.currentSnap;
+        _snapTo(SNAP_FULL, { isRaised: true });
+    }
+
+    /** Back to where the map is in view, or to where the reader had the sheet. */
+    function lowerAfterTyping() {
+        if (state.isRaised) _snapTo(Math.max(state.snapBeforeTyping, SNAP_PEEK));
+    }
+
+    /** A finger on the results or the grip is done typing, as in the phone's own apps. */
+    function _putKeyboardAway() {
+        const field = document.activeElement;
+        if (field?.matches('#omni-search-input')) field.blur();
+    }
+
     function isDetailMode() {
         return state.activeLocationKey !== null;
     }
@@ -543,16 +675,19 @@ const Sheet = (() => {
         if (isDesktop()) {
             _setDesktopOpen(snap > 0);
         } else {
-            _snapTo(snap);
+            _snapTo(Math.min(snap, SNAP_FULL)); // history entries may be from when it went higher
         }
     }
+
+    const _eventOf = element => element?.querySelector?.('[data-event-id]')?.dataset.eventId;
 
     /**
      * Shows a location's popup content inside the mobile sheet.
      */
     function openDetail(locationKey, lngLat, contentElement) {
-        // Already showing this location
-        if (state.activeLocationKey === locationKey && _isSheetShowing() && _isDetailShowing()) return;
+        // Already showing this location, and the same event there
+        if (state.activeLocationKey === locationKey && _isSheetShowing() && _isDetailShowing()
+            && _eventOf(contentElement) === _eventOf(state.detailEl)) return;
 
         state.activeLocationKey = locationKey;
         state.activeLngLat = lngLat;
@@ -564,8 +699,8 @@ const Sheet = (() => {
         state.detailEl.scrollTop = 0;
         _showDetail();
 
-        // Open the mobile sheet if closed.
-        if (state.currentSnap < SNAP_PEEK) {
+        // Open the mobile sheet if closed, and show the marker of a search result.
+        if (state.currentSnap < SNAP_PEEK || state.isRaised) {
             _snapTo(SNAP_PEEK);
         }
 
@@ -577,10 +712,13 @@ const Sheet = (() => {
                 lngLat
             });
         }
+        _paintNav(); // now the list knows whether the event is one of its own
     }
 
     function updateContent(contentElement) {
         if (!state.activeLocationKey) return;
+        // A drag ends with the head it began on
+        if (state.isHeadPressed && state.isDragging) { _cancelDrag(); _snapTo(state.currentSnap); }
         state.detailEl.innerHTML = '';
         state.detailEl.appendChild(contentElement);
         state.detailEl.scrollTop = 0;
@@ -595,17 +733,27 @@ const Sheet = (() => {
      * @param {Function} [config.onToggle] - called with `true` whenever the
      *   browse content newly becomes visible (open / snap up / detail dismissed),
      *   and `{ opened }`: whether the sheet itself has just opened
+     * @param {Function} [config.onSnap] - called when the sheet on a phone goes to another
+     *   height, before it has arrived there
+     * @param {Function} [config.getSteps] - () => `{ previous, next }`, which open the events
+     *   around the open one in the list (each may be null), or null when it is not from there
+     * @param {Function} [config.getBrowseName] - () => what the button back from a card says
      */
     function init(config = {}) {
         if (state.initialized) return;
         state.sheet = document.getElementById('sheet');
         if (!state.sheet) return;
         state.dragArea = state.sheet.querySelector('.sheet-drag-area');
+        state.navEl = state.sheet.querySelector('.sheet-nav');
         state.contentEl = state.sheet.querySelector('.sheet-content');
         state.browseEl = document.getElementById('tags-wrapper');
+        state.listEl = document.getElementById('results-container');
         state.detailEl = state.sheet.querySelector('.sheet-detail');
         state.toggleButton = document.getElementById('list-toggle');
         state.onToggle = config.onToggle || null;
+        state.onSnap = config.onSnap || null;
+        state.getSteps = config.getSteps || null;
+        state.getBrowseName = config.getBrowseName || null;
         state.wasDesktop = isDesktop();
 
         // Desktop state (persisted)
@@ -620,23 +768,38 @@ const Sheet = (() => {
         state.toggleButton?.addEventListener('keydown', _onSheetKeydown); // the focus stays on it when it opens the list
 
         // Mobile grip — drag + tap. Touch events follow the touchstart target,
-        // so move/end fire even when the finger leaves the grip.
+        // so move/end fire even when the finger leaves the grip. The buttons beside
+        // it drag the sheet, too.
+        for (const el of [state.dragArea, state.navEl]) {
+            el?.addEventListener('touchstart', _onDragStart, { passive: true });
+            el?.addEventListener('touchmove', _onDragMove, { passive: false });
+            el?.addEventListener('touchend', _onDragEnd, { passive: true });
+            el?.addEventListener('touchcancel', _onDragEnd, { passive: true });
+        }
+        state.navEl?.addEventListener('click', _onNavClick);
         if (state.dragArea) {
-            state.dragArea.addEventListener('touchstart', _onDragStart, { passive: true });
-            state.dragArea.addEventListener('touchmove', _onDragMove, { passive: false });
-            state.dragArea.addEventListener('touchend', _onDragEnd, { passive: true });
-            state.dragArea.addEventListener('touchcancel', _onDragEnd, { passive: true });
             state.dragArea.addEventListener('click', _onGripTap);
             state.dragArea.addEventListener('keydown', _onGripKeydown);
             state.dragArea.tabIndex = 0;
             state.dragArea.setAttribute('aria-expanded', 'false');
         }
 
-        // Detail content — horizontal swipe to dismiss
+        // The list, pulled down by its rows. Not passive: it has to keep the browser from scrolling.
+        if (state.browseEl && state.listEl) {
+            state.browseEl.addEventListener('touchstart', _onListTouchStart, { passive: true });
+            state.browseEl.addEventListener('touchmove', _onListTouchMove, { passive: false });
+            state.browseEl.addEventListener('touchend', _onListTouchEnd, { passive: true });
+            state.browseEl.addEventListener('touchcancel', _onListTouchEnd, { passive: true });
+        }
+
+        // Detail content — horizontal swipe to the next event or back
         if (state.detailEl) {
             state.detailEl.addEventListener('touchstart', _onDetailSwipeStart, { passive: true });
+            state.detailEl.addEventListener('touchmove', _onDetailMove, { passive: true });
             state.detailEl.addEventListener('touchend', _onDetailSwipeEnd, { passive: true });
+            state.detailEl.addEventListener('touchcancel', _onDetailSwipeEnd, { passive: true });
         }
+        state.sheet.addEventListener('touchmove', _putKeyboardAway, { passive: true });
 
         window.addEventListener('resize', _onResize);
 
@@ -654,6 +817,8 @@ const Sheet = (() => {
         isBrowseVisible,
         isDetailMode,
         showResultsOverDetail,
+        raiseForTyping,
+        lowerAfterTyping,
         openDetail,
         updateContent,
         snapTo,

@@ -17,7 +17,8 @@
  *
  *   Mobile (max-width: 768px): a bottom sheet, height-driven by JS with snap
  *   points (PEEK/FULL). `.sheet-drag-area` holds the drag grip; `.sheet-detail`
- *   hosts a tapped marker's popup content (swapped with #tags-wrapper).
+ *   hosts a tapped marker's popup content (swapped with #tags-wrapper), and
+ *   `.sheet-nav` its way back to the list and on to the next event.
  *   Closed is a mini strip, not hidden: the sheet's min-height keeps the grip
  *   and the number of events peeking at the bottom of the screen, and tap / drag-up reopens it.
  *
@@ -35,7 +36,9 @@
 
 @media (min-width: 769px) {
     :root {
-        --sheet-width: 420px;          /* live width, driven by JS */
+        --list-width: 420px;
+        /* From the edge of the screen, with what the camera takes of a phone held sideways */
+        --sheet-width: calc(var(--list-width) - 8px + var(--edge-left));
         --top-bar-height: 44px;        /* measured, set by JS */
     }
 
@@ -63,6 +66,7 @@
 
     /* Mobile-only pieces stay hidden on desktop. */
     #sheet .sheet-drag-area,
+    #sheet .sheet-nav,
     #sheet .sheet-detail {
         display: none;
     }
@@ -100,7 +104,7 @@
         inset: calc(var(--headline-top) + var(--headline-height, 76px) + 6px) 0 0;
         overflow-y: auto;
         overflow-x: hidden;
-        padding: 8px 8px 16px;
+        padding: 8px 8px 16px var(--edge-left);
         box-sizing: border-box;
         scrollbar-width: none;
     }
@@ -237,6 +241,8 @@
 
     .sheet-content {
         flex: 1;
+        /* Behind the keyboard nothing can be read or reached */
+        margin-bottom: var(--keyboard-inset, 0px);
         overflow: hidden;
         min-height: 0;
         position: relative;
@@ -277,14 +283,81 @@
         height: 100%;
     }
 
-    /* The grip lies on the card's own color */
+    /* The grip lies on the card's own color, between the buttons */
     #sheet.is-detail {
         overflow: hidden;
     }
 
+    #sheet.open.is-detail .sheet-drag-area {
+        height: 42px;
+    }
+
     #sheet.open.is-detail:has(.event-card) .sheet-drag-area {
-        height: 18px;
         background: var(--card-paper);
+    }
+
+    #sheet.open.is-detail .sheet-grip {
+        margin-bottom: 18px;
+    }
+
+    /* The buttons answer on all of their height; their blocks are lower */
+    .sheet-nav {
+        display: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        gap: 4px;
+        height: 42px;
+        padding: 0 9px;
+        color: var(--primary-text);
+        pointer-events: none;
+    }
+
+    #sheet.open.is-detail .sheet-nav {
+        display: flex;
+    }
+
+    #sheet:has(.event-card) .sheet-nav {
+        color: var(--ink);
+    }
+
+    .sheet-nav button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 1px;
+        box-sizing: border-box;
+        min-width: 44px;
+        padding: 0 9px;
+        border: solid transparent;
+        border-width: 6px 0 5px;
+        border-radius: 5px / 11px;
+        background: color-mix(in srgb, currentColor 13%, transparent) padding-box;
+        color: inherit;
+        font: 680 16px/1 var(--font-display);
+        letter-spacing: -.025em;
+        cursor: pointer;
+        pointer-events: auto;
+        touch-action: none;
+    }
+
+    .sheet-nav button[hidden] {
+        display: none;
+    }
+
+    .sheet-nav .sheet-back {
+        margin-right: auto;
+        padding: 0 11px 0 5px;
+    }
+
+    .sheet-nav button[aria-disabled="true"] svg {
+        opacity: .3;
+    }
+
+    .sheet-nav button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: -5px;
     }
 
     #sheet.open.is-detail:has(.event-card) .sheet-grip {

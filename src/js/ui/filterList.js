@@ -9,11 +9,15 @@
  * page, hidden: a row reads its value from them.
  */
 const FilterList = (() => {
-    const FILTERS = { date: 'Date', time: 'Time', format: 'Kind', neighborhood: 'Area', tag: 'Tags', venue: 'Venues' };
+    const FILTERS = { date: 'Date', time: 'Time', format: 'Format', neighborhood: 'Area', tag: 'Tags', venue: 'Venues' };
     const KINDS = Object.keys(FILTERS);
 
-    let button, list, clearButton, doneButton;
-    let docked = false, unfolded = '';
+    /** A row looks cut off when at least this much of it is seen, and this much is missing (px). */
+    const LEAST_CUT = 12;
+    const HALF_ROW = 21;
+
+    let button, list, foot, clearButton, doneButton;
+    let docked = false, unfolded = '', typingTimer = 0;
     let onToggle = () => {};
     const rows = new Map();   // kind -> { item, row, value, body }
     const homes = new Map();  // kind -> the element its menu comes after on desktop
@@ -59,7 +63,7 @@ const FilterList = (() => {
         });
         doneButton = create('button', 'filter-list-done');
         doneButton.addEventListener('click', close);
-        const foot = create('div', 'filter-list-foot');
+        foot = create('div', 'filter-list-foot');
         foot.append(clearButton, doneButton);
         list.append(...KINDS.map(createRow), foot);
         list.addEventListener('beforetoggle', event => {
@@ -69,9 +73,44 @@ const FilterList = (() => {
             list.classList.toggle('is-open', isOpening);
             if (isOpening) place(); else unfold('');
         });
+        // The keyboard leaves little room, so the filter that is typed in gets all of it (menus.css).
+        // Not taken back at once, or the tap that leaves the field would land beside what it hit.
+        list.addEventListener('focusin', event => {
+            const isTyping = event.target.matches('.neighborhood-search') && window.matchMedia('(pointer: coarse)').matches;
+            clearTimeout(typingTimer);
+            if (isTyping) list.classList.add('is-typing');
+            else typingTimer = setTimeout(stopTyping, 300);
+        });
+        list.addEventListener('focusout', () => {
+            clearTimeout(typingTimer);
+            typingTimer = setTimeout(stopTyping, 300);
+        });
+        new ResizeObserver(cutThroughRow).observe(rows.get('date').body); // also another month
         const phone = window.matchMedia('(max-width: 768px)');
         phone.addEventListener('change', () => dock(phone.matches));
         dock(phone.matches);
+    }
+
+    function stopTyping() {
+        clearTimeout(typingTimer);
+        list.classList.remove('is-typing');
+    }
+
+    /**
+     * A calendar of six weeks leaves no room for the last filters. The list then ends in the
+     * middle of a row, not between two, or nothing would show that it goes on.
+     */
+    function cutThroughRow() {
+        list.style.removeProperty('--filter-list-spare');
+        if (unfolded !== 'date' || list.scrollHeight <= list.clientHeight) return;
+        const end = foot.getBoundingClientRect().top;
+        const boxes = KINDS.map(kind => {
+            const { top, height } = rows.get(kind).item.getBoundingClientRect();
+            return { seen: end - top - list.scrollTop, height };
+        });
+        if (boxes.some(({ seen, height }) => seen >= LEAST_CUT && seen <= height - LEAST_CUT)) return;
+        const last = boxes.findLast(({ seen, height }) => seen > height - LEAST_CUT);
+        if (last) list.style.setProperty('--filter-list-spare', `${Math.round(last.seen - last.height + HALF_ROW)}px`);
     }
 
     /** Right below the top bar. */
@@ -108,6 +147,7 @@ const FilterList = (() => {
 
     function unfold(kind) {
         if (kind === unfolded) return;
+        stopTyping();
         const previous = unfolded;
         unfolded = kind;
         for (const [name, isOpen] of [[previous, false], [kind, true]]) {
@@ -117,7 +157,6 @@ const FilterList = (() => {
             row.setAttribute('aria-expanded', String(isOpen));
             body.hidden = !isOpen;
             setMenuOpen(name, isOpen);
-            if (isOpen) Motion.unfold(body);
         }
         if (kind) rows.get(kind).item.scrollIntoView({ block: 'nearest' });
         onToggle();

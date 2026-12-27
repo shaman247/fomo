@@ -45,6 +45,9 @@ const Utils = (() => {
         return html;
     }
 
+    /** A venue's address without its country, which most of them have in the data and some do not. */
+    const formatAddress = address => (address || '').replace(/, (?:USA|United States)$/, '');
+
     /**
      * The same text without the bold and italics markers, as plain text for
      * textContent and labels. Not escaped: never assign it to innerHTML.
@@ -503,8 +506,49 @@ const Utils = (() => {
             .toLowerCase();
     }
 
+    // Lengths a title is cut to when no shorter version of it fits. A cut has to
+    // save something: "22 characters + …" is no shorter than 23 and reads worse.
+    const TITLE_LENGTHS = [56, 46, 38, 31, 26, 22], MIN_SAVINGS = 3;
+    const SEARCH_TITLE_LENGTH = 40;
+    const LAST_SMALL_WORDS = /(?:[\s,.:;&/|+–—-]+(?:the|an?|of|and|or|at|in|on|to|for|by|with|w\/|from|my|your|our|vs|x|is))+$/i;
+    const LINEUP = /\s(?:\/\/?|•|·)\s/, AFTER_ACT = /,|\s(?:\/\/?|•|·)(?=\s|$)/g;
+
+    /** A title cut to a length with "…": after a whole word, a whole act of a lineup, and not inside brackets. */
+    function cutTitle(title, length) {
+        let cut = title.slice(0, length);
+        const space = cut.lastIndexOf(' ');
+        if (title[length] !== ' ' && space >= length / 2) cut = cut.slice(0, space);
+        const act = LINEUP.test(title) && [...title.slice(0, cut.length + 2).matchAll(AFTER_ACT)].at(-1)?.index;
+        if (act >= length / 2) cut = cut.slice(0, act);
+        const bracket = Math.max(cut.lastIndexOf('('), cut.lastIndexOf('['));
+        if (bracket >= length / 2 && !/[)\]]/.test(cut.slice(bracket))) cut = cut.slice(0, bracket);
+        const trim = text => text.replace(/[\s,:;&/|+–—-]+$/, '');
+        return trim(trim(cut).replace(LAST_SMALL_WORDS, '')) + '…';
+    }
+
     /**
-     * Gets the display name for an item (event or location)
+     * An event's title and ever shorter versions of it, for the place to take the
+     * first that fits. The exporter wrote `short_titles`, each readable by itself
+     * (pipeline/short_titles.py); below those the shortest is cut with "…".
+     * @param {Object} event - Event with name and optional short_titles
+     * @returns {string[]} Longest first; empty for an event without a name
+     */
+    function titleVersions({ name, short_titles: shorter = [] }) {
+        const whole = [name, ...shorter].filter(Boolean), shortest = whole.at(-1);
+        const versions = whole.filter(title => title.length <= TITLE_LENGTHS[0] + MIN_SAVINGS);
+        for (const length of TITLE_LENGTHS) {
+            if (!shortest || shortest.length <= length + MIN_SAVINGS) continue;
+            const cut = cutTitle(shortest, length);
+            if (!versions.length || cut.length < versions.at(-1).length) versions.push(cut);
+        }
+        return versions;
+    }
+
+    /** The title of an event in a list of search results. */
+    const getEventTitle = event => titleVersions(event).find(title => title.length <= SEARCH_TITLE_LENGTH) || '';
+
+    /**
+     * Gets the display name for a location
      * Uses short_name if available, otherwise uses the full name
      * Truncates long names to 40 characters
      * @param {Object} item - Item with name or short_name property
@@ -747,12 +791,7 @@ const Utils = (() => {
      * display name as a text node.
      */
     function appendChipContent(el, emoji, tag, { tagIcon = true, iconRecord = null } = {}) {
-        const options = { className: 'chip-emoji event-icon', onAccent: color => {
-            const resolved = tagIcon ? TagColorManager.acceptTagIconColor(tag, color) : color;
-            if (resolved && (el.classList.contains('state-selected') || el.classList.contains('state-required'))) {
-                el.style.setProperty('--chip-color', resolved);
-            }
-        } };
+        const options = { className: 'chip-emoji event-icon', onAccent: color => { if (tagIcon) TagColorManager.acceptTagIconColor(tag, color); } };
         if (emoji || iconRecord?.icon_id) el.appendChild(tagIcon
             ? IconManager.createTagElement(tag, emoji, options)
             : IconManager.createElement(iconRecord || { emoji }, options));
@@ -809,6 +848,7 @@ const Utils = (() => {
         decodeHtml,
         formatAndSanitize,
         formatPlain,
+        formatAddress,
         getTagDisplayName,
         appendChipContent,
         partitionTagStates,
@@ -847,6 +887,8 @@ const Utils = (() => {
         stripCountryFlagEmoji,
         normalizeForSearch,
         getDisplayName,
+        titleVersions,
+        getEventTitle,
         calculateHaversineDistance,
         parseLocationKey,
         SafeStorage,

@@ -243,7 +243,7 @@ const SearchManager = (() => {
         return venue;
     }
 
-    /** The name and short name of an event, plainName. */
+    /** The name and shorter titles of an event, plainName. */
     function eventNames(row, asWritten) {
         return state.lookups.eventNames[row] ||= asWritten.map(plainName);
     }
@@ -620,7 +620,7 @@ const SearchManager = (() => {
         // One or two letters match nearly every event, and the same way in both forms.
         const names = query.name.length > 2 ? eventNames(row, asWritten) : asWritten;
         return relevance(query, isMatching,
-            phrase => Math.max(nameMatch(names[0] || '', phrase), names.length < 2 || names[1] === names[0] ? 0 : nameMatch(names[1], phrase)),
+            phrase => names.reduce((best, name) => Math.max(best, nameMatch(name, phrase)), 0),
             ({ isIn, eventTags, venues }) => venues[venueOf[row]] === 2 || tags.some(tag => eventTags.has(tag))
                 || asWritten.some(name => isIn(name)));
     }
@@ -767,7 +767,7 @@ const SearchManager = (() => {
             type: 'event',
             ref: event.id,
             // On demand: a short term matches thousands of events, few are shown
-            get displayName() { return Utils.formatPlain(Utils.getDisplayName(event)); },
+            get displayName() { return Utils.formatPlain(Utils.getEventTitle(event)); },
             emoji: event.emoji,
             icon_id: event.icon_id,
             score: score + DiscoveryRanking.score(event, state.appState.locationsByLatLng[event.locationKey]),

@@ -38,6 +38,7 @@
     --secondary-bg: #222;         /* Panels, cards, modals */
     --tertiary-bg: #373737;       /* Buttons, inputs (default state) */
     --tertiary-hover-bg: #666;    /* Buttons, inputs (hover state) */
+    --field-focus: color-mix(in oklab, var(--tertiary-bg), var(--primary-text) 9%);   /* a field of a dialog, in use */
 
     /* Text colors - primary is most important, secondary is muted */
     --primary-text: #ddd;         /* Headings, important text */
@@ -54,6 +55,7 @@
     --secondary-accent-hover: #ffaaf5;  /* Hover state for secondary accent */
     /* On now, or about to start. Nothing else uses it. */
     --live-text: #ffb52e;
+    --error-text: #ff8c80;
 
     /* Borders and dividers */
     --border-color: #666;
@@ -80,6 +82,7 @@
     /* Menus: the app's own surface, a step away from what they lie on */
     --menu-bg: color-mix(in oklab, var(--secondary-bg), #fff 7%);
     --menu-tint: rgba(255, 255, 255, 0.1);   /* a row under the mouse */
+    --menu-field: color-mix(in oklab, var(--menu-bg), var(--primary-text) 11%);   /* a text field, or a button that is open */
     --menu-box: rgba(255, 255, 255, 0.2);    /* an empty checkbox */
     --menu-shadow: 0 8px 22px rgba(0, 0, 0, 0.3);
 
@@ -97,9 +100,15 @@
     --calendar-day-selected-text: #111;  /* on --accent-color, in both themes */
     --calendar-day-today-hover-text: #fff;
 
+    /* === Edges === */
+    /* A phone held sideways has its camera at one side: nothing to read goes there */
+    --edge-left: max(8px, env(safe-area-inset-left, 0px));
+    --edge-right: max(8px, env(safe-area-inset-right, 0px));
+
     /* === Motion === */
     /* Quick to leave, slow to settle: what answers a press or opens */
     --ease-settle: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --arrive: .18s var(--ease-settle);    /* what opens over the page, also in js/ui/motion.js */
 
     /* === Z-Index Layers === */
     /* Stacking order from top to bottom: modal > panel > controls > popup > hovered markers > markers */
@@ -148,6 +157,7 @@
     --secondary-accent-color: #d76fd1;  /* Darker pink */
     --secondary-accent-hover: #ca57d7;  /* Even darker on hover */
     --live-text: #7f4100;          /* 4.9:1 on --tertiary-bg, a hovered row */
+    --error-text: #a3271c;
 
     /* Borders are lighter in light theme */
     --border-color: #b0b0b0;

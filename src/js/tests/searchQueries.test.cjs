@@ -323,3 +323,15 @@ test('odd input is searched as text or finds nothing, without failing', () => {
     assert.deepEqual(a.events('“ella” trio!'), [1]);
     for (const term of ['!!!', '(', '\\', '🎤', 'a '.repeat(200), 'x'.repeat(500)]) assert.ok(Array.isArray(Array.from(a.events(term))), term);
 });
+
+test('an event is found and ranked by its shorter titles too, and shown by the longest that fits', () => {
+    const film = { id: 20, name: 'Harbor Library Movie Matinee: Practical Lessons (2026) (PG-13)', tags: ['Film'], locationKey: '2,2',
+        short_titles: ['Harbor Library Movie Matinee: Practical Lessons', 'Practical Lessons'] };
+    const band = { id: 21, name: 'NYE with the Sharon Crane Band', tags: ['Concert'], locationKey: '3,3' };
+    const other = { id: 22, name: 'Practical Lessons in Knots', tags: ['Free'], locationKey: '3,3' };
+    const a = app({ events: [...EVENTS, other, film, band], inView: [...EVENTS, other, film, band].map(event => event.id) });
+    const shown = term => Array.from(a.search(term).events, result => result.displayName);
+    assert.deepEqual(a.events('practical lessons'), [20, 22], 'the film itself, before a longer name');
+    assert.equal(shown('practical lessons')[0], 'Practical Lessons');
+    assert.deepEqual(shown('sharon crane'), ['NYE with the Sharon Crane Band']);
+});

@@ -44,8 +44,15 @@
 }
 
 #logo-menu :is(a, button):is(:hover, :focus-visible),
-.selector-panel label:is(:hover, :focus-visible) {
+.selector-panel label:focus-visible {
     background: var(--menu-tint);
+}
+
+/* Not on touch, where it stays on a row that was just unticked (tags.css) */
+@media (hover: hover) {
+    .selector-panel label:hover {
+        background: var(--menu-tint);
+    }
 }
 
 #logo-menu :focus-visible,
@@ -122,8 +129,10 @@
     font-weight: 660;
 }
 
-.selector-panel label:has(input:checked):hover {
-    background: color-mix(in oklab, var(--paper), white 20%);
+@media (hover: hover) {
+    .selector-panel label:has(input:checked):hover {
+        background: color-mix(in oklab, var(--paper), white 20%);
+    }
 }
 
 .selector-panel label:has(input:checked) :focus-visible {
@@ -193,28 +202,28 @@
     border: 0;
     background: none;
     color: inherit;
-    font: inherit;
-    font-size: 22px;
-    font-weight: 700;
     opacity: .75;
     cursor: pointer;
 }
 
-.format-selector-disclosure:hover {
-    background: var(--menu-tint);
-    opacity: 1;
+@media (hover: hover) {
+    .format-selector-disclosure:hover {
+        background: var(--menu-tint);
+        opacity: 1;
+    }
 }
 
 .format-selector-group-heading:has(input:checked) .format-selector-disclosure {
     opacity: 1;
 }
 
-.format-selector-disclosure span {
-    display: block;
+.format-selector-disclosure .open-arrow {
+    margin: 0;
+    transform: rotate(-90deg);
 }
 
-.format-selector-disclosure[aria-expanded="true"] span {
-    transform: rotate(90deg);
+.format-selector-disclosure[aria-expanded="true"] .open-arrow {
+    transform: none;
 }
 
 /* Beside a name: hours, "Required", "Excluded" */
@@ -247,7 +256,7 @@
     padding: 10px 12px;
     border: 0;
     border-radius: 0;
-    background: color-mix(in oklab, var(--menu-bg), var(--primary-text) 11%);
+    background: var(--menu-field);
     color: var(--primary-text);
     font-family: inherit;
     font-size: 15px;
@@ -281,10 +290,10 @@
 .time-selector-range select {
     flex: 1;
     min-width: 0;
-    padding: 7px 4px;
+    padding: 7px 20px 7px 8px;
     border: 0;
     border-radius: var(--radius-btn);
-    background: var(--menu-tint);
+    background-color: var(--menu-tint);
     color: var(--primary-text);
     font: inherit;
     letter-spacing: inherit;
@@ -343,8 +352,10 @@
     flex-basis: 40%;
 }
 
-.flatpickr-preset-btn:hover {
-    background: var(--menu-box);
+@media (hover: hover) {
+    .flatpickr-preset-btn:hover {
+        background: var(--menu-box);
+    }
 }
 
 .flatpickr-preset-btn.active {
@@ -370,15 +381,19 @@
 }
 
 .flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month) {
-    padding: 7px 10px;
+    padding: 5px 8px;
 }
 
-.flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month) svg {
-    fill: var(--primary-text);
-}
-
+/* Also under the mouse: Flatpickr's own rule turns the arrow red */
+.flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month) svg,
 .flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month):hover svg {
-    fill: var(--accent-text-hover);
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: var(--primary-text);
+    stroke-width: 2.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .flatpickr-current-month {
@@ -485,11 +500,15 @@
         margin-top: 4px;
     }
 
+    #logo-menu :is(a, button) {
+        padding-block: 13px;
+    }
+
     #filter-list {
         position: fixed;
         inset: var(--filter-list-top, 100px) 6px auto;
         z-index: calc(var(--z-panel) + 2);
-        max-height: calc(var(--app-height, 100dvh) - var(--filter-list-top, 100px) - max(6px, var(--safe-area-bottom, env(safe-area-inset-bottom, 0px))));
+        max-height: calc(var(--app-height, 100dvh) - var(--filter-list-top, 100px) - max(6px, var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)), var(--keyboard-inset, 0px) + 6px) - var(--filter-list-spare, 0px));
         flex-direction: column;
         gap: 4px;
         box-sizing: border-box;
@@ -522,6 +541,19 @@
     .filter-list-item.is-open {
         flex: 0 1 auto;
         min-height: 236px;
+    }
+
+    /* A calendar that is cut off hides days without saying so. The list scrolls instead. */
+    .filter-list-item[data-kind="date"].is-open {
+        flex: none;
+    }
+
+    #filter-list.is-typing {
+        --filter-list-top: max(6px, var(--safe-area-top, env(safe-area-inset-top, 0px))) !important;
+    }
+
+    #filter-list.is-typing :is(.filter-list-item:not(.is-open), .filter-list-foot) {
+        display: none;
     }
 
     .filter-list-row {
@@ -562,13 +594,12 @@
     }
 
     .filter-list-row::after {
-        content: '▸';
-        content: '▸' / '';
-        transition: transform .16s ease;
+        margin: 0;
+        transform: rotate(-90deg);
     }
 
     .filter-list-row[aria-expanded="true"]::after {
-        transform: rotate(90deg);
+        transform: none;
     }
 
     /* On: the other way round, as in the bar on desktop */
@@ -593,10 +624,17 @@
         display: none;
     }
 
+    /* In view also when the list is longer than the screen. The shadows are the list's own
+       color around it, for what scrolls behind. */
     .filter-list-foot {
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
         display: flex;
         flex: none;
         gap: 4px;
+        background: var(--secondary-bg);
+        box-shadow: 0 6px 0 var(--secondary-bg), 0 -4px 0 var(--secondary-bg);
     }
 
     .filter-list-foot button {
@@ -649,7 +687,7 @@
         visibility: visible;
     }
 
-    .is-docked :is(.flatpickr-days, .dayContainer) {
+    .is-docked :is(.flatpickr-innerContainer, .flatpickr-rContainer, .flatpickr-days, .dayContainer) {
         width: 100%;
         min-width: 0;
         max-width: none;
@@ -661,8 +699,28 @@
         line-height: 36px;
     }
 
+    .flatpickr-calendar.is-docked .is-spare-week {
+        display: none;
+    }
+
+    .is-docked .flatpickr-preset-btn {
+        padding-block: 11px;
+    }
+
+    /* Three, then two, also when the chosen one is bolder and so wider */
+    .is-docked .flatpickr-preset-btn:nth-child(-n + 3) {
+        flex-basis: 30%;
+    }
+
+    .is-docked :is(.flatpickr-prev-month, .flatpickr-next-month)::before {
+        content: '';
+        position: absolute;
+        inset: -6px -8px;
+    }
+
+    /* No higher, or the hours below the parts of the day are out of view on most phones */
     .selector-panel label {
-        padding-block: 9px;
+        padding-block: 10px;
     }
 }
 

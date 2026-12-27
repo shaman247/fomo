@@ -16,6 +16,7 @@ const PopupContentBuilder = (() => {
 
     // Events at the venue listed before "Show all"
     const LISTED_EVENTS = 4;
+    const SHOWN_LINES = 4; // of a long description, as in popups.css
 
     // Names longer than this are set smaller, and smaller still
     const LONG_NAME = 28, LONGER_NAME = 60;
@@ -96,13 +97,13 @@ const PopupContentBuilder = (() => {
         chip.type = 'button';
         chip.className = 'tag-button event-format-chip';
         chip.dataset.format = format;
+        chip.dataset.kind = 'format';
         syncFormatChip(chip);
         // Most formats are not curated tags, so the icon comes from the icon map
-        // rather than tagEmojiMap. The accent only shows while selected.
+        // rather than tagEmojiMap.
         const iconRecord = { icon_id: state.tagIconMap[format], emoji: state.tagEmojiMap[format] };
         if (iconRecord.icon_id || iconRecord.emoji) {
-            chip.appendChild(IconManager.createElement(iconRecord, { className: 'chip-emoji event-icon',
-                onAccent: color => chip.style.setProperty('--chip-color', color) }));
+            chip.appendChild(IconManager.createElement(iconRecord, { className: 'chip-emoji event-icon' }));
         }
         chip.append(FormatSelector.displayName(format));
         chip.addEventListener('click', () => FormatSelector.toggleSole(format));
@@ -172,7 +173,9 @@ const PopupContentBuilder = (() => {
         const isShared = site => SHARED_SITES.some(shared => isSameSite(site, shared));
         const own = [...venueSites(venue).keys()].filter(site => !isShared(site));
         const rank = ([site]) => own.some(ownSite => isSameSite(site, ownSite)) ? 0 : isShared(site) ? 2 : 1;
-        return [...urlsBySite(event.urls)].sort((a, b) => rank(a) - rank(b));
+        // Some sources list their flyer too. It is no page to visit, unless there is no other
+        const pages = (event.urls || []).filter(url => !/\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)/i.test(url));
+        return [...urlsBySite(pages.length ? pages : event.urls)].sort((a, b) => rank(a) - rank(b));
     }
 
     /** A link to another site, which opens beside the map. */
@@ -203,7 +206,7 @@ const PopupContentBuilder = (() => {
 
     /** Venue and address on one line, without saying "Central Park" twice. */
     function placeLine(venue) {
-        const name = Utils.formatPlain(venue.name || ''), address = venue.address || '';
+        const name = Utils.formatPlain(venue.name || ''), address = Utils.formatAddress(venue.address);
         if (!name || address.toLowerCase().startsWith(name.toLowerCase())) return address;
         return address ? `${name}, ${address}` : name;
     }
@@ -221,7 +224,7 @@ const PopupContentBuilder = (() => {
     function createDirectionsLink(venue) {
         return createExternalLink({
             href: directionsUrl(venue), className: 'popup-directions-link', icon: DIRECTIONS_ICON,
-            text: venue.address, name: `Directions to ${placeLine(venue)}`
+            text: Utils.formatAddress(venue.address), name: `Directions to ${placeLine(venue)}`
         });
     }
 
@@ -255,7 +258,7 @@ const PopupContentBuilder = (() => {
         if (locationInfo.address && !hasDirections(locationInfo)) {
             const addressP = document.createElement('p');
             addressP.className = 'popup-info-address';
-            addressP.textContent = locationInfo.address;
+            addressP.textContent = Utils.formatAddress(locationInfo.address);
             panel.appendChild(addressP);
         }
 
@@ -322,7 +325,9 @@ const PopupContentBuilder = (() => {
      */
     function createCalendarMenu(event, venue, site) {
         if (!CalendarLinks.nextOccurrence(event)) return [];
-        const button = createActionButton('popup-calendar-button', CALENDAR_ICON, 'Add to calendar');
+        // The short name leaves room for "Share" in the same line on a phone
+        const button = createActionButton('popup-calendar-button', CALENDAR_ICON, Utils.isMobileLayout() ? 'Calendar' : 'Add to calendar');
+        button.setAttribute('aria-label', 'Add to calendar');
         const menu = document.createElement('div');
         menu.className = 'popup-calendar-menu';
         menu.id = `popup-calendar-${++menuCount}`;
@@ -584,6 +589,9 @@ const PopupContentBuilder = (() => {
         return all;
     }
 
+    /** All of it: a card has room for a second line, which a list has not. */
+    const venueName = venue => venue?.short_name || venue?.name || '';
+
     /** The description, with a button for the rest of a long one. */
     function createDescription(event, card) {
         if (!event.description) return [];
@@ -599,14 +607,19 @@ const PopupContentBuilder = (() => {
             text.focus({ preventScroll: true });
         });
         more.hidden = true;
-        const watcher = new ResizeObserver(() => { more.hidden = text.scrollHeight <= text.clientHeight + 4; });
+        // Cut short, the button takes a line itself: a text that needs just that line is shown whole
+        const watcher = new ResizeObserver(() => {
+            const isWhole = text.scrollHeight < (SHOWN_LINES + 1.5) * parseFloat(getComputedStyle(text).lineHeight);
+            text.classList.toggle('is-whole', isWhole);
+            more.hidden = isWhole;
+        });
         watcher.observe(text);
         return [text, more];
     }
 
     /** The venue: its name, how to get there, and what is known about it on request. */
     function createVenueSection(venue, displayTags, card) {
-        const name = Utils.formatPlain(Utils.getDisplayName(venue));
+        const name = Utils.formatPlain(venueName(venue));
         const heading = create('h3', 'event-card-venue-name', name, '\u00a0', venueStar(venue));
         const row = create('div', 'event-card-venue-head', IconManager.createElement(venue, { className: 'event-card-venue-icon' }), heading);
         const section = create('section', 'event-card-venue', row);
@@ -622,7 +635,6 @@ const PopupContentBuilder = (() => {
             info.hidden = !on;
             about.setAttribute('aria-expanded', String(on));
             markOpened(card, 'venue', on);
-            if (on) Motion.unfold(info);
         }
         info.hidden = !isOpened(card, 'venue');
         about.setAttribute('aria-expanded', String(!info.hidden));
@@ -652,7 +664,7 @@ const PopupContentBuilder = (() => {
         const isCut = rows.length > LISTED_EVENTS + 1 && !isOpened(card, 'events');
         section.append(...(isCut ? rows.slice(0, LISTED_EVENTS) : rows));
         if (isCut) {
-            const all = createButton('event-card-link', `Show all ${events.length}`, () => {
+            const all = createButton('list-part-more', `Show all ${events.length}`, () => {
                 markOpened(card, 'events');
                 all.replaceWith(...rows.slice(LISTED_EVENTS));
                 rows[LISTED_EVENTS].focus({ preventScroll: true });
@@ -682,7 +694,7 @@ const PopupContentBuilder = (() => {
         }
 
         if (isShown) { show(); return section; }
-        section.append(createButton('event-card-link popup-other-events-button',
+        section.append(createButton('list-part-more popup-other-events-button',
             `Show ${events.length} more ${events.length === 1 ? 'event' : 'events'} ${isFiltered ? 'outside these dates and filters' : 'at other times'}`, () => {
                 onShow();
                 // The button goes away: hand its focus to what it revealed
@@ -707,7 +719,7 @@ const PopupContentBuilder = (() => {
 
         const body = create('div', 'event-card-body'), scroll = create('div', 'event-card-scroll', body);
         if (!isArea(venue)) {
-            const name = Utils.formatPlain(Utils.getDisplayName(venue) || event.location || ''), area = filterFunctions.getAreaName?.(event.locationKey);
+            const name = Utils.formatPlain(venueName(venue) || event.location || ''), area = filterFunctions.getAreaName?.(event.locationKey);
             body.append(create('p', 'event-card-place', create('b', '', name), area && !name.includes(area) ? ` · ${area}` : ''));
         }
         body.append(...createDates(event, card), createEventActions(event, venue), ...createDescription(event, card));
@@ -731,7 +743,7 @@ const PopupContentBuilder = (() => {
         delete card.dataset.opened;
         card.dataset.chosen = '';
         fillEventCard(card, venue, displayTags, withFirst(events.includes(chosen) ? events : [chosen, ...events], chosen.id), filterFunctions);
-        Motion.turnCard(card.firstElementChild);
+        Motion.slideCard(card, 1);
         focusTitle(card);
         onOpen?.(chosen);
         if (typeof Analytics !== 'undefined') Analytics.count('event_expand');
@@ -739,7 +751,7 @@ const PopupContentBuilder = (() => {
 
     /** A venue where nothing matches: what it is, and what is on there otherwise. */
     function fillVenueCard(card, venue, displayTags, filterFunctions) {
-        const name = create('h2', 'venue-card-name', Utils.formatPlain(Utils.getDisplayName(venue)), '\u00a0', venueStar(venue));
+        const name = create('h2', 'venue-card-name', Utils.formatPlain(venueName(venue)), '\u00a0', venueStar(venue));
         name.tabIndex = -1;
         const head = create('div', 'venue-card-head', IconManager.createElement(venue, { className: 'venue-card-icon' }), create('div', '', name));
         if (hasDirections(venue)) head.lastElementChild.append(createDirectionsLink(venue));

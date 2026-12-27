@@ -199,6 +199,60 @@ test('opening a row holds the list until the reader moves the map', () => {
     assert.deepEqual(ids(), [4]);
 });
 
+test('from the card of a row it goes on to the rows around it, and back to the row it was about', () => {
+    const { L, app, mapListeners, container, event, render, cards, opened } = setup();
+    app.events = [1, 2, 3].map(i => event(i, { locationKey: at(i) }));
+    render('a');
+    assert.equal(L.steps(), null, 'no card is open');
+    const marked = () => cards().filter(card => card.classList.contains('is-opened')).map(card => Number(card.dataset.eventId));
+    cards()[0].click();
+    assert.equal(L.steps().previous, null);
+    assert.equal(L.isStepping(), false);
+    L.steps().next();
+    L.steps().next();
+    assert.deepEqual([opened, L.steps().next, marked()], [[1, 2, 3], null, [3]]);
+    render('a');
+    assert.deepEqual(marked(), [3], 'also when it is drawn again');
+
+    // Below the end of the list, which is 100 high; the tabs take none of it
+    container.scrollTop = 10;
+    container.getBoundingClientRect = () => ({ top: 0, bottom: 100 });
+    cards()[2].getBoundingClientRect = () => ({ top: 90, bottom: 154 });
+    L.showOpened();
+    assert.equal(container.scrollTop, 64);
+
+    mapListeners.popupopen({});
+    assert.deepEqual([L.steps(), marked()], [null, []], 'the card of a marker is none of the list');
+});
+
+test('events that a search found are the same rows, and step to one another', () => {
+    const { L, app, container, event, render, cards, opened, mapListeners } = setup();
+    app.events = [1, 2, 3].map(i => event(i, { locationKey: at(i) }));
+    render('a');
+    L.teardown();
+    const found = [3, 1, 2].map(i => ({ event: app.events[i - 1], isOnMap: i === 3 }));
+    const draw = () => container.replaceChildren(...L.createRows(found));
+    draw();
+    assert.deepEqual(cards().map(card => Number(card.dataset.eventId)), [3, 1, 2], 'in the order of the results');
+    assert.deepEqual(container.children.map(el => el.classList.contains('is-off-map')), [false, true, true]);
+    const marked = () => cards().filter(card => card.classList.contains('is-opened')).map(card => Number(card.dataset.eventId));
+    cards()[0].click();
+    L.steps().next();
+    assert.deepEqual([opened, marked()], [[3, 1], [1]]);
+    assert.equal(L.isFoundHeld(), true);
+    mapListeners.movestart({ originalEvent: {} });
+    assert.equal(L.isFoundHeld(), false, 'the reader moved the map');
+    draw();
+    assert.deepEqual(marked(), [1], 'also when it is drawn again');
+    mapListeners.popupopen({});
+    assert.equal(L.steps(), null);
+    cards()[2].click();
+    render('a'); // the search is over: the list is ranked for where the map is now, not held
+    app.events = [app.events[0]];
+    render('a');
+    assert.deepEqual(cards().map(card => Number(card.dataset.eventId)), [1]);
+});
+
 test('a held list still shows newer details of its events', () => {
     const { app, event, render, cards } = setup();
     app.events = [event(1), event(2)];
@@ -261,8 +315,8 @@ test('one day is told in its parts, and in them the best few in order of time', 
     assert.equal(render('a'), 11);
     assert.deepEqual(outline(), ['# Now 1', 'Event 5', '# Soon 1', 'Event 4', '# Afternoon 1', 'Event 3', '# Evening 2', 'Event 6', 'Event 2',
         '# Late 2', 'Event 1', 'Event 8', '# Over 1', 'Event 9', '# Multi-day 1', 'Event 11', '# Starts before 6pm 1', 'Event 10',
-        '# Time unspecified 1', 'Event 7']);
-    assert.deepEqual(tabs(), ['Now', 'Soon', 'Afternoon', 'Evening', 'Late', 'Over', 'Multi-day', 'Earlier', 'Unspecified']);
+        '# No time listed 1', 'Event 7']);
+    assert.deepEqual(tabs(), ['Now', 'Soon', 'Afternoon', 'Evening', 'Late', 'Over', 'Multi-day', 'Earlier', 'No time']);
     assert.equal(cards().at(-1).querySelector('.list-row-time').textContent, 'See sitefor time');
 });
 
@@ -343,7 +397,7 @@ test('a market listed day by day is with the runs, and a show without times is n
     app.events = [{ ...market, matching_occurrences: [market.occurrences[0]] }, show];
     render('a');
     const row = card => card.querySelector('.list-row-time').children.map(el => el.textContent).concat(card.querySelector('.list-row-note').textContent);
-    assert.deepEqual(outline(), ['# Multi-day 1', 'Event 1', '# Time unspecified 1', 'Event 2']);
+    assert.deepEqual(outline(), ['# Multi-day 1', 'Event 1', '# No time listed 1', 'Event 2']);
     assert.deepEqual(row(cards()[0]), ['Dec 26', 'through', '10am–6pm']);
     assert.deepEqual(row(cards()[1]), ['See site', 'for times', 'Through Jan 15']);
 });
@@ -407,4 +461,19 @@ test('the list says what it leaves out: by a note, and what is off the map', () 
     app.all = null;
     render('a');
     assert.deepEqual([note(), footer()], [null, null]);
+});
+
+test('an open list that is empty says so, apart from one that is not there', () => {
+    const { L, app, event, render } = setup();
+    assert.equal(L.total(), null);
+    assert.equal(render('a'), 0);
+    assert.equal(L.total(), 0);
+    app.events = [event(1)];
+    render('b');
+    assert.equal(L.total(), 1);
+    app.events = [];
+    render('c');
+    assert.equal(L.total(), 0);
+    L.teardown(); // a search takes its place
+    assert.equal(L.total(), null);
 });

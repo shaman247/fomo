@@ -76,7 +76,8 @@ const FavoritesCalendar = (() => {
     }
 
     function draw() {
-        const current = read();
+        const current = read(), { events, places } = favorites();
+        panel.hidden = !current && !events.length && !places.length; // nothing to put in a calendar yet
         const focused = panel.contains(document.activeElement) ? document.activeElement.dataset.key : null;
         const icon = el('span', { textContent: '📅' });
         icon.setAttribute('aria-hidden', 'true');

@@ -3,18 +3,9 @@
  * Modal and Dialog Styles
  * ============================================================================
  *
- * Modal dialogs (native <dialog>s, also the base of Favorites in interests.css)
- * and notifications:
- * - Settings modal with radio options
- * - Welcome modal with info and links
- * - Toast notifications for user feedback
- *
- * Features:
- * - Backdrop blur for depth
- * - Slide-in animation
- * - Keyboard accessible
- *
- * Mobile behavior: Toast notifications adjust size and position
+ * Modal dialogs (native <dialog>s, also the base of Favorites in interests.css):
+ * settings, welcome and feedback. And the messages that come up at the lower edge.
+ * Titles are set like the headline. What can be pressed has a flat ground and no border.
  */
 
 .modal-content {
@@ -28,19 +19,21 @@
     max-width: 540px;
     max-height: 80vh;
     max-height: 80dvh;
-    max-height: calc(var(--app-height, 100dvh) * 0.8);
+    max-height: min(calc(var(--app-height, 100dvh) * 0.8), calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 24px));
+    bottom: var(--keyboard-inset, 0px); /* in the middle of what the keyboard leaves */
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    animation: modal-slide-in 0.2s ease-out;
 }
 
 .modal-content:not([open]) {
     display: none;
 }
 
-/* Focus rests on a dialog that has no control of its own; it needs no ring. */
-.modal-content:focus {
+/* Focus rests on a dialog that has no control of its own, or on its title (`autofocus`: on the
+   close button iPhones draw a ring from the start). Neither needs a ring. */
+.modal-content:focus,
+.modal-header h2:focus {
     outline: none;
 }
 
@@ -49,37 +42,26 @@
     backdrop-filter: blur(3px);
 }
 
-@keyframes modal-slide-in {
-    from {
-        opacity: 0;
-        transform: translateY(-24px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
 .modal-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 24px 24px 0px 24px;
+    padding: 16px 14px 0 20px;
 }
 
 .modal-header h2 {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 1.8em;
-    font-weight: 500;
+    font-size: 26px;
+    font-weight: 680;
+    letter-spacing: -.035em;
+    line-height: 1.1;
     color: var(--primary-text);
 }
 
 .modal-close-btn {
     background: none;
     border: none;
-    font-size: 38px;
-    line-height: 1;
     color: var(--secondary-text);
     cursor: pointer;
     padding: 0;
@@ -89,72 +71,85 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--radius-xs);
-    transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-.modal-close-btn:hover {
-    background-color: var(--tertiary-bg);
-    color: var(--primary-text);
+@media (hover: hover) {
+    .modal-close-btn:hover {
+        background-color: var(--tertiary-bg);
+        color: var(--primary-text);
+    }
 }
 
 .modal-body {
-    padding: 19px;
+    padding: 14px 20px 20px;
     overflow-y: auto;
 }
 
-.setting-group {
-    margin-bottom: 24px;
-    display: flex;
-    align-items: center;
-    gap: 19px;
+#settings-modal {
+    width: min(340px, calc(100% - 32px));
 }
 
-.setting-group:last-child {
-    margin-bottom: 0;
+.setting-group {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.setting-group + .setting-group {
+    margin-top: 14px;
 }
 
 .setting-group-label {
-    font-family: var(--font-family);
-    font-weight: 500;
-    font-size: 1.14em;
-    color: var(--primary-text);
-    flex-shrink: 0;
-    min-width: 108px;
+    flex: 1;
+    font-size: 16px;
 }
 
+/* One of a few, like the tabs of the list */
 .setting-options {
     display: flex;
-    flex-direction: row;
-    gap: 12px;
-    flex: 1;
+    gap: 4px;
 }
 
 .setting-option {
-    display: flex;
-    align-items: center;
+    position: relative;
     cursor: pointer;
-    font-family: var(--font-family);
-    font-size: 1.14em;
-    color: var(--primary-text);
 }
 
-.setting-option input[type="radio"],
-.setting-option input[type="checkbox"] {
-    margin: 0 2px 0 0;
-    cursor: pointer;
-    width: 22px;
-    height: 22px;
-    accent-color: var(--accent-color);
-}
-
-.setting-option input[type="radio"]:focus-visible,
-.setting-option input[type="checkbox"]:focus-visible {
-    outline: 2px solid var(--accent-text);
-    outline-offset: 2px;
+.setting-option input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
 }
 
 .setting-option span {
-    flex: 1;
+    display: block;
+    padding: 8px 14px;
+    border-radius: var(--radius-btn);
+    background: var(--tertiary-bg);
+    color: var(--secondary-text);
+    font-family: var(--font-display);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+}
+
+@media (hover: hover) {
+    .setting-option:hover span {
+        color: var(--primary-text);
+    }
+}
+
+.setting-option input:checked + span {
+    background: var(--accent-color);
+    color: var(--ink);
+}
+
+.setting-option input:focus-visible + span {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
 }
 
 /* === Welcome Modal Specific Styles === */
@@ -199,6 +194,20 @@
 
 #welcome-modal .modal-body {
     padding: 24px;
+    outline: none; /* the focus starts on it */
+}
+
+/* In the corner, beside the first line. A press anywhere closes the dialog, so also one here. */
+#welcome-close-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 1;
+    margin: 0;
+}
+
+#welcome-modal .modal-body li:first-child {
+    padding-right: 24px;
 }
 
 #welcome-modal .modal-body ul {
@@ -265,22 +274,24 @@
     color: var(--accent-text);
 }
 
-#welcome-modal .modal-body a:hover {
-    color: var(--accent-text-hover);
-    text-decoration: underline;
+@media (hover: hover) {
+    #welcome-modal .modal-body a:hover {
+        color: var(--accent-text-hover);
+        text-decoration: underline;
+    }
 }
 
 /* === Feedback Modal Styles === */
 #feedback-modal .modal-body {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
 }
 
 .feedback-description {
     color: var(--secondary-text);
-    font-size: 1.05em;
-    line-height: 1.5;
+    font-size: 16px;
+    line-height: 1.4;
     margin: 0;
 }
 
@@ -289,24 +300,24 @@
     min-height: 150px;
     padding: 12px;
     font-family: var(--font-family);
-    font-size: 1em;
+    font-size: 16px;
+    letter-spacing: inherit;
+    line-height: 1.35;
     color: var(--primary-text);
     background-color: var(--tertiary-bg);
-    border: 1px solid var(--border-color);
+    border: 0;
     border-radius: var(--radius-btn);
     resize: vertical;
     box-sizing: border-box;
-    transition: border-color 0.2s ease;
 }
 
 #feedback-message:focus {
-    outline: none;
-    border-color: var(--accent-text);
+    background-color: var(--field-focus);
 }
 
 #feedback-message::placeholder {
     color: var(--secondary-text);
-    opacity: 0.7;
+    opacity: 1;
 }
 
 .feedback-footer {
@@ -316,29 +327,29 @@
 }
 
 .feedback-char-count {
-    font-size: 0.9em;
-    color: var(--secondary-text);
-}
-
-.feedback-char-count.warning {
-    color: #ff6b6b;
+    font-size: 14.5px;
+    color: var(--error-text);
+    font-variant-numeric: tabular-nums;
 }
 
 .feedback-submit-btn {
-    padding: 10px 24px;
-    font-family: var(--font-family);
-    font-size: 1em;
-    font-weight: 500;
-    color: #fff;
+    padding: 10px 22px;
+    font-family: var(--font-display);
+    font-size: 15.5px;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    line-height: 1.2;
+    color: var(--ink);
     background-color: var(--accent-color);
     border: none;
     border-radius: var(--radius-btn);
     cursor: pointer;
-    transition: background-color 0.2s ease, opacity 0.2s ease;
 }
 
-.feedback-submit-btn:hover:not(:disabled) {
-    background-color: var(--accent-hover);
+@media (hover: hover) {
+    .feedback-submit-btn:hover:not(:disabled) {
+        background-color: color-mix(in oklab, var(--accent-color), white 32%);
+    }
 }
 
 .feedback-submit-btn:disabled {
@@ -347,8 +358,13 @@
 }
 
 .feedback-status {
-    font-size: 0.95em;
-    min-height: 1.4em;
+    font-size: 15px;
+    line-height: 1.4;
+}
+
+/* No room kept for it, nor the gap above it. Still there for screen readers to hear. */
+.feedback-status:empty {
+    margin-top: -12px;
 }
 
 .feedback-status.loading {
@@ -360,78 +376,91 @@
 }
 
 .feedback-status.error {
-    color: #ff6b6b;
+    color: var(--error-text);
 }
 
-/* === Toast Notification System === */
-/* Temporary notifications that slide up from bottom of screen */
+/* === Messages === */
+/* At the lower edge for a few seconds, on the ground of the menus */
 .toast-notification {
     position: fixed;
     bottom: 36px;
     left: 50%;
-    transform: translateX(-50%) translateY(120px);
-    background: var(--secondary-bg);
+    transform: translateX(-50%) translateY(8px);
+    background: var(--menu-bg);
     color: var(--primary-text);
-    padding: 19px 29px;
-    border-radius: var(--radius-card);
-    box-shadow: 0 5px 14px var(--shadow-dark);
+    padding: 11px 16px;
+    border-radius: var(--radius-menu);
+    box-shadow: var(--menu-shadow);
     z-index: var(--z-modal);
     opacity: 0;
-    transition: opacity 0.3s ease, transform 0.3s ease;
     pointer-events: none;
+    width: max-content; /* placed from the middle, it would otherwise wrap at half the screen */
+    box-sizing: border-box;
     max-width: 90%;
     overflow-wrap: anywhere; /* a link that could not be copied */
     text-align: center;
-    font-size: 17px;
-    border: 1px solid var(--border-color);
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.3;
 }
 
+/* It comes up from the edge, and is gone at once */
 .toast-notification.show {
     opacity: 1;
+    transition: opacity var(--arrive), transform var(--arrive);
     transform: translateX(-50%) translateY(0);
     pointer-events: auto;
 }
 
 .toast-notification.success {
-    background: #234613;
-    border-color: var(--accent-color);
+    background: var(--accent-color);
+    color: var(--ink);
 }
 
 .toast-notification.error {
-    background: #4c1515;
-    border-color: #ff6b6b;
+    color: var(--error-text);
 }
 
 /* === Mobile Responsive Styles === */
-/* Adjust modal and toast sizing for mobile screens (85% of desktop) */
 @media (max-width: 768px) {
     .modal-content {
         max-width: 460px;
+        max-height: calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 24px);
     }
 
     .modal-header {
-        padding: 20px 20px 0px 20px;
+        padding: 10px 6px 0 16px;
     }
 
     .modal-header h2 {
-        font-size: 1.5em;
+        font-size: 24px;
     }
 
     .modal-close-btn {
-        font-size: 32px;
-        width: 32px;
-        height: 32px;
+        width: 44px;
+        height: 44px;
+    }
+
+    .setting-option span {
+        padding: 12px 18px;
+        font-size: 16px;
     }
 
     .modal-body {
-        padding: 16px;
+        padding: 10px 16px 16px;
+    }
+
+    /* Low enough above the keyboard for the button below it to be in view */
+    #feedback-message {
+        flex: none;
+        height: clamp(74px, calc(var(--app-height, 100dvh) - var(--keyboard-inset, 0px) - 264px), 152px);
+        min-height: 0;
     }
 
     .toast-notification {
-        bottom: 20px;
-        max-width: calc(100% - 40px);
-        font-size: 14px;
-        padding: 14px 20px;
+        /* Clear of the closed list's edge */
+        bottom: calc(46px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+        max-width: calc(100% - 24px);
     }
 }
 
@@ -440,12 +469,13 @@
     bottom: 16px;
     left: 50%;
     transform: translateX(-50%);
-    padding: 6px 12px;
-    border: 1px solid var(--border-color);
-    border-radius: 20px;
-    background: var(--primary-bg);
+    padding: 8px 12px;
+    border-radius: var(--radius-menu);
+    background: var(--menu-bg);
+    box-shadow: var(--menu-shadow);
     color: var(--primary-text);
-    font-size: 0.8rem;
+    font-size: 15px;
+    line-height: 1.2;
     z-index: 20;
     pointer-events: none;
 }

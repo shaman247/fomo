@@ -44,7 +44,7 @@ const TagStateManager = (() => {
         tagStates: {},
 
         // Provider objects
-        colorProvider: null,    // { getTagColor, assignColorToTag, unassignColorFromTag }
+        colorProvider: null,    // { assignColorToTag, unassignColorFromTag }
 
         // Callbacks
         onFilterChangeCallback: null,
@@ -128,18 +128,9 @@ const TagStateManager = (() => {
      */
     function updateTagVisuals(buttonElement, tagValue) {
         const tagState = state.tagStates[tagValue] || TAG_STATE.UNSELECTED;
-        const tagColor = state.colorProvider && state.colorProvider.getTagColor ? state.colorProvider.getTagColor(tagValue) : null;
-        const colorToUse = tagColor;
-
         buttonElement.className = 'tag-button';
-        buttonElement.style.removeProperty('--chip-color');
-        buttonElement.style.removeProperty('background');
-        buttonElement.style.removeProperty('background-color');
-
-        const applyColor = () => {
-            const color = Array.isArray(colorToUse) ? colorToUse[0] : colorToUse;
-            buttonElement.style.setProperty('--chip-color', color);
-        };
+        // Picked, it has the color of the filter it is in (filter-panel.css)
+        buttonElement.dataset.kind = Utils.tagFilterFacet(tagValue);
 
         // The accessible name is the visible one plus what color alone shows.
         const { detail } = buttonElement.dataset;
@@ -149,14 +140,12 @@ const TagStateManager = (() => {
                 buttonElement.classList.add('state-selected');
                 buttonElement.setAttribute('aria-pressed', 'true');
                 buttonElement.setAttribute('aria-label', label);
-                applyColor();
                 break;
 
             case TAG_STATE.REQUIRED:
                 buttonElement.classList.add('state-required');
                 buttonElement.setAttribute('aria-pressed', 'true');
                 buttonElement.setAttribute('aria-label', `${label}, required`);
-                applyColor();
                 break;
 
             case TAG_STATE.FORBIDDEN:
@@ -259,9 +248,9 @@ const TagStateManager = (() => {
     }
 
     /**
-     * Creates a button for a search result (location, event, or tag)
+     * Creates a button for a search result (location, tag or organizer)
      * @param {Object} result - Search result object
-     * @param {string} result.type - Type (location, event, or tag)
+     * @param {string} result.type - Type (location, tag or organizer)
      * @param {string} result.ref - Reference (tag name or item ID)
      * @param {boolean} [result.isVisible] - Visibility flag
      * @param {string} [result.emoji] - Emoji for display
@@ -292,18 +281,11 @@ const TagStateManager = (() => {
             return button;
         }
 
-        // For locations and events
         const button = document.createElement('button');
         button.className = 'tag-button state-unselected';
-
-        // Add non-visible class based on result type
         if (result.isVisible === false) {
             button.title = NOT_IN_VIEW;
-            if (result.type === 'location') {
-                button.classList.add('non-visible-location');
-            } else if (result.type === 'event') {
-                button.classList.add('non-visible-event');
-            }
+            button.classList.add('non-visible-location');
         }
 
         button.dataset.resultType = result.type;
@@ -380,7 +362,6 @@ const TagStateManager = (() => {
      * @param {Object} config - Configuration object
      * @param {Object} config.tagStates - Reference to tag states object
      * @param {Object} config.colorProvider - Provider for tag color operations
-     * @param {Function} config.colorProvider.getTagColor - Get tag color
      * @param {Function} config.colorProvider.assignColorToTag - Assign color to tag
      * @param {Function} config.colorProvider.unassignColorFromTag - Unassign color from tag
      * @param {Function} config.onFilterChangeCallback - Callback when filters change
@@ -411,6 +392,7 @@ const TagStateManager = (() => {
         // Button creation
         createInteractiveTagButton,
         createSearchResultButton,
+        appendDebugScore,
 
         // State management
         setTagState,

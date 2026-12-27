@@ -375,6 +375,10 @@ test('the list button counts the map, or says the events are elsewhere', () => {
     context.Sheet.isBrowseVisible = () => true;
     inView.listed = 900;
     assert.equal(text(1200, 1200), '900 events');
+    inView.listed = 0;
+    assert.equal(text(2, 2), '2 events elsewhere', 'all of them are under the list');
+    inView.listed = null;
+    assert.equal(text(2, 2), '2 events', 'search results are there instead');
 });
 
 test('the dates, the time of day and the Clear button work together', () => {

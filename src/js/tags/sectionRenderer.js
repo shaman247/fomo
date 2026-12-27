@@ -1,12 +1,9 @@
 /**
  * SectionRenderer Module
  *
- * Handles rendering of search result sections.
- * Manages section display, section ordering, and scroll position preservation.
- *
- * Features:
- * - Render search result sections (locations, events, tags)
- * - Section toggle and reordering support
+ * Draws the results of a search in sections: tags, places and organizers as chips,
+ * events as the rows of the event list. Headings and the buttons for more look as in
+ * that list. A section can be moved to the end (right-click, or GestureHandler).
  *
  * @module SectionRenderer
  */
@@ -34,7 +31,8 @@ const SectionRenderer = (() => {
     };
 
     // Results shown per section at first, and how many more its button adds
-    const SECTION_ITEM_LIMIT = 10;
+    const CHIP_LIMIT = 8;
+    const ROW_LIMIT = 6;
     const SECTION_ITEM_STEP = 50;
 
     // ========================================
@@ -60,7 +58,8 @@ const SectionRenderer = (() => {
 
         // Callbacks
         createSearchResultButton: null,
-        describeResult: null,
+        createEventRows: null,
+        describePlace: null,
         onSectionReorder: null,
         onAfterRender: null,
 
@@ -83,19 +82,20 @@ const SectionRenderer = (() => {
     // ========================================
 
     /**
-     * Creates the section heading, styled as a chip in the same row as the results
+     * Creates the section heading: its name and number of results, like a part of the event list
      * @param {string} sectionTitle - Section title
      * @param {string} sectionKey - Section identifier
+     * @param {number} count - How many results it has
      * @returns {HTMLElement} Section header element
      */
-    function createSectionHeader(sectionTitle, sectionKey) {
+    function createSectionHeader(sectionTitle, sectionKey, count) {
         const header = document.createElement('h3');
         header.id = `results-heading-${sectionKey}`;
-        header.className = 'tag-button section-heading';
-        const label = document.createElement('span');
-        label.className = 'section-label';
-        label.textContent = sectionTitle;
-        header.appendChild(label);
+        header.className = 'list-part';
+        const number = document.createElement('span');
+        number.className = 'list-part-count';
+        number.textContent = count.toLocaleString('en-US');
+        header.append(sectionTitle, ' ', number);
 
         // Right-click to dismiss section (move to bottom)
         header.addEventListener('contextmenu', (e) => {
@@ -130,24 +130,12 @@ const SectionRenderer = (() => {
     }
 
     /**
-     * What to add to results that would otherwise read the same: the venue, or
-     * the next time and the venue when two share it.
+     * The address of places that would otherwise read the same.
      * @returns {Map<Object, string>} Search result -> text
      */
-    function distinguishingDetails(items) {
-        const details = new Map();
-        if (!state.describeResult) return details;
-        for (const namesakes of sharedBy(items, result => result.displayName || result.ref)) {
-            const described = namesakes.map(result => ({ result, ...state.describeResult(result) }));
-            for (const { result, venue } of described) if (venue) details.set(result, venue);
-            for (const group of sharedBy(described, item => item.venue || '')) {
-                for (const { result, venue, time } of group) {
-                    const text = [time, venue].filter(Boolean).join(' · ');
-                    if (text) details.set(result, text);
-                }
-            }
-        }
-        return details;
+    function placeDetails(items) {
+        const namesakes = sharedBy(items.filter(({ type }) => type === 'location'), result => result.displayName || result.ref).flat();
+        return new Map(namesakes.map(result => [result, state.describePlace?.(result)]).filter(([, text]) => text));
     }
 
     /**
@@ -162,6 +150,31 @@ const SectionRenderer = (() => {
             for (const result of namesakes) if (result.ref.startsWith('venue:')) halves.get(result).push('Venue');
         }
         return new Map([...halves].filter(([, half]) => half.length).map(([result, half]) => [result, `(${half.join(', ')})`]));
+    }
+
+    /** Chips, in as many lines as they take. */
+    function createChips(items, sectionKey) {
+        const details = sectionKey === 'tags' ? tagDetails(items) : placeDetails(items);
+        const chips = document.createElement('div');
+        chips.className = 'search-results-chips';
+        chips.append(...items.map(result => state.createSearchResultButton(result, details.get(result))));
+        return chips;
+    }
+
+    /** Events as rows, first those on the map. */
+    function createRows(items) {
+        const rows = document.createElement('div'), elements = state.createEventRows(items);
+        rows.setAttribute('role', 'list');
+        rows.setAttribute('aria-label', 'Events');
+        rows.append(...elements);
+        const firstOff = elements.findIndex(el => el.classList.contains('is-off-map'));
+        if (firstOff > 0) {
+            const note = document.createElement('p');
+            note.className = 'search-results-note';
+            note.textContent = 'Not on the map now';
+            rows.insertBefore(note, elements[firstOff]);
+        }
+        return rows;
     }
 
     /**
@@ -182,32 +195,31 @@ const SectionRenderer = (() => {
         sectionWrapper.className = 'search-results-section';
         sectionWrapper.dataset.sectionKey = sectionKey;
 
-        // Create section header
-        const header = createSectionHeader(sectionTitle, sectionKey);
+        // The first results (visible, then hidden), and a button for the others
+        const allItems = [...results, ...(hiddenItems || [])], isRows = sectionKey === 'events';
+        const header = createSectionHeader(sectionTitle, sectionKey, allItems.length);
         sectionWrapper.setAttribute('role', 'group');
         sectionWrapper.setAttribute('aria-labelledby', header.id);
 
-        // The first results (visible, then hidden), and a button for the others
-        const allItems = [...results, ...(hiddenItems || [])];
         const more = document.createElement('button');
         more.type = 'button';
-        more.className = 'search-results-more';
+        more.className = 'list-part-more';
         function show(limit) {
-            const items = allItems.slice(0, limit);
-            const details = sectionKey === 'tags' ? tagDetails(items) : distinguishingDetails(items);
-            const buttons = items.map(result => state.createSearchResultButton(result, details.get(result)));
-            const left = allItems.length - items.length;
-            more.textContent = `Show ${Math.min(left, SECTION_ITEM_STEP)} more of ${allItems.length.toLocaleString('en-US')}`;
+            // No button for just one or two
+            const items = allItems.length <= limit + 2 ? allItems : allItems.slice(0, limit);
+            const left = allItems.length - items.length, body = isRows ? createRows(items) : createChips(items, sectionKey);
+            more.textContent = `Show ${Math.min(left, SECTION_ITEM_STEP)} more`;
             more.setAttribute('aria-label', `${more.textContent} ${sectionTitle.toLowerCase()}`);
-            sectionWrapper.replaceChildren(header, ...buttons, ...(left ? [more] : []));
-            return buttons;
+            sectionWrapper.replaceChildren(header, body, ...(left ? [more] : []));
+            return body;
         }
+        const firstLimit = isRows ? ROW_LIMIT : CHIP_LIMIT;
         more.addEventListener('click', () => {
-            const shown = state.limits.get(sectionKey) || SECTION_ITEM_LIMIT;
+            const shown = state.limits.get(sectionKey) || firstLimit;
             state.limits.set(sectionKey, shown + SECTION_ITEM_STEP);
-            show(shown + SECTION_ITEM_STEP)[shown]?.focus({ preventScroll: true });
+            show(shown + SECTION_ITEM_STEP).querySelectorAll('.tag-button, .list-row')[shown]?.focus({ preventScroll: true });
         });
-        show(state.limits.get(sectionKey) || SECTION_ITEM_LIMIT);
+        show(state.limits.get(sectionKey) || firstLimit);
 
         state.resultsContainerDOM.appendChild(sectionWrapper);
     }
@@ -299,14 +311,16 @@ const SectionRenderer = (() => {
      * @param {HTMLElement} config.resultsContainerDOM - Container for search results
      * @param {Array<string>} config.sectionOrder - Section order array
      * @param {Function} config.createSearchResultButton - Callback to create result buttons
-     * @param {Function} [config.describeResult] - (result) => { venue, time } or null
+     * @param {Function} config.createEventRows - (results) => a row element for each event
+     * @param {Function} [config.describePlace] - (result) => what tells a place from its namesakes
      * @param {Function} config.onSectionReorder - Callback when sections are reordered
      */
     function init(config) {
         state.resultsContainerDOM = config.resultsContainerDOM;
         state.sectionOrder = config.sectionOrder;
         state.createSearchResultButton = config.createSearchResultButton;
-        state.describeResult = config.describeResult || null;
+        state.createEventRows = config.createEventRows;
+        state.describePlace = config.describePlace || null;
         state.onSectionReorder = config.onSectionReorder;
         state.onAfterRender = config.onAfterRender || null;
     }

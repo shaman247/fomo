@@ -6,11 +6,11 @@
  * Shared pill-shaped button used in search results and popups.
  * States:
  * - unselected: Default (muted)
- * - selected, required: User clicked to filter (its own color, dark text)
+ * - selected, required: a filter that is on, in the color of that filter (`data-kind`, filter-panel.css)
  * - forbidden: Excluded from results (strikethrough)
  * - non-visible: Filtered out but shown (dimmed)
  *
- * Also includes section headings and display-only keyword tags.
+ * Also includes display-only keyword tags.
  */
 
 .tag-tags-container {
@@ -32,7 +32,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 8px;
+    padding: 3px 7px;
     border-radius: var(--radius-pill);
     border: 0;
     background: var(--tertiary-bg);
@@ -45,7 +45,6 @@
     white-space: nowrap;
     overflow: hidden;
     line-height: 1.2;
-    transition: background 0.15s;
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none;
@@ -65,20 +64,25 @@
     line-height: 1;
 }
 
-.tag-button.state-unselected:hover {
-    background: var(--tertiary-hover-bg);
-    color: var(--primary-text);
+/* A finger leaves :hover on whatever takes the tapped chip's place, which then looks picked */
+@media (hover: hover) {
+    .tag-button.state-unselected:hover {
+        background: var(--tertiary-hover-bg);
+        color: var(--primary-text);
+    }
 }
 
 .tag-button.state-selected,
 .tag-button.state-required {
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)), white 32%);
+    background: var(--paper);
     color: var(--ink);
 }
 
-.tag-button.state-selected:hover,
-.tag-button.state-required:hover {
-    background: color-mix(in oklab, var(--chip-color, var(--accent-color)), white 46%);
+@media (hover: hover) {
+    .tag-button.state-selected:hover,
+    .tag-button.state-required:hover {
+        background: color-mix(in oklab, var(--paper), white 32%);
+    }
 }
 
 .tag-button.state-forbidden {
@@ -87,40 +91,29 @@
     color: var(--secondary-text);
 }
 
-.tag-button.state-forbidden:hover {
-    text-decoration: line-through;
-    color: var(--secondary-text);
+@media (hover: hover) {
+    .tag-button.state-forbidden:hover {
+        text-decoration: line-through;
+        color: var(--secondary-text);
+    }
 }
 
 /* === Non-Visible Results === */
 /* Items that don't match current filters but are still shown (dimmed) */
 .tag-button.non-visible-location,
-.tag-button.non-visible-event,
 .tag-button.non-visible-tag {
     opacity: 0.9;
     background-color: color-mix(in srgb, var(--tertiary-bg) 50%, transparent);
     color: color-mix(in srgb, var(--secondary-text) 70%, transparent);
 }
 
-.tag-button.non-visible-location:hover,
-.tag-button.non-visible-event:hover,
-.tag-button.non-visible-tag:hover {
-    opacity: 1.0;
-    background-color: color-mix(in srgb, var(--tertiary-bg) 70%, transparent);
-    color: var(--secondary-text);
-}
-
-/* === Section Headings === */
-.tag-button.section-heading {
-    margin: 0;
-    padding-left: 2px;
-    background: none;
-    color: var(--primary-text);
-    cursor: default;
-}
-
-.tag-button.section-heading .section-label {
-    font-weight: 680;
+@media (hover: hover) {
+    .tag-button.non-visible-location:hover,
+    .tag-button.non-visible-tag:hover {
+        opacity: 1.0;
+        background-color: color-mix(in srgb, var(--tertiary-bg) 70%, transparent);
+        color: var(--secondary-text);
+    }
 }
 
 /* === Display-Only Keyword Tags === */
@@ -129,7 +122,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    padding: 4px 9px;
+    padding: 3px 7px;
     border-radius: var(--radius-pill-sm);
     font-size: 0.95em;
     background-color: color-mix(in srgb, var(--tertiary-bg) 40%, transparent);

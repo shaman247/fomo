@@ -77,17 +77,34 @@ test('either wording finds a format, and its chip shows the clearer one', async 
         const { items: [format] } = await f.gateway.dispatch('lookup_catalog', { kinds: ['format'], text: 'Open Practice', match: 'exact' });
         const query = { ...f.query, groups: [{ anyOf: [{ kind: 'format', id: format.id }] }] };
         assert.equal((await f.gateway.receive({ method: 'apply_query', input: f.input(query) })).ok, true);
-        return f.panel().children.map(el => el.textContent).filter(text => text?.endsWith('×'));
+        return f.panel().children.filter(el => el.className === 'query-part').map(el => el.children[0].textContent);
     };
     const labelled = await fixture({ hierarchy });
     for (const [text, name] of [['Walk-In Help', 'Drop-In Service'], ['drop-in service', 'Drop-In Service'], ['Worship Service', 'Service'], ['Service', 'Service'], ['Drop-In Activity', 'Open Practice']]) {
         assert.deepEqual(copy(await find(labelled.gateway, text)), [name], text);
     }
-    assert.deepEqual(await chips(labelled), ['Drop-In Activity ×']);
+    assert.deepEqual(await chips(labelled), ['Drop-In Activity']);
     const { format_labels, ...older } = hierarchy;
     const unlabelled = await fixture({ hierarchy: older });
     assert.deepEqual(copy(await find(unlabelled.gateway, 'Walk-In Help')), []);
-    assert.deepEqual(await chips(unlabelled), ['Open Practice ×']);
+    assert.deepEqual(await chips(unlabelled), ['Open Practice']);
+});
+test('a search from a link is shown in words, each part in the color of its filter', async () => {
+    const f = await fixture();
+    const shown = async change => {
+        assert.equal((await f.gateway.receive({ method: 'apply_query', input: f.input({ ...f.query, ...change }) })).ok, true);
+        return f.panel().children.filter(el => el.className === 'query-part').map(el => el.children[0].textContent);
+    };
+    const days = (startDate, endDateExclusive) => ({ time: { kind: 'windows', windows: [{ kind: 'date_range', startDate, endDateExclusive, timezone: 'America/New_York' }] } });
+    assert.deepEqual(await shown(days('2026-09-12', '2026-09-13')), ['Sat, Sep 12']);
+    assert.deepEqual(await shown(days('2026-09-12', '2026-09-15')), ['Sep 12–14']);
+    assert.deepEqual(await shown(days('2026-09-29', '2026-10-03')), ['Sep 29 – Oct 2']);
+    const hours = (start, endExclusive, relation) => ({ time: { kind: 'windows', windows: [{ kind: 'instant_range', start, endExclusive, relation, timezone: 'America/New_York' }] } });
+    assert.deepEqual(await shown(hours('2026-09-09T20:00:00-04:00', '2026-09-10T05:30:00-04:00', 'starts')), ['Starting Sep 9, 8pm to 5:30am']);
+    assert.deepEqual(await shown(hours('2026-09-09T20:00:00-04:00', '2026-09-11T05:00:00-04:00', 'overlaps')), ['Sep 9, 8pm to Sep 11, 5am']);
+    const text = value => ({ kind: 'text', fields: ['name'], match: 'phrase', value });
+    assert.deepEqual(await shown({ groups: [{ anyOf: [text('jazz'), text('blues')] }, { anyOf: [{ kind: 'circle', center: { latitude: 40, longitude: -74 }, radiusMeters: 1609.344 }] }], exclude: [text('brunch')] }),
+        ['“jazz” or “blues”', 'Within 1 mile of a point', 'Without “brunch”']);
 });
 test('a rendering failure restores the previous search and revision without history', async () => {
     const { gateway: g, input, state, renderFailure, stats } = await fixture();

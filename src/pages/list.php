@@ -96,20 +96,19 @@ $entry = function (array $row) use ($records, $link): string {
     $event = $records[$row['id']];
     $o = $row['left'][0];
     $venue = find_venue($row['at']);
-    $isLive = $o['isOn'] && !$o['isRun'] && $o['isTimed'];
     $more = count($row['left']) - 1;
-    $when = $o['isRun'] ? date_line($o) : ($isLive ? 'On now' . ($o['end'] ? ', til ' . clock($o['end']) : '') : (hours($o) ?: 'No time listed'));
+    $when = $o['isRun'] ? date_line($o) : (is_live($o) ? live_text($o) : (hours($o) ?: 'No time listed'));
     $source = web_links($event)[0] ?? null;
     $place = array_filter(is_online_only($event) ? ['Online', online_host($venue)] : [$venue ? plain($venue['name']) : null, local_area($venue)]);
     return '<li><a href="' . h($link(page_path('event', $event))) . '"><img src="/images/event-icons/' . h($event['icon']) . '" alt="" width="26" height="26" loading="lazy">'
-        . '<span><b>' . h(plain($event['name'])) . '</b><small' . ($isLive ? ' class="live"' : '') . '>' . h($when . ($more ? " and $more more" . ($more > 1 ? ' times' : ' time') : '')) . '</small>'
+        . '<span><b>' . h(plain($event['name'])) . '</b><small' . (is_live($o) ? ' class="live"' : '') . '>' . h($when . ($more ? " and $more more" . ($more > 1 ? ' times' : ' time') : '')) . '</small>'
         . ($place ? '<small> · ' . h(implode(', ', $place)) . '</small>' : '') . ($event['free'] ? '<small> · <strong>Free</strong></small>' : '') . '</span></a>'
         . ($event['text'] !== '' ? '<p>' . h(shorten(plain($event['text']), 180)) . '</p>' : '')
         . ($source || $event['checked'] ? '<p class="from">' . implode(', ', array_filter([$source ? '<a href="' . h($source) . '" rel="noopener nofollow">' . h(host_of($source)) . '</a>' : null,
             $event['checked'] ? 'last checked ' . h(past_day($event['checked'])) : null])) . '</p>' : '') . '</li>';
 };
-$pills = function (string $label, array $items) use ($link): string { // [text, address, is this one]
-    return '<nav aria-label="' . h($label) . '"><h3>' . h($label) . '</h3><ul class="tags">' . implode('', array_map(fn($item) => '<li><a href="' . h($link($item[1])) . '"'
+$pills = function (string $label, string $filter, array $items) use ($link): string { // [text, address, is this one]
+    return '<nav data-kind="' . $filter . '" aria-label="' . h($label) . '"><h3>' . h($label) . '</h3><ul class="tags">' . implode('', array_map(fn($item) => '<li><a href="' . h($link($item[1])) . '"'
         . ($item[2] ? ' aria-current="page"' : '') . '>' . h($item[0]) . '</a></li>', $items)) . '</ul></nav>';
 };
 $near = array_filter($areas, fn($area) => !$area['main'] && $area['week'] >= 40);
@@ -118,7 +117,7 @@ uasort($near, fn($a, $b) => $b['week'] <=> $a['week']);
 <section class="card">
 <h1><?= h($heading) ?></h1>
 <p class="intro"><?= h($days) ?>. <?= $total > SHOWN ? 'Showing ' . (($number - 1) * SHOWN + 1) . '–' . (($number - 1) * SHOWN + count($shown)) . ' of ' . number_format($total) . ' events, one-off events before regular ones.' : ($total === 1 ? '1 event.' : "$total events.") ?><?= $read ? ' The sites they come from were last read on ' . h($read) . '.' : '' ?></p>
-<?= $pills('When', array_map(fn($when) => [time_window($when)['label'], $address(['when' => $when]), (string) $chosen['when'] === $when], WHENS)) ?>
+<?= $pills('When', 'date', array_map(fn($when) => [time_window($when)['label'], $address(['when' => $when]), (string) $chosen['when'] === $when], WHENS)) ?>
 </section>
 <?php if (!$shown): ?>
 <section class="card"><p><?= $number > 1 ? 'There are no more events in this list.' : 'Nothing is listed for this. Try another day or a larger area.' ?></p></section>
@@ -140,11 +139,11 @@ foreach ($shown as $row) {
 <?php endif; ?>
 <section class="card">
 <h2>Other lists</h2>
-<?= $pills('Price', [['Any price', $address(['free' => null]), $chosen['free'] === null], ['Free', $address(['free' => 'free']), $chosen['free'] !== null]]) ?>
-<?= $pills('Topic', [['All topics', $address(['topic' => null]), $chosen['topic'] === null], ...array_map(fn($key) => [$topics[$key]['name'], $address(['topic' => $key]), $chosen['topic'] === $key], array_keys($topics))]) ?>
-<?= $pills('Area', [['Everywhere', $address(['area' => null]), $chosen['area'] === null], ...array_map(fn($key) => [ucfirst($areas[$key]['name']), $address(['area' => $key]), $chosen['area'] === $key], array_keys(array_filter($areas, fn($area) => $area['main'])))]) ?>
-<?= $pills('Neighborhoods and towns', array_map(fn($key) => [$areas[$key]['name'], $address(['area' => $key]), $chosen['area'] === $key], array_keys($near))) ?>
-<?= $pills('Days', array_map(fn($i) => (fn($day) => [$day->format('D, M j'), $address(['when' => $day->format('Y-m-d')]), $chosen['when'] === $day->format('Y-m-d')])(now()->modify("+$i days")), range(2, 15))) ?>
+<?= $pills('Price', 'tag', [['Any price', $address(['free' => null]), $chosen['free'] === null], ['Free', $address(['free' => 'free']), $chosen['free'] !== null]]) ?>
+<?= $pills('Topic', 'tag', [['All topics', $address(['topic' => null]), $chosen['topic'] === null], ...array_map(fn($key) => [$topics[$key]['name'], $address(['topic' => $key]), $chosen['topic'] === $key], array_keys($topics))]) ?>
+<?= $pills('Area', 'neighborhood', [['Everywhere', $address(['area' => null]), $chosen['area'] === null], ...array_map(fn($key) => [ucfirst($areas[$key]['name']), $address(['area' => $key]), $chosen['area'] === $key], array_keys(array_filter($areas, fn($area) => $area['main'])))]) ?>
+<?= $pills('Neighborhoods and towns', 'neighborhood', array_map(fn($key) => [$areas[$key]['name'], $address(['area' => $key]), $chosen['area'] === $key], array_keys($near))) ?>
+<?= $pills('Days', 'date', array_map(fn($i) => (fn($day) => [$day->format('D, M j'), $address(['when' => $day->format('Y-m-d')]), $chosen['when'] === $day->format('Y-m-d')])(now()->modify("+$i days")), range(2, 15))) ?>
 <p class="from">The same list <a href="<?= h($link("$path.json", $number > 1 ? "page=$number" : '')) ?>">as JSON</a> · <a href="/about.html#assistants">For AI assistants</a></p>
 </section>
 <?php frame_end();

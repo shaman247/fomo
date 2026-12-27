@@ -815,7 +815,7 @@ const DataManager = (() => {
     }
 
     function _indexEvent(state, event) {
-        const names = [event.name, event.short_name].filter(Boolean).map(Utils.normalizeForSearch);
+        const names = [event.name, ...(event.short_titles || [])].filter(Boolean).map(Utils.normalizeForSearch);
         const searchableFields = [
             event.description, event.location, event.sublocation
         ].filter(Boolean);

@@ -58,7 +58,7 @@ Stars sync with pane changes and expose keyboard-accessible pressed states.
 
 `PreferenceUI` keeps the dialog dimensions fixed within the viewport; `#interests-entries` is its one scroll
 area and finder results overlay it. Saved events (by next date that is not over) and places are rows that open
-on the map; saved tags and searches are `tag-button` chips. Events that are over or missing from the export
+on the map, worded by `EventTimes.words` like the list; saved tags and searches are `tag-button` chips. Events that are over or missing from the export
 follow in one group with Clear and Undo, then Not interested. Nothing is called over or gone because it is
 missing while `DataLoader.missingParts()` says events are still to come. A star cleared in the dialog is removed
 from the profile at once, but its row stays until the dialog closes. Click a chip for move/remove (and
@@ -150,7 +150,7 @@ js/
 | **searchController.js** | Handles search input UI, debouncing, special terms, mobile auto-expand |
 | **tagStateManager.js** | Manage tag filter states (uses `colorProvider`) |
 | **tagColorManager.js** | Assign colors to selected tags from theme palette |
-| **sectionRenderer.js** | Render collapsible search result sections |
+| **sectionRenderer.js** | Render search results: tags and places as chips, events as the list's rows |
 
 ### UI (`ui/`)
 | Module | Description |
@@ -159,8 +159,9 @@ js/
 | **timeSelector.js** | Time filter: "Now & Later" (the start for today), parts of the day or a from/until range |
 | **popupContentBuilder.js** | Creates popup content for location markers |
 | **sheet.js** | Mobile bottom sheet and desktop side panel for the list and popup content |
+| **screenKeyboard.js** | How much of the page the on-screen keyboard covers, as `--keyboard-inset` for the sheet, the filter list and the dialogs |
 | **listView.js** | List of events on the map as a timetable: time first (counting down in the last hour), venue and neighborhood, order fixed while it is open, multi-day runs in a tab of their own |
-| **motion.js** | Short animations that answer the visitor: the popup growing out of its marker, a ring around the marker a row is about, rows arriving as the list opens |
+| **motion.js** | The rule for what is animated, and the two that need script: the popup coming up from its marker, the next card sliding in |
 | **weather.js** | The weather in the city now, from `api/weather.php`: at the end of the top bar, on phones on the closed sheet |
 | **feedbackManager.js** | User feedback UI |
 | **gestureHandler.js** | Swipe gestures for section reordering |

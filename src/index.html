@@ -199,7 +199,7 @@
                             <button type="button" id="settings-btn">⚙️ Settings</button>
                             <button type="button" data-open-interests>⭐ Favorites</button>
                             <button type="button" id="share-view-btn">🔗 Share this view</button>
-                            <button type="button" id="feedback-btn">💬 Submit feedback</button>
+                            <button type="button" id="feedback-btn">💬 Send feedback</button>
                             <a href="events">📋 Browse as lists</a>
                             <a href="about.html" target="_blank">{{EMOJI}} About {{DOMAIN}}</a>
                             <p id="data-updated" hidden></p>
@@ -207,39 +207,42 @@
                     </div>
                     <div class="filter-group" id="omni-search-filter">
                         <div class="search-input-container">
-                            <input type="text" id="omni-search-input" placeholder="Search {{DOMAIN}}" autocomplete="off" aria-label="Search places, events, organizers">
+                            <input type="text" id="omni-search-input" placeholder="Search {{DOMAIN}}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search places, events, organizers">
                             <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 0 24 24" width="18px" fill="currentColor" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+                            <!-- Phones only, while there is something in the box: they have no Escape key -->
+                            <button type="button" id="clear-search-btn" aria-label="Clear search"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
                         </div>
                     </div>
                     <!-- Phones only: opens #filter-list, which has the filters after it (js/ui/filterList.js) -->
                     <button type="button" id="filters-button" class="filters-button" popovertarget="filter-list"
                         aria-haspopup="dialog" aria-expanded="false" aria-controls="filter-list">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M3 7h10M19 7h2M3 17h2M11 17h10"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>
-                        <span>Filters</span><b class="filters-button-count"></b>
+                        <!-- A slider in the color of each of three filters -->
+                        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><g data-kind="date"><path d="M3 5h18"/><circle cx="15.5" cy="5" r="2.7"/></g><g data-kind="format"><path d="M3 12h18"/><circle cx="8" cy="12" r="2.7"/></g><g data-kind="neighborhood"><path d="M3 19h18"/><circle cx="14" cy="19" r="2.7"/></g></svg>
+                        <b class="filters-button-count"></b>
                     </button>
                     <div class="filter-group" id="date-filter-container">
                         <div class="date-picker-container">
                             <input type="text" id="date-picker" placeholder="Select date range..." aria-label="Select date range">
                             <span id="date-picker-sizer" aria-hidden="true"></span>
-                            <svg class="calendar-icon" xmlns="http://www.w3.org/2000/svg" height="18px" viewBox="0 0 24 24" width="18px" fill="currentColor" aria-hidden="true"><path d="M0 0h24v24H0V0z" fill="none"/><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V9h14v11zM7 11h5v5H7v-5z"/></svg>
+                            <span class="open-arrow" aria-hidden="true"></span>
                         </div>
                     </div>
                     <div class="selector-controls">
                         <div class="selector-buttons">
                             <button type="button" id="time-selector-button" class="selector-button" popovertarget="time-selector-panel"
-                                aria-haspopup="dialog" aria-expanded="false" aria-controls="time-selector-panel"><span>Any Time</span><span aria-hidden="true"> ▾</span></button>
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="time-selector-panel"><span>Any Time</span><span class="open-arrow" aria-hidden="true"></span></button>
                             <div id="time-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Time of day"></div>
                             <button type="button" id="format-selector-button" class="selector-button" popovertarget="format-selector-panel"
-                                aria-haspopup="dialog" aria-expanded="false" aria-controls="format-selector-panel"><span>All Events</span><span aria-hidden="true"> ▾</span></button>
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="format-selector-panel"><span>All Events</span><span class="open-arrow" aria-hidden="true"></span></button>
                             <div id="format-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Event formats"></div>
                             <button type="button" id="neighborhood-selector-button" class="selector-button" popovertarget="neighborhood-selector-panel"
-                                aria-haspopup="dialog" aria-expanded="false" aria-controls="neighborhood-selector-panel"><span>Everywhere</span><span aria-hidden="true"> ▾</span></button>
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="neighborhood-selector-panel"><span>Everywhere</span><span class="open-arrow" aria-hidden="true"></span></button>
                             <div id="neighborhood-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Neighborhoods"></div>
                             <button type="button" id="tag-selector-button" class="selector-button" popovertarget="tag-selector-panel"
-                                aria-haspopup="dialog" aria-expanded="false" aria-controls="tag-selector-panel"><span>All Tags</span><span aria-hidden="true"> ▾</span></button>
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="tag-selector-panel"><span>All Tags</span><span class="open-arrow" aria-hidden="true"></span></button>
                             <div id="tag-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Tags"></div>
                             <button type="button" id="venue-selector-button" class="selector-button" popovertarget="venue-selector-panel"
-                                aria-haspopup="dialog" aria-expanded="false" aria-controls="venue-selector-panel"><span>All Venues</span><span aria-hidden="true"> ▾</span></button>
+                                aria-haspopup="dialog" aria-expanded="false" aria-controls="venue-selector-panel"><span>All Venues</span><span class="open-arrow" aria-hidden="true"></span></button>
                             <div id="venue-selector-panel" class="selector-panel" popover="auto" role="dialog" aria-label="Venue types"></div>
                         </div>
                         <button type="button" id="clear-filters-btn" aria-label="Clear all filters" hidden>Clear</button>
@@ -269,6 +272,12 @@
              the screen — tap or drag up to reopen. -->
         <div id="sheet" class="sheet-collapsed initially-hidden">
             <div class="sheet-drag-area" role="button" aria-label="Event list"><div class="sheet-grip"></div><span class="sheet-handle-label" aria-hidden="true"></span></div>
+            <!-- Phones, beside the grip while a card is open: back to the list, and to the events before and after it there -->
+            <div class="sheet-nav">
+                <button type="button" class="sheet-back"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>List</span></button>
+                <button type="button" class="sheet-step" data-step="previous" aria-label="Previous event" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                <button type="button" class="sheet-step" data-step="next" aria-label="Next event" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
             <div class="sheet-content">
                 <div id="tags-wrapper">
                     <div id="results-container" role="region" aria-label="Events and search results"></div>
@@ -294,9 +303,10 @@
 
     <!-- Welcome Modal -->
     <dialog id="welcome-modal" class="modal-content" aria-label="Welcome">
-        <div class="modal-body">
+        <div class="modal-body" tabindex="-1" autofocus>
             {{WELCOME_MODAL}}
         </div>
+        <button id="welcome-close-btn" class="modal-close-btn" aria-label="Close welcome"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </dialog>
 
     <!-- Toast Notification -->
@@ -305,15 +315,15 @@
     <!-- Feedback Modal -->
     <dialog id="feedback-modal" class="modal-content" aria-labelledby="feedback-modal-title">
         <div class="modal-header">
-            <h2 id="feedback-modal-title">Submit Feedback</h2>
-            <button id="feedback-close-btn" class="modal-close-btn" aria-label="Close feedback">&times;</button>
+            <h2 id="feedback-modal-title">Send feedback</h2>
+            <button id="feedback-close-btn" class="modal-close-btn" aria-label="Close feedback"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
         <div class="modal-body">
             <p class="feedback-description">Help improve <strong>{{DOMAIN}}</strong>! 💖 <br> Share your thoughts, report issues, or suggest new features {{EMOJI}}</p>
-            <textarea id="feedback-message" placeholder="Enter your feedback here..." rows="6" maxlength="10000" aria-label="Feedback message"></textarea>
+            <textarea id="feedback-message" placeholder="Your feedback" rows="6" maxlength="10000" aria-label="Feedback message"></textarea>
             <div class="feedback-footer">
-                <span id="feedback-char-count" class="feedback-char-count">0 / 10000</span>
-                <button id="feedback-submit-btn" class="feedback-submit-btn" disabled>Submit</button>
+                <span id="feedback-char-count" class="feedback-char-count"></span>
+                <button id="feedback-submit-btn" class="feedback-submit-btn" disabled>Send</button>
             </div>
             <div id="feedback-status" class="feedback-status" aria-live="polite"></div>
         </div>
@@ -322,8 +332,8 @@
     <!-- Settings Modal -->
     <dialog id="settings-modal" class="modal-content" aria-labelledby="settings-modal-title">
         <div class="modal-header">
-            <h2 id="settings-modal-title">Settings</h2>
-            <button id="settings-close-btn" class="modal-close-btn" aria-label="Close settings">&times;</button>
+            <h2 id="settings-modal-title" tabindex="-1" autofocus>Settings</h2>
+            <button id="settings-close-btn" class="modal-close-btn" aria-label="Close settings"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
         <div class="modal-body">
             <div class="setting-group">
@@ -397,6 +407,7 @@
     <script src="js/ui/toastNotifier.js"></script>
     <script src="js/ui/shareLink.js"></script>
     <script src="js/ui/gestureHandler.js"></script>
+    <script src="js/ui/screenKeyboard.js"></script>
     <script src="js/ui/sheet.js"></script>
     <script src="js/core/eventIconCatalog.js"></script>
     <script src="js/ui/iconManager.js"></script>

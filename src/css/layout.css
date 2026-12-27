@@ -42,6 +42,40 @@ a:focus-visible,
     outline-offset: 2px;
 }
 
+/* A browser gives a field its ring after a click too. There the lighter ground says it
+   already (UIManager.watchPointer). */
+.uses-pointer :is(input, textarea, select):focus-visible {
+    outline-color: transparent;    /* seen only where the system takes over the colors */
+}
+
+/* === The Arrow === */
+/* On everything that opens something: down where that drops down, to the side where it
+   unfolds. Drawn, because the app's font has none and every system has another one. */
+.open-arrow,
+.event-card-about::after,
+.headline-count::after,
+.filter-list-row::after,
+#calendar-feed > summary::after {
+    content: '';
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 5px;
+    margin-left: 5px;
+    background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+    vertical-align: middle;
+}
+
+/* The same on the system's own lists of choices */
+select {
+    appearance: none;
+    background-image: linear-gradient(to top right, transparent 50%, currentColor 50%), linear-gradient(to top left, transparent 50%, currentColor 50%);
+    background-position: right 12px center, right 8px center;
+    background-size: 4px 5px;
+    background-repeat: no-repeat;
+}
+
 #app-container {
     position: relative;
     width: 100%;
@@ -113,7 +147,17 @@ a:focus-visible,
     display: none;
 }
 
+/* It lies on the map by then */
+#loading-container.failed {
+    width: fit-content;
+    margin: 16px auto;
+    border-radius: var(--radius-menu);
+    background: var(--menu-bg);
+    box-shadow: var(--menu-shadow);
+}
+
 .loading-message {
+    margin: 0;
     text-align: center;
     padding: 24px 24px 12px;
     animation: pulse-text 1.5s ease-in-out infinite;
@@ -184,7 +228,8 @@ a:focus-visible,
         animation-duration: 0.01ms !important;
         animation-delay: 0s !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        transition-delay: 0s !important;
+        /* Not a very short one: that is one for every property, and whoever sets a size and
+           measures right after would still get the old one (Headline.fit) */
+        transition: none !important;
     }
 }

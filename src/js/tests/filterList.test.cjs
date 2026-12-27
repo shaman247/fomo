@@ -31,7 +31,10 @@ function setup({ isPhone = true } = {}) {
         list.dataset.open = newState === 'open';
         list.dispatch('beforetoggle', { newState });
     };
+    const timers = [], sizes = {};
     const { FilterList } = load([['ui/filterList.js', 'FilterList']], {
+        setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = null; },
+        ResizeObserver: class { constructor(fn) { sizes.change = fn; } observe(el) { sizes.of = el; } },
         document, window: { matchMedia: () => media }, Event: class { constructor(type) { this.type = type; } },
         PopoverSupport: { isOpen: element => element.dataset.open === 'true', show: () => toggle('open'), hide: () => toggle('closed') },
         UIManager: { getCalendar: () => calendar, showDockedCalendar: isOpen => shown.push(isOpen) }
@@ -39,7 +42,7 @@ function setup({ isPhone = true } = {}) {
     const marks = [];
     FilterList.init({ onToggle: () => marks.push(FilterList.unfolded()) });
     const rows = () => list.querySelectorAll('.filter-list-row'), row = kind => list.querySelector(`[data-kind="${kind}"]`);
-    return { FilterList, document, list, rows, row, button, count, clear, calendar, controls, media, events, marks, shown, toggle, field: FilterList.fieldOf };
+    return { FilterList, document, list, rows, row, button, count, clear, calendar, controls, media, events, marks, shown, toggle, timers, sizes, field: FilterList.fieldOf };
 }
 
 test('on a phone the menus move into the rows of the list, and back on a wide screen', () => {
@@ -84,7 +87,7 @@ test('each row says what its filter is set to, and the button how many are on', 
     const done = () => list.querySelector('.filter-list-done').textContent;
     FilterList.paint('353 events');
     assert.equal(row('date').children[0].textContent, 'DateToday');
-    assert.equal(row('format').children[0].textContent, 'KindAll format');
+    assert.equal(row('format').children[0].textContent, 'FormatAll format');
     assert.deepEqual([count.textContent, button.getAttribute('aria-label'), done()], ['', 'Filters', 'Show 353 events']);
     assert.equal(list.querySelector('.filter-list-clear').hidden, true);
 
@@ -92,7 +95,7 @@ test('each row says what its filter is set to, and the button how many are on', 
     field('format').children[0].textContent = 'Concerts';
     clear.hidden = false;
     FilterList.paint('No events');
-    assert.equal(row('format').children[0].textContent, 'KindConcerts');
+    assert.equal(row('format').children[0].textContent, 'FormatConcerts');
     assert.equal(row('format').children[0].classList.contains('is-on'), true);
     assert.deepEqual([count.textContent, button.getAttribute('aria-label'), done()], ['1', 'Filters, 1 on', 'Show the map']);
     assert.equal(list.querySelector('.filter-list-clear').hidden, false);
@@ -108,4 +111,60 @@ test('Clear clears, and hands its focus to the button that stays', () => {
     assert.equal(document.activeElement, list.querySelector('.filter-list-done'));
     document.activeElement.click();
     assert.equal(list.dataset.open, 'false');
+});
+
+test('the filter that is typed in gets the whole list, until the tap that leaves it has landed', () => {
+    const { FilterList, document, list, toggle, timers } = setup();
+    toggle('open');
+    FilterList.open('neighborhood');
+    const search = Object.assign(document.createElement('input'), { className: 'neighborhood-search' });
+    FilterList.menuOf('neighborhood').append(search);
+    const isTyping = () => list.classList.contains('is-typing'), runTimers = () => timers.splice(0).forEach(fn => fn?.());
+
+    list.dispatch('focusin', { target: search });
+    assert.equal(isTyping(), true);
+    list.dispatch('focusout', { target: search });
+    assert.equal(isTyping(), true, 'nothing moves under the finger');
+    list.dispatch('focusin', { target: search });
+    runTimers();
+    assert.equal(isTyping(), true, 'it was only a moment');
+    list.dispatch('focusout', { target: search });
+    runTimers();
+    assert.equal(isTyping(), false);
+
+    list.dispatch('focusin', { target: search });
+    FilterList.open('tag');
+    assert.equal(isTyping(), false, 'another filter starts with the whole list in view');
+});
+
+test('a list longer than the screen ends in the middle of a row, whatever the month', () => {
+    const { FilterList, list, row, toggle, sizes } = setup();
+    const spare = () => list.style['--filter-list-spare'] || '';
+    /** The date filter this high at 100px, the others 42px high below it, and the foot at `end`. */
+    const lay = (height, end) => {
+        let top = 100;
+        for (const kind of FilterList.KINDS) {
+            const box = { top, height: kind === 'date' ? height : 42 };
+            row(kind).getBoundingClientRect = () => box;
+            top += box.height + 4;
+        }
+        list.querySelector('.filter-list-foot').getBoundingClientRect = () => ({ top: end });
+        Object.assign(list, { scrollTop: 0, scrollHeight: top, clientHeight: end });
+        sizes.change();
+        return spare();
+    };
+    toggle('open');
+    FilterList.open('date');
+    assert.equal(sizes.of, row('date').children[1]);
+    assert.equal(lay(300, 700), '', 'all in view');
+    assert.equal(lay(400, 570), '', 'the second row below it is cut already');
+    assert.equal(lay(400, 550), '25px', 'between two rows');
+    assert.equal(lay(400, 546), '21px');
+    assert.equal(lay(400, 540), '15px', 'nearly all of a row is seen');
+    assert.equal(lay(400, 502), '23px', 'the calendar itself ends there: through its last week');
+    assert.equal(lay(400, 570), '', 'and back');
+    lay(400, 546);
+    FilterList.open('time');
+    sizes.change();
+    assert.equal(spare(), '', 'the other menus shrink to fit');
 });

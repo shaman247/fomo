@@ -143,7 +143,7 @@ const ViewportManager = (() => {
             padding: { top: offsetY + filterPanelHeight + MARGIN, right: offsetX + MARGIN,
                 bottom: offsetY + bottom + MARGIN, left: offsetX + left + MARGIN },
             maxZoom: 14,
-            duration: 800
+            duration: 800 // longer than other moves (Motion.MAP_MS): it zooms, often across the city
         });
     }
 

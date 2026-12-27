@@ -19,6 +19,10 @@ css/
 └── modals.css         # Modals and toast notifications
 ```
 
+## Hover colors
+
+Put every `:hover` rule in `@media (hover: hover)`. A finger leaves the hover color on what it tapped, and on whatever takes its place. `motion.css` answers a press on phones. The exceptions override Flatpickr's own hover colors.
+
 ## 📦 Module Overview
 
 ### [index.css](./index.css)
@@ -64,7 +68,8 @@ What lies over the top of the map.
 - Each filter's own color (`--paper`), which its button and what is chosen in its menu share
 - Logo, search box, date and filter buttons, and the Clear button. A filter that is on is reversed: dark, with its color as text
 - The headline (`#headline`): its words, the number of events (`#list-toggle`), the weather
-- Phones: logo, search and one Filters button in the bar, the headline as its last line
+- Only the filters have a color. The logo and the headline have no ground, and search has the app's own (`--menu-bg`)
+- Phones: one row with the logo, the headline, a search button that grows into the field, and one Filters button
 
 ### [menus.css](./menus.css)
 What drops down from the bar and the headline, all on one quiet surface (`--menu-bg`). Only what is chosen has a color.
@@ -79,15 +84,14 @@ What the sheet holds.
 
 - Parts of the list, their headings and the row of tabs
 - Rows (`.list-row`): time and icon on a block in the color of the format, title, venue
-- Notes, footer, search results sections and messages with buttons in them
+- Notes, footer, search results (tags and places as chips, events as the list's rows) and messages with buttons in them
 
 ### [tags.css](./tags.css)
 Tag button component in all its states.
 
 - Base tag button styles
-- State classes (unselected, selected, required, forbidden)
+- State classes (unselected, selected, required, forbidden); a chosen chip has the color of its filter (`data-kind` sets `--paper`, filter-panel.css)
 - Non-visible result styling
-- Section headings
 - The detail that tells same-named results apart
 
 ### [map.css](./map.css)
@@ -110,22 +114,25 @@ The card a marker opens, in a MapLibre popup on desktop and in the sheet on phon
 
 **Mobile Overrides:**
 - Full width of the sheet
-- Larger touch targets
+- Larger touch targets: pills are as high as their text needs, and a transparent border with `background-clip: padding-box` takes the presses around them. Set `background-color` on them, because `background` resets the clip
 
 ### [sheet.css](./sheet.css)
-Mobile bottom sheet and desktop side panel, and the grip that says how many events the list holds.
+Mobile bottom sheet and desktop side panel, the grip that says how many events the list holds, and the buttons on a card (back, previous, next).
 
 ### [motion.css](./motion.css)
-Press feedback for buttons and rows, and the ring `Motion.ping` spreads from a marker. The rest of the motion is in `js/ui/motion.js`. Both leave out visitors who prefer reduced motion.
+How menus, the calendar and dialogs arrive (`arrive`, in `--arrive`), and what answers a press on any button or row. The rule for what moves is at the top of `js/ui/motion.js`, with the popup and the cards. Both leave out visitors who prefer reduced motion.
+
+### [structured-search.css](./structured-search.css)
+A search from an assistant's link (`js/query/queryGateway.js`): its parts take the filters' place beside the logo, as blocks in the filters' colors.
 
 ### [modals.css](./modals.css)
 Modal dialogs, settings, and notifications.
 
-- Native `<dialog>` surface (`.modal-content`) and backdrop, shared with Favorites
+- Native `<dialog>` surface (`.modal-content`) and backdrop, shared with Favorites; on phones it ends above the keyboard (`--keyboard-inset`)
 - Modal header and close button
 - Settings groups and options
 - Welcome modal content
-- Toast notification system
+- Toast notification system, on the menus' ground: accent for success, `--error-text` for a fault
 
 **Mobile Overrides:**
 - Toast notification sizing

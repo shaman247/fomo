@@ -47,8 +47,8 @@ const Constants = (() => {
         TOAST_DURATION_LONG: 7000,
 
         // Filter panel dimensions (in pixels)
-        FILTER_PANEL_MOBILE_HEIGHT: 90,
-        FILTER_PANEL_DESKTOP_HEIGHT: 44,
+        FILTER_PANEL_MOBILE_HEIGHT: 48,
+        FILTER_PANEL_DESKTOP_HEIGHT: 40,
 
         // Gesture thresholds (in pixels)
         SWIPE_THRESHOLD_PX: 50,

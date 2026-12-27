@@ -305,3 +305,29 @@ test('the logo menu closes on Escape, on a choice and when focus leaves it', () 
     settings.dispatch('focusout', { relatedTarget: elsewhere });
     assert.equal(isOpen(), false);
 });
+
+test('the calendar on a phone leaves out the weeks that are over and those of the next month', () => {
+    const { UI, document } = setup(WEDNESDAY);
+    const spare = (y, m, d, currentMonth, minDate, firstDayOfWeek = 0) => {
+        const day = Object.assign(document.createElement('span'), { dateObj: new Date(y, m, d) });
+        UI.markSpareWeek(day, { l10n: { firstDayOfWeek }, config: { minDate }, currentYear: 2026, currentMonth });
+        return day.classList.contains('is-spare-week');
+    };
+    const today = new Date(2026, 11, 26); // a Saturday
+    assert.deepEqual([19, 20, 25, 26, 27].map(d => spare(2026, 11, d, 11, today)), [true, false, false, false, false]);
+    assert.deepEqual([[2026, 11, 31], [2027, 0, 2], [2027, 0, 3], [2027, 0, 9]].map(d => spare(...d, 11, today)), [false, false, true, true]);
+    assert.equal(spare(2026, 11, 20, 11, today, 1), true, 'where weeks start on Monday, Sunday the 20th ends one');
+});
+
+test('after a click or a tap no focus ring is drawn, and who uses Tab gets it again', () => {
+    const { UI, document } = setup(WEDNESDAY);
+    UI.watchPointer();
+    const isPointer = () => document.documentElement.classList.contains('uses-pointer');
+    assert.equal(isPointer(), false);
+    document.dispatch('pointerdown', {});
+    assert.equal(isPointer(), true);
+    document.dispatch('keydown', { key: 'a' });
+    assert.equal(isPointer(), true, 'typing in the field that was clicked is not moving around');
+    document.dispatch('keydown', { key: 'Tab' });
+    assert.equal(isPointer(), false);
+});

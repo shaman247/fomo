@@ -14,7 +14,7 @@
  */
 
 /* === MapLibre Popup === */
-/* No fade-in. The popup is above the markers but below the filters and controls. */
+/* MapLibre's own fade is off (js/ui/motion.js). The popup is above the markers but below the filters and controls. */
 .maplibregl-popup {
     transition: none !important;
     z-index: var(--z-popup) !important;
@@ -26,7 +26,7 @@
 
 .maplibregl-popup-content {
     box-sizing: border-box;
-    width: 400px;
+    width: 480px;    /* about 65 letters a line; narrower only where the map is */
     padding: 0;
     overflow: hidden;
     border-radius: var(--radius-card);
@@ -55,7 +55,7 @@
     flex-direction: column;
     overflow: hidden;
     color: var(--primary-text);
-    font-size: 15px;
+    font-size: 16px;    /* Nothing to read in here is below 14.5px */
     line-height: 1.3;
     letter-spacing: -.01em;
 }
@@ -69,9 +69,11 @@
     text-decoration: none;
 }
 
-.maplibre-popup-content a:hover {
-    text-decoration: underline;
-    color: var(--accent-text-hover);
+@media (hover: hover) {
+    .maplibre-popup-content a:hover {
+        text-decoration: underline;
+        color: var(--accent-text-hover);
+    }
 }
 
 /* === The Block of Color === */
@@ -195,7 +197,7 @@
 .event-card-dates {
     padding-bottom: 10px;
     color: var(--secondary-text);
-    font-size: 14px;
+    font-size: 15px;
 }
 
 /* Two lines about the dates belong together */
@@ -215,7 +217,8 @@
     line-height: 1.4;
 }
 
-.event-card-text.is-open {
+/* Opened, or no longer than with the button below it */
+.event-card-text:is(.is-open, .is-whole) {
     display: block;
 }
 
@@ -227,7 +230,7 @@
     background: none;
     color: var(--accent-text);
     font: inherit;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 650;
     text-align: start;
     text-decoration: underline;
@@ -236,8 +239,10 @@
     cursor: pointer;
 }
 
-.event-card-link:hover {
-    color: var(--accent-text-hover);
+@media (hover: hover) {
+    .event-card-link:hover {
+        color: var(--accent-text-hover);
+    }
 }
 
 .event-card-text + .event-card-link {
@@ -252,13 +257,13 @@
     box-sizing: border-box;
     max-width: 100%;
     margin: 0;
-    padding: 5px 10px;
+    padding: 5px 8px;
     border: 0;
     border-radius: var(--radius-pill);
     font-family: inherit;
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 600;
-    letter-spacing: -.015em;
+    letter-spacing: -.02em;
     line-height: 1.2;
 }
 
@@ -276,8 +281,7 @@
 .maplibre-popup-content .popup-action {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    min-height: 30px;
+    gap: 5px;
     background: var(--tertiary-bg);
     color: var(--primary-text);
     cursor: pointer;
@@ -297,10 +301,17 @@
     flex-shrink: 0;
 }
 
-.maplibre-popup-content .popup-action:is(:hover, [aria-expanded="true"]) {
+.maplibre-popup-content .popup-action[aria-expanded="true"] {
     background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
     color: var(--primary-text);
     text-decoration: none;
+}
+@media (hover: hover) {
+    .maplibre-popup-content .popup-action:hover {
+        background: color-mix(in srgb, var(--tertiary-bg), var(--primary-text) 14%);
+        color: var(--primary-text);
+        text-decoration: none;
+    }
 }
 
 .maplibre-popup-content a.popup-action-main {
@@ -308,9 +319,11 @@
     color: var(--ink);
 }
 
-.maplibre-popup-content a.popup-action-main:hover {
-    background: color-mix(in oklab, var(--paper), white 24%);
-    color: var(--ink);
+@media (hover: hover) {
+    .maplibre-popup-content a.popup-action-main:hover {
+        background: color-mix(in oklab, var(--paper), white 24%);
+        color: var(--ink);
+    }
 }
 
 /* === Format and Tags === */
@@ -320,19 +333,19 @@
 }
 
 .maplibre-popup-content .tag-button {
-    min-height: 26px;
-    padding: 3px 9px;
+    padding: 3px 7px;
     background: color-mix(in srgb, var(--tertiary-bg) 62%, transparent);
     color: var(--primary-text);
-    font-size: 13px;
 }
 
-.maplibre-popup-content .tag-button.state-unselected:hover {
-    background: var(--tertiary-bg);
+@media (hover: hover) {
+    .maplibre-popup-content .tag-button.state-unselected:hover {
+        background: var(--tertiary-bg);
+    }
 }
 
 .maplibre-popup-content .tag-button:is(.state-selected, .state-required) {
-    background: var(--accent-color);
+    background: var(--paper);
     color: var(--ink);
 }
 
@@ -373,7 +386,7 @@
     min-width: 0;
     margin: 0;
     color: var(--primary-text);
-    font-size: 17px;
+    font-size: 18px;
     font-weight: 700;
     letter-spacing: -.025em;
     line-height: 1.2;
@@ -387,14 +400,15 @@
     background: none;
     color: var(--accent-text);
     font: inherit;
-    font-size: 13.5px;
+    font-size: 15px;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
 }
 
-.event-card-about::after { content: ' ▾'; content: ' ▾' / ''; }
-.event-card-about[aria-expanded="true"]::after { content: ' ▴'; content: ' ▴' / ''; }
+.event-card-about[aria-expanded="true"]::after {
+    transform: rotate(180deg);
+}
 
 /* The venue's address, which opens directions */
 .maplibre-popup-content .popup-directions-link {
@@ -406,11 +420,13 @@
     max-width: 100%;
     padding: 4px 0 0;
     color: var(--secondary-text);
-    font-size: 14px;
+    font-size: 15px;
 }
 
-.maplibre-popup-content .popup-directions-link:hover {
-    color: var(--primary-text);
+@media (hover: hover) {
+    .maplibre-popup-content .popup-directions-link:hover {
+        color: var(--primary-text);
+    }
 }
 
 /* The nearest stops (js/map/transitLines.js): the badges of their lines, the name, how far */
@@ -421,7 +437,7 @@
     gap: 3px 7px;
     margin: 7px 0 0;
     color: var(--secondary-text);
-    font-size: 14.5px;
+    font-size: 15px;
     line-height: 1.25;
 }
 
@@ -480,7 +496,7 @@
 
 .popup-info-panel {
     padding-top: 9px;
-    font-size: 14px;
+    font-size: 15px;
     line-height: 1.4;
 }
 
@@ -501,10 +517,19 @@
 }
 
 /* === What Else Is on There === */
+/* The buttons for more are the list's */
+.event-card-more .list-part-more {
+    margin-left: 0;
+}
+
+.event-card-more .event-row + .list-part-more {
+    margin-top: 6px;
+}
+
 .event-card-more h3 {
     margin: 0 0 5px;
     color: var(--secondary-text);
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 600;
     letter-spacing: -.01em;
 }
@@ -526,8 +551,10 @@
     cursor: pointer;
 }
 
-.event-row:hover {
-    background: var(--tertiary-bg);
+@media (hover: hover) {
+    .event-row:hover {
+        background: var(--tertiary-bg);
+    }
 }
 
 .event-row-icon.event-icon {
@@ -553,14 +580,14 @@
 
 .event-row-text b {
     color: var(--primary-text);
-    font-size: 14.5px;
+    font-size: 16px;
     font-weight: 600;
     letter-spacing: -.02em;
 }
 
 .event-row-text span {
     color: var(--secondary-text);
-    font-size: 13px;
+    font-size: 14.5px;
 }
 
 .maplibre-popup-content :is(.event-card-link, .event-card-about, .event-row, .popup-action):focus-visible {
@@ -645,7 +672,7 @@
 
 .popup-calendar-date {
     padding: 5px 14px;
-    font-size: 0.9em;
+    font-size: 15px;
 }
 
 .maplibre-popup-content a.popup-calendar-option {
@@ -659,9 +686,11 @@
     letter-spacing: -0.02em;
 }
 
-.maplibre-popup-content a.popup-calendar-option:hover {
-    background: var(--menu-tint);
-    text-decoration: none;
+@media (hover: hover) {
+    .maplibre-popup-content a.popup-calendar-option:hover {
+        background: var(--menu-tint);
+        text-decoration: none;
+    }
 }
 
 .popup-calendar-option:focus-visible {
@@ -693,10 +722,34 @@
         width: 44px;
     }
 
-    .maplibre-popup-content .popup-action,
     .maplibre-popup-content a.popup-calendar-option,
     .event-row {
         min-height: 36px;
+    }
+
+    /* The pills are as high as their text needs. An edge that is not painted takes the
+       presses above and below, in place of the gap between the rows. */
+    .maplibre-popup-content :is(.popup-action, .tag-button) {
+        border: solid transparent;
+        border-width: 5px 0;
+        border-radius: 5px / 10px;
+        background-clip: padding-box !important;
+    }
+
+    .maplibre-popup-content .tag-button {
+        border-width: 4px 0;
+        border-radius: 5px / 9px;
+    }
+
+    .popup-actions {
+        margin-top: -5px;
+        padding-bottom: 5px;
+        row-gap: 0;
+    }
+
+    .popup-tags-container {
+        padding-top: 6px;
+        row-gap: 0;
     }
 
     .maplibre-popup-content .popup-directions-link {
@@ -708,11 +761,18 @@
 @media (max-width: 768px) {
     /* The sheet's grip is above it, in the same color */
     .event-card-head {
-        padding-top: 3px;
+        padding-top: 1px;
     }
 
-    .maplibre-popup-content :is(.popup-action, .tag-button) {
-        min-height: 34px;
+    /* Drags the sheet, as the grip does (js/ui/sheet.js) */
+    .sheet-detail :is(.event-card-head, .venue-card-head) {
+        touch-action: none;
+    }
+
+    /* The event's page, calendar and "Share" in one line: a long site name gives way */
+    .popup-actions .popup-action-main {
+        flex: 0 1 auto;
+        min-width: 0;
     }
 
     .event-card-scroll {
