@@ -5,7 +5,7 @@ const { load, fixedDate } = require('./helpers/uiHarness.cjs');
 const NOW = '2026-12-26T19:00:00Z'; // Saturday, 2pm in New York
 const { EventTimes, Utils, FormatColors } = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'], ['core/formatColors.js', 'FormatColors'],
     ['core/schedule.js', 'Schedule'], ['ui/eventTimes.js', 'EventTimes']], { Date: fixedDate(NOW), window: {}, document: {} });
-FormatColors.configure({ Performance: ['Concert', 'Theater Show'], Browsable: ['Exhibition'] });
+FormatColors.configure({ Shows: ['Concert', 'Theater Show'], Exhibits: ['Exhibition'] });
 
 const occ = (day, startTime = '', endTime = '', endDay = day) => ({
     start: Utils.parseDateInZone(day, startTime), end: Utils.parseDateInZone(endDay, endTime || startTime),

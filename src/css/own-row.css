@@ -3,9 +3,10 @@
  * The Row of What Is One's Own (js/ui/ownRow.js)
  * ============================================================================
  *
- * Everything, the saved events and each interest, one press each. On desktop it is in the line with
- * the number of events, whose button it looks like; an open list is narrower, so there it goes
- * below. On phones it is in the bar, below the headline. What does not fit scrolls sideways.
+ * Everything, the saved events and each interest, one press each, and a plus that is always
+ * there. On desktop it is in the line with the number of events, whose button it looks like; an
+ * open list is narrower, so there it goes below, unless it is only the plus. On phones it is in
+ * the bar, below the headline. What does not fit scrolls sideways.
  */
 
 #own-row {
@@ -94,7 +95,7 @@
 }
 
 #own-row > #saved-button[aria-pressed="true"] {
-    background: var(--paper-participatory);
+    background: var(--paper-yellow);
 }
 
 #saved-button[aria-pressed="true"] svg {
@@ -115,7 +116,7 @@
     }
 
     #own-row > #saved-button[aria-pressed="true"]:hover {
-        background: color-mix(in oklab, var(--paper-participatory), white 32%);
+        background: color-mix(in oklab, var(--paper-yellow), white 32%);
     }
 
     #own-row > [data-own="keep"]:hover {
@@ -135,7 +136,7 @@
         flex-shrink: 0;
     }
 
-    :root:has(#sheet:not(.sheet-collapsed)) #own-row {
+    :root:has(#sheet:not(.sheet-collapsed)) #own-row:not(.has-plus-only) {
         flex: 0 0 100%;
         order: 1;
         margin-top: 7px;

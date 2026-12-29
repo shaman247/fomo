@@ -37,7 +37,7 @@ function setup({ answers = [], entries = [], places = [748, 12], canPersist = tr
     return { store, sent, state, panel, status, open, settle, module, changed: (what = 'preferences') => events[`fomo:${what}-changed`](), kept: () => JSON.parse(store.fomoCalendar) };
 }
 
-const KEPT = [{ type: 'event', id: '12', stance: 1 }, { type: 'event', id: '9', stance: -1 }, { type: 'place', id: 'id:3', stance: -1 }, { type: 'tag', id: 'jazz', stance: 1 }];
+const KEPT = [{ type: 'event', id: '12' }, { type: 'event', id: 'x' }, { type: 'place', id: 'id:3' }, { type: 'tag', id: 'jazz' }];
 
 test('nothing is sent before the calendar is turned on', async () => {
     const t = setup({ entries: KEPT });

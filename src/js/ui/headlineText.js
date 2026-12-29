@@ -98,9 +98,8 @@ const HeadlineText = (() => {
     const AFTER = { Seniors: 'for Seniors', 'Young Adults': 'for Young Adults', ASL: 'in ASL', Zoom: 'on Zoom' };
     // Names of one word or more that say what is there only in another form
     const PLURALS = {
-        // Families of formats
-        Performance: 'Performances', Participatory: 'Things to Do', Browsable: 'Things to See', Social: 'Parties',
-        Gathering: 'Talks & Gatherings', Outing: 'Outings', Other: 'Other Events',
+        // The groups of formats are plurals already
+        Other: 'Other Events',
         // Venue types
         'Arts & Culture': 'Arts & Culture Venues', 'Food & Drink': 'Food & Drink Spots', Outdoor: 'Outdoor Spaces',
         Government: 'Government Offices',
@@ -164,7 +163,7 @@ const HeadlineText = (() => {
         return [first, ...more, where].filter(Boolean).join(' ');
     }
 
-    /** The chosen formats in words; a family with all of its formats goes by its own name. */
+    /** The chosen formats in words; a group with all of its formats goes by its own name. */
     function kinds() {
         const chosen = FormatSelector.selection();
         if (!chosen) return '';
@@ -172,9 +171,9 @@ const HeadlineText = (() => {
         if (!/^\d+ /.test(label)) return plural(label);
         let rest = chosen;
         const names = [];
-        for (const [family, formats] of Object.entries(FormatSelector.groups())) {
+        for (const [group, formats] of Object.entries(FormatSelector.groups())) {
             if (formats.length < 2 || !formats.every(format => rest.includes(format))) continue;
-            names.push(family);
+            names.push(group);
             rest = rest.filter(format => !formats.includes(format));
         }
         names.push(...rest.map(FormatSelector.displayName));

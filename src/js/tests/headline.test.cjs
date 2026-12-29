@@ -18,7 +18,7 @@ function setup(now = NOW) {
         UIManager: { getDates: () => chosen.dates.map(day => new Date(`${day}T00:00:00`)), isShowingAllDates: () => chosen.all, activePresets: () => chosen.presets },
         TimeSelector: { selection: () => chosen.times, isEvening: () => chosen.isEvening },
         FormatSelector: { selection: () => chosen.formats, label: () => chosen.formatLabel, displayName: name => name,
-            groups: () => ({ Social: ['Party', 'Dance'], Performance: ['Concert', 'Recital'] }) },
+            groups: () => ({ Parties: ['Party', 'Dance'], Shows: ['Concert', 'Recital'] }) },
         NeighborhoodSelector: { selection: () => chosen.areas, label: () => chosen.areaLabel },
         Interests: { label: () => interests, isPlaceSaid: () => isPlaceSaid, selection: () => interests ? Array(number).fill('id') : null }, TagStateManager: { getTagStates: () => chosen.tags }
     });
@@ -98,14 +98,14 @@ test('what is chosen comes first, and each word knows its filter', () => {
     assert.equal(parts(format)[0].kind, 'format');
     assert.equal(say({ ...format, dates: ['2026-12-30'], presets: [] }), 'Concerts on Wednesday around Metro City');
     assert.equal(say({ ...format, dates: ['2027-11-25'], presets: [] }), 'Concerts on the Harvest around Metro City');
-    assert.equal(say({ formats: ['Party', 'Dance', 'Concert'], formatLabel: '3 Kinds' }), 'Parties & Concerts Today around Metro City', 'a whole family by its name');
+    assert.equal(say({ formats: ['Party', 'Dance', 'Concert'], formatLabel: '3 Kinds' }), 'Parties & Concerts Today around Metro City', 'a whole group by its name');
     assert.equal(say({ formats: ['Party', 'Concert', 'Talk', 'Walk'], formatLabel: '4 Kinds' }), 'Some Events Today around Metro City');
 });
 
 test('names are made plural where they can be', () => {
     const { plural } = setup().HeadlineText;
     const words = { 'House of Worship': 'Houses of Worship', 'Public Library': 'Public Libraries', Church: 'Churches', 'Bar & Club': 'Bars & Clubs', Volunteer: 'Volunteering',
-        Sports: 'Sports', Screening: 'Screenings', Building: 'Buildings', Fitness: 'Fitness', Gallery: 'Galleries', Class: 'Classes', 'Worship Service': 'Worship Service', DJ: 'DJs' };
+        Sports: 'Sports', Classes: 'Classes', Activities: 'Activities', Parties: 'Parties', Exhibits: 'Exhibits', Tour: 'Tours', Screening: 'Screenings', Building: 'Buildings', Fitness: 'Fitness', Gallery: 'Galleries', Class: 'Classes', 'Worship Service': 'Worship Service', DJ: 'DJs' };
     assert.deepEqual(Object.fromEntries(Object.keys(words).map(name => [name, plural(name)])), words);
 });
 

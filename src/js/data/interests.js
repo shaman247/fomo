@@ -100,7 +100,7 @@ const Interests = (() => {
             .filter(interest => interest.id && !interest.id.startsWith(GUEST) && !isEmpty(interest) && !ids.has(interest.id) && ids.add(interest.id)).slice(0, MOST.interests + 1);
         last = stored?.start === ALL ? ALL : (Array.isArray(stored?.start) ? stored.start : []).filter(id => ids.has(id));
         // Tags and words that were liked before there were interests
-        const liked = stored ? [] : DiscoveryRanking.entries().filter(({ type, stance }) => stance === 1 && (type === 'tag' || type === 'term'));
+        const liked = stored ? [] : DiscoveryRanking.entries().filter(({ type }) => type === 'tag' || type === 'term');
         if (liked.length) {
             own = [clean({ id: likesFrom = newId(), name: 'What I like', tags: liked.map(({ type, label }) => [type === 'term' ? WORD + label : label, 'selected']) })];
             save();
@@ -114,7 +114,7 @@ const Interests = (() => {
      * loaded, and DiscoveryRanking has given it one.
      */
     function takeStars() {
-        const starred = DiscoveryRanking.entries().filter(({ type, id, stance }) => type === 'place' && stance === 1 && /^id:\d+$/.test(id));
+        const starred = DiscoveryRanking.entries().filter(({ type, id }) => type === 'place' && /^id:\d+$/.test(id));
         if (!starred.length) return false;
         const places = [...(get(PLACES)?.places || []), ...starred.map(({ id, label }) => [Number(id.slice('id:'.length)), DiscoveryRanking.splitLabel(label)[0]])];
         own = [clean({ ...get(PLACES), id: PLACES, places }), ...own.filter(({ id }) => id !== PLACES)];
@@ -208,8 +208,6 @@ const Interests = (() => {
         const mine = get(PLACES), places = mine?.places || [];
         if (isFollowed(id)) return true;
         if (places.length >= MOST.places) return false;
-        // Not to come last any more
-        if (DiscoveryRanking.stance('place', `id:${id}`) === -1) DiscoveryRanking.remove('place', `id:${id}`);
         if (mine) update(PLACES, { places: [...places, [id, name]] });
         else {
             const wasAll = isAll();

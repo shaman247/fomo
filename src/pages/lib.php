@@ -78,6 +78,12 @@ function full_address(array $venue): string
 /** An address without the country, and a tag without what tells it from its namesakes ("Storytelling / Theater"), as in the app. */
 function short_address(string $address): string { return preg_replace('~, (?:USA|United States)$~D', '', $address) ?? $address; }
 function tag_name(string $tag): string { return explode(' / ', $tag, 2)[0]; }
+/** The picture in a row of a list, on the paper of its format. A venue's events have none in exports from before 2026-12-29. */
+function row_icon(array $event): string
+{
+    $paper = isset($event['category']) ? city('colors')[$event['category']][0] : 'var(--tertiary-bg)';
+    return '<img src="/images/event-icons/' . h($event['icon']) . '" alt="" width="46" height="46" loading="lazy" style="--paper: ' . $paper . '">';
+}
 
 /** Whether there is no place to go to: the venue is then only who holds it. Hybrid and unclear events are not. */
 function is_online_only(array $event): bool { return !empty($event['onlineOnly']); }

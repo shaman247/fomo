@@ -114,7 +114,7 @@ function harness({ reducedMotion = true } = {}) {
                 [...new Set([...pinned, ...candidates.map(c => c.key).filter(key => promotable(key))])].slice(0, limit)) }
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../core/formatColors.js'), 'utf8'), context);
-    vm.runInContext("FormatColors.configure({Performance:['Concert'], Participatory:['Workshop']}); this.FormatColors = FormatColors", context);
+    vm.runInContext("FormatColors.configure({Shows:['Concert'], Classes:['Workshop']}); this.FormatColors = FormatColors", context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../map/mapManager.js'), 'utf8'), context);
     const manager = vm.runInContext('MapManager', context); manager.init(map);
     const key = '40.7,-74', locations = { [key]: { name: 'Venue', emoji: '🏛️' } };
@@ -408,9 +408,9 @@ test('the ranked event decides the color of the dot, and artwork is shared betwe
     const h = harness();
     const lesson = { id: 1, name: 'Music lesson', icon_id: 'music', event_type: 'Workshop', tags: ['Concert'] };
     h.render([lesson, { id: 2, name: 'Concert', icon_id: 'music', event_type: 'Concert', score: 10 }]);
-    assert.equal(h.data().features[0].properties.formatCategory, 'Performance');
+    assert.equal(h.data().features[0].properties.formatCategory, 'Shows');
     h.render([lesson]);
-    assert.equal(h.data().features[0].properties.formatCategory, 'Participatory');
+    assert.equal(h.data().features[0].properties.formatCategory, 'Classes');
     assert.equal(h.data().features[0].properties.iconImageId, 'icon-music-1');
     assert.equal(h.requests.length, 1);
     const dotPaint = JSON.stringify(h.layers.get('marker-dots').paint['circle-color']);

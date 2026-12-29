@@ -29,12 +29,12 @@
 .selector-panel label {
     box-sizing: border-box;
     width: 100%;
-    padding: 7px 12px;
+    padding: 5px 12px;
     border: 0;
     background: none;
     color: var(--primary-text);
     font-family: inherit;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 580;
     letter-spacing: -.02em;
     line-height: 1.2;
@@ -78,23 +78,15 @@
 
 #logo-menu :is(a, button) {
     display: block;
-    padding-block: 9px;
+    padding-block: 7px;
 }
 
-/* When the events were last updated; stands out once that is a while ago */
-#data-updated {
+/* Between what is on the map and the app */
+#logo-menu hr {
+    height: 1px;
     margin: 0;
-    padding: 8px 12px 9px;
-    border-top: 1px solid var(--menu-tint);
-    color: var(--secondary-text);
-    font-size: 14px;
-    letter-spacing: -.02em;
-    line-height: 1.2;
-}
-
-#data-updated.stale {
-    color: var(--accent-text);
-    font-weight: 500;
+    border: 0;
+    background: var(--menu-tint);
 }
 
 /* === Selectors === */
@@ -117,7 +109,7 @@
 .selector-panel label {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
     overflow-wrap: anywhere;
 }
@@ -226,6 +218,20 @@
     transform: none;
 }
 
+/* The color of a family of formats: its dots on the map, its blocks in the list */
+.format-dot {
+    flex-shrink: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--dot);
+}
+
+/* On the pink of a chosen row */
+.selector-panel label:has(input:checked) .format-dot {
+    box-shadow: 0 0 0 2px var(--ink-block);
+}
+
 /* Beside a name: hours, "Required", "Excluded" */
 .tag-selector-state {
     margin-left: auto;
@@ -253,13 +259,13 @@
     box-sizing: border-box;
     width: 100%;
     margin: 0;
-    padding: 10px 12px;
+    padding: 8px 12px;
     border: 0;
     border-radius: 0;
     background: var(--menu-field);
     color: var(--primary-text);
     font-family: inherit;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 560;
     letter-spacing: -.02em;
 }
@@ -335,13 +341,13 @@
 
 .flatpickr-preset-btn {
     flex: 1 1 auto;
-    padding: 7px 8px;
+    padding: 6px 8px;
     border: 0;
     border-radius: var(--radius-btn);
     background: var(--menu-tint);
     color: var(--primary-text);
     font-family: inherit;
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
     letter-spacing: -.02em;
     white-space: nowrap;
@@ -424,7 +430,9 @@
 
 .flatpickr-calendar span.flatpickr-weekday {
     color: var(--secondary-text);
+    font-size: 13.5px;
     font-weight: 560;
+    letter-spacing: -.02em;
 }
 
 /* Seven times 36px */
@@ -448,6 +456,17 @@
 .flatpickr-calendar span.flatpickr-day:is(.flatpickr-disabled, .prevMonthDay, .nextMonthDay):not(.selected, .startRange, .endRange, .inRange) {
     font-weight: 450;
     opacity: .45;
+}
+
+/* A day of the next month can be picked too */
+.flatpickr-calendar span.flatpickr-day.nextMonthDay:not(.flatpickr-disabled, .selected, .startRange, .endRange, .inRange) {
+    font-weight: 560;
+    opacity: .75;
+}
+
+/* A week that is over has nothing to pick (UIManager.markSpareWeek) */
+.flatpickr-calendar .is-past-week {
+    display: none;
 }
 
 .flatpickr-calendar span.flatpickr-day.today {
@@ -501,7 +520,7 @@
     }
 
     #logo-menu :is(a, button) {
-        padding-block: 13px;
+        padding-block: 11px;
     }
 
     #filter-list {
@@ -537,10 +556,11 @@
         overflow: hidden;
     }
 
-    /* Room for some of its menu, also when the others leave little */
+    /* Room for some of its menu, also when the others leave little: to the middle of its fifth
+       row (cutThroughRow in filterList.js does the same for more room) */
     .filter-list-item.is-open {
         flex: 0 1 auto;
-        min-height: 236px;
+        min-height: 204px;
     }
 
     /* A calendar that is cut off hides days without saying so. The list scrolls instead. */
@@ -624,6 +644,12 @@
         display: none;
     }
 
+    /* Its first row can be chosen, and has the same color then */
+    .filter-list-row[aria-expanded="true"] {
+        margin-bottom: 3px;
+        border-radius: 6px 6px 0 0;
+    }
+
     /* In view also when the list is longer than the screen. The shadows are the list's own
        color around it, for what scrolls behind. */
     .filter-list-foot {
@@ -633,13 +659,14 @@
         display: flex;
         flex: none;
         gap: 4px;
+        margin-top: 5px;    /* the way out is not one of the filters */
         background: var(--secondary-bg);
-        box-shadow: 0 6px 0 var(--secondary-bg), 0 -4px 0 var(--secondary-bg);
+        box-shadow: 0 6px 0 var(--secondary-bg), 0 -9px 0 var(--secondary-bg);
     }
 
     .filter-list-foot button {
         flex: 1;
-        min-height: 42px;
+        min-height: 44px;
         border: 0;
         border-radius: 6px;
         background: var(--tertiary-bg);
@@ -704,7 +731,7 @@
     }
 
     .is-docked .flatpickr-preset-btn {
-        padding-block: 11px;
+        padding-block: 10px;
     }
 
     /* Three, then two, also when the chosen one is bolder and so wider */
@@ -720,7 +747,7 @@
 
     /* No higher, or the hours below the parts of the day are out of view on most phones */
     .selector-panel label {
-        padding-block: 10px;
+        padding-block: 8px;
     }
 }
 

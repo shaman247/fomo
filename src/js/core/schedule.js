@@ -19,8 +19,10 @@ const Schedule = (() => {
     const NTH = ['1st', '2nd', '3rd', '4th', '5th'];
 
     const weekdayOf = day => (day + 4) % 7; // day index 0 was a Thursday
-    const isShow = event => FormatColors.categoryFor(event) === 'Performance';
-    const isDropIn = event => FormatColors.categoryFor(event) === 'Browsable' || event.event_type === 'Self-Paced Challenge';
+    // By what people do there, not by the groups of the filter: a reading has a start to be there for, too
+    const isOf = (event, categories, types) => categories.includes(FormatColors.categoryFor(event)) || types.includes(event.event_type);
+    const isShow = event => isOf(event, ['Shows', 'Sports'], ['Reading', 'Storytime']);
+    const isDropIn = event => isOf(event, ['Exhibits', 'Markets'], ['Self-Paced Challenge']);
     const onScreen = event => (event.matching_occurrences?.length ? event.matching_occurrences : event.occurrences) || [];
 
     /** The days (day indexes) of an event's single dates, in order, each once. */
@@ -72,6 +74,17 @@ const Schedule = (() => {
         const last = all.reduce((a, b) => Utils.effectiveEndMs(b) > Utils.effectiveEndMs(a) ? b : a);
         const start = all.reduce((a, b) => b.start < a.start ? b : a).start;
         return { start, end: new Date(Utils.effectiveEndMs(last)), originalStartTime: '', originalEndTime: '', precision: last.precision };
+    }
+
+    /**
+     * The last day (day index) of what is on for days, or of a show's season without listed times.
+     * Infinity when no end is published, null for what is at a time.
+     */
+    function lastDay(event, now = new Date()) {
+        const shown = onScreen(event);
+        const run = runOf(event, now) || (shown.length && shown.every(Utils.isRun) ? shown.reduce((a, b) => b.end > a.end ? b : a) : null);
+        if (!run) return null;
+        return run.precision?.end === 'open' ? Infinity : Utils.dayIndexInZone(new Date(Utils.effectiveEndMs(run)));
     }
 
     /** "5pm–10pm": the hours of what is on for days, on the next of the days on screen; '' when not listed. */
@@ -145,5 +158,5 @@ const Schedule = (() => {
         return last.precision?.end === 'open' ? '' : `Through ${Utils.formatDateShort(new Date(Utils.effectiveEndMs(last)))}`;
     }
 
-    return { isOpenDaily, isOpen, isMultiDay, next, runOf, hours, howOften, note };
+    return { isOpenDaily, isOpen, isMultiDay, next, runOf, lastDay, hours, howOften, note };
 })();

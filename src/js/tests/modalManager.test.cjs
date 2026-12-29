@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createUiDocument, load } = require('./helpers/uiHarness.cjs');
 
-function setup({ visited = 'true' } = {}) {
+function setup({ visited = 'true', hasTransit = true } = {}) {
     const document = createUiDocument();
     const timers = [], stored = {};
     const dialog = id => {
@@ -17,13 +17,21 @@ function setup({ visited = 'true' } = {}) {
     };
     const settings = dialog('settings-modal'), welcome = dialog('welcome-modal');
     for (const id of ['settings-close-btn', 'theme-options']) settings.append(Object.assign(document.createElement('div'), { id }));
+    const group = Object.assign(document.createElement('div'), { className: 'setting-group' }), options = Object.assign(document.createElement('div'), { id: 'transit-options' });
+    const radios = ['on', 'off'].map(value => Object.assign(document.createElement('input'), { name: 'transit', value }));
+    options.append(...radios);
+    group.append(options);
+    settings.append(group);
+    document.querySelectorAll = selector => selector.includes('transit') ? radios : [];
+    const transit = { isOn: true };
     const ctx = load([['ui/modalManager.js', 'ModalManager']], {
+        TransitLines: { isAvailable: () => hasTransit, isShown: () => transit.isOn, setShown: on => { transit.isOn = on; } },
         document, setTimeout: fn => timers.push(fn),
         Utils: { getCurrentTheme: () => 'dark', SafeStorage: { getItem: () => visited, setItem: (key, value) => { stored[key] = value; } } }
     });
     ctx.ModalManager.initSettingsModal({});
     ctx.ModalManager.initWelcomeModal();
-    return { M: ctx.ModalManager, document, settings, welcome, timers, stored };
+    return { M: ctx.ModalManager, document, settings, welcome, timers, stored, transit, options, chosen: () => radios.find(({ checked }) => checked).value };
 }
 
 test('every dialog in the page is a native one', () => {
@@ -47,6 +55,17 @@ test('settings closes on a click outside it, not on one inside it', () => {
     M.openSettingsModal();
     settings.children[0].click();
     assert.equal(settings.open, false);
+});
+
+test('the transit lines are set here, where there are any', () => {
+    const { M, transit, options, chosen } = setup();
+    assert.equal(chosen(), 'on');
+    transit.isOn = false;
+    M.openSettingsModal();
+    assert.equal(chosen(), 'off');
+    options.dispatch('change', { target: { value: 'on' } });
+    assert.equal(transit.isOn, true);
+    assert.equal(setup({ hasTransit: false }).settings.querySelector('.setting-group'), null);
 });
 
 test('welcome opens on the first visit only and closes on any click', () => {

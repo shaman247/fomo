@@ -8,7 +8,7 @@ function selector() {
     const ctx = vm.createContext({ console, Set, Map });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/formatSelector.js'), 'utf8') + '\nthis.selector = FormatSelector;', ctx);
     const s = ctx.selector;
-    s.configure({ Performance: ['Concert', 'Sports'], Participatory: ['Game', 'Fitness'], Outing: ['Tour','Outing'] });
+    s.configure({ Shows: ['Concert', 'Sports'], Activities: ['Game', 'Fitness'], Tours: ['Tour','Outing'] });
     return s;
 }
 test('no selection leaves every box clear and matches all events', () => {
@@ -21,7 +21,7 @@ test('no selection leaves every box clear and matches all events', () => {
     s.setSelection([]);
     assert.equal(s.label(),'All Events');
     assert.equal(s.selection(),null);
-    assert.equal(s.groupState('Performance').checked,false);
+    assert.equal(s.groupState('Shows').checked,false);
     assert.equal(events.filter(s.matches).length,4);
     s.setSelection(['Other']);
     assert.deepEqual(events.filter(s.matches),[events[3]]);
@@ -31,63 +31,63 @@ test('no selection leaves every box clear and matches all events', () => {
 test('taxonomy refresh preserves exclusions; all automatically includes new types', () => {
     const s = selector();
     s.setSelection(['Concert']);
-    s.configure({Performance:['Concert','Sports','Reading']});
+    s.configure({Shows:['Concert','Sports','Reading']});
     assert.equal(s.matches({event_type:'Reading'}),false);
     s.setSelection(null);
-    s.configure({Performance:['Concert','Reading','Screening']});
+    s.configure({Shows:['Concert','Reading','Screening']});
     assert.equal(s.matches({event_type:'Screening'}),true);
     s.setSelection(['Gone']);
     assert.equal(s.selection(),null);
     s.setSelection(['Screening']);
-    s.configure({Performance:['Concert']});
+    s.configure({Shows:['Concert']});
     assert.equal(s.selection(),null);
     assert.equal(s.matches({event_type:'Concert'}),true);
 });
 test('choosing a category from all events shows only that category', () => {
     const s = selector();
-    s.setGroupSelection('Performance', true);
+    s.setGroupSelection('Shows', true);
     assert.equal(s.matches({event_type:'Concert'}),true);
     assert.equal(s.matches({event_type:'Sports'}),true);
     assert.equal(s.matches({event_type:'Game'}),false);
     assert.equal(s.matches({event_type:null}),false);
-    assert.equal(s.groupState('Performance').checked,true);
-    assert.equal(s.label(),'Performance');
-    s.setGroupSelection('Outing', true);
+    assert.equal(s.groupState('Shows').checked,true);
+    assert.equal(s.label(),'Shows');
+    s.setGroupSelection('Tours', true);
     assert.equal(s.label(),'4 Formats');
-    for (const category of ['Participatory', 'Other']) s.setGroupSelection(category, true);
+    for (const category of ['Activities', 'Other']) s.setGroupSelection(category, true);
     assert.equal(s.selection(),null,'every format is all events');
 });
 test('category selection changes every child and preserves other categories', () => {
     const s = selector();
     s.setSelection(['Concert']);
-    s.setGroupSelection('Performance', true);
+    s.setGroupSelection('Shows', true);
     assert.deepEqual([...s.selection()],['Concert','Sports']);
-    assert.equal(s.groupState('Participatory').checked,false);
-    s.setGroupSelection('Performance', false);
+    assert.equal(s.groupState('Activities').checked,false);
+    s.setGroupSelection('Shows', false);
     assert.equal(s.selection(),null);
-    assert.equal(s.groupState('Participatory').checked,false);
+    assert.equal(s.groupState('Activities').checked,false);
     assert.equal(s.matches({event_type:'Game'}),true);
-    s.setGroupSelection('Participatory',true);
+    s.setGroupSelection('Activities',true);
     assert.deepEqual([...s.selection()],['Game','Fitness']);
     assert.equal(s.matches({event_type:'Concert'}),false);
 });
 test('partially selected categories show a mixed state and can select all children', () => {
     const s = selector();
     s.setSelection(['Concert','Game']);
-    assert.equal(s.groupState('Performance').checked,false);
-    assert.equal(s.groupState('Performance').indeterminate,true);
-    s.setGroupSelection('Performance', true);
-    assert.equal(s.groupState('Performance').checked,true);
-    assert.equal(s.groupState('Performance').indeterminate,false);
+    assert.equal(s.groupState('Shows').checked,false);
+    assert.equal(s.groupState('Shows').indeterminate,true);
+    s.setGroupSelection('Shows', true);
+    assert.equal(s.groupState('Shows').checked,true);
+    assert.equal(s.groupState('Shows').indeterminate,false);
     assert.deepEqual([...s.selection()],['Concert','Sports','Game']);
-    s.configure({Performance:['Concert','Sports','Reading'],Participatory:['Game','Fitness']});
-    assert.equal(s.groupState('Performance').indeterminate,true);
-    s.setGroupSelection('Performance', false);
+    s.configure({Shows:['Concert','Sports','Reading'],Activities:['Game','Fitness']});
+    assert.equal(s.groupState('Shows').indeterminate,true);
+    s.setGroupSelection('Shows', false);
     assert.deepEqual([...s.selection()],['Game']);
 });
 test('a clearer label is shown while selections, links and matching keep the stored format', () => {
     const s = selector();
-    const formats = { Participatory: ['Open Practice', 'Drop-In Service'], Gathering: ['Service'] };
+    const formats = { Activities: ['Open Practice', 'Drop-In Service'], Meetings: ['Service', 'Ceremony'] };
     s.configure(formats, { 'Open Practice': 'Drop-In Activity', Service: 'Worship Service', 'Drop-In Service': 'Walk-In Help' });
     s.toggleSole('Service');
     assert.equal(s.label(), 'Worship Service');
@@ -101,9 +101,29 @@ test('a clearer label is shown while selections, links and matching keep the sto
     assert.equal(s.displayName('Open Practice'), 'Open Practice');
     assert.deepEqual([...s.selection()], ['Service']);
 });
+test('a group with one format goes by the name of the group, on its row and on the button', () => {
+    const s = selector();
+    s.configure({ Shows: ['Concert', 'Screening'], Tours: ['Tour'], Sports: ['Sports'] });
+    s.setSelection(['Tour']);
+    assert.equal(s.label(), 'Tours');
+    assert.equal(s.displayName('Tour'), 'Tour', 'one event is a tour');
+    assert.equal(s.groupState('Tours').checked, true);
+    s.setSelection(['Concert']);
+    assert.equal(s.label(), 'Concert');
+});
+test('new exports have the groups under a name of their own, beside the ones for older apps', () => {
+    const ctx = vm.createContext({ console, Set, Map });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../data/dataManager.js'), 'utf8') + '\nthis.DM=DataManager;', ctx);
+    const former = { Performance: ['Concert'] }, groups = { Shows: ['Concert'] };
+    const now = ctx.DM.buildTagHierarchyMaps({ formats: former, format_groups: groups }), before = ctx.DM.buildTagHierarchyMaps({ formats: former });
+    assert.deepEqual([now.formats, now.formerFormats], [groups, former]);
+    assert.deepEqual([before.formats, before.formerFormats], [former, former]);
+});
 test('legacy category links expand into format leaves without conflating Game and Games', () => {
     const s = selector();
-    assert.deepEqual([...s.fromLegacyTags(['Outings'])],['Tour','Outing']);
+    const former = { Outing: ['Tour', 'Outing'], Social: ['Gone'] };
+    assert.deepEqual([...s.fromLegacyTags(['Outings'], former)],['Tour','Outing']);
+    assert.deepEqual([...s.fromLegacyTags(['Outings'])],[],'its present groups are no tags');
     assert.deepEqual([...s.fromLegacyTags(['Game'])],['Game']);
     assert.deepEqual([...s.fromLegacyTags(['Games'])],[]);
     assert.equal(s.fromLegacyTags(['Format']),null);
@@ -167,9 +187,9 @@ test('format counts include Other, hide empty categories, and count events only 
     s.updateCounts([{id:1,event_type:'Concert'},{id:1,event_type:'Concert'},
         {id:2,event_type:'Sports'},{id:3,event_type:null},{id:4,event_type:'Unknown'}]);
     assert.equal(s.count('Concert'),1);
-    assert.equal(s.categoryCount('Performance'),2);
+    assert.equal(s.categoryCount('Shows'),2);
     assert.equal(s.count('Other'),2);
-    assert.equal(s.categoryCount('Outing'),0);
+    assert.equal(s.categoryCount('Tours'),0);
     assert.deepEqual([...s.visibleTypes()],['Concert','Sports','Other']);
     s.setSelection(['Game']);
     s.updateCounts([]);

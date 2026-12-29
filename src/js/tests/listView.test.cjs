@@ -73,13 +73,13 @@ const at = i => `40,${-74 + i / 100}`;
 
 test('a row says when and where, on screen and to a screen reader', () => {
     const { app, event, occ, render, cards } = setup();
-    app.events = [event(1, { event_type: 'Social' })];
+    app.events = [event(1, { event_type: 'Parties' })];
     assert.equal(render('a'), 1);
     const card = cards()[0];
     assert.equal(card.querySelector('.list-row-time').textContent, '7pm');
     assert.equal(card.querySelector('.list-row-name').textContent, 'Event 1');
     assert.equal(card.querySelector('.list-row-where').textContent, 'Main Hall');
-    assert.equal(card.style['--paper'], 'Social paper', 'the color of its format');
+    assert.equal(card.style['--paper'], 'Parties paper', 'the color of its format');
     assert.equal(card.getAttribute('aria-label'), 'Open Event 1, Dec 23, 7pm, Main Hall');
     assert.equal(card.parentNode.getAttribute('role'), 'listitem');
     // The neighborhood, unless the venue's name says it already
@@ -106,8 +106,8 @@ test('the time column says what matters now', () => {
         if (!card) return null;
         return [card.dataset.timing, ...card.querySelector('.list-row-time').children.map(el => el.textContent)];
     };
-    assert.deepEqual(column(occ('2026-12-23', '10am', '6pm')), ['now', 'Now', 'to 6pm']);
-    assert.deepEqual(column(occ('2026-12-23', '11am')), ['now', 'Now'], 'no end listed: assumed to be on for a while');
+    assert.deepEqual(column(occ('2026-12-23', '10am', '6pm')), ['on', '6pm', 'until'], 'the heading says Now');
+    assert.deepEqual(column(occ('2026-12-23', '11am')), ['on', '11am', 'since'], 'no end listed: assumed to be on for a while');
     assert.deepEqual(column(occ('2026-12-23', '12:25pm')), ['soon', '25min', '12:25pm']);
     assert.deepEqual(column(occ('2026-12-23', '1pm')), ['later', '1pm']);
     assert.deepEqual(column(occ('2026-12-23', '7:30pm', '10pm')), ['later', '7:30pm', 'to 10']);
@@ -343,6 +343,55 @@ test('a part shows its best six, and a button adds the rest', () => {
     assert.equal(cards().length, 9, 'no button for just one or two');
 });
 
+test('a cinema with many screenings has one row while other venues have something, and all of them once opened', () => {
+    const { app, container, event, occ, render, outline, ids } = setup();
+    // The screenings are the best and the soonest
+    const screenings = Array.from({ length: 8 }, (_, i) => event(i + 1, { score: 9 - i, occurrences: [occ('2026-12-24', `${i + 1}pm`)] }));
+    const others = [11, 12, 13, 14, 15].map(i => event(i, { locationKey: at(i), occurrences: [occ('2026-12-24', '9pm')] }));
+    const later = event(20, { occurrences: [occ('2026-12-26', '7pm')] }); // a list of one part shows everything
+    app.events = [...screenings, ...others, later];
+    render('a');
+    assert.deepEqual(ids(), [1, 11, 12, 13, 14, 15, 20]);
+    assert.equal(outline().includes('+ Show 7 more'), true);
+    container.querySelector('.list-part-more').click();
+    assert.deepEqual(ids(), [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 15, 20], 'by the clock');
+    app.events = [...screenings, ...others.slice(0, 2), later];
+    render('b');
+    assert.deepEqual(ids(), [1, 2, 3, 4, 11, 12, 20], 'no row stays empty for want of venues');
+    // What is on now is in the order of the ranking
+    app.events = [...[...screenings, ...others].map(e => ({ ...e, occurrences: [occ('2026-12-23', '11am', '2pm')] })), later];
+    render('c');
+    assert.deepEqual(ids(), [1, 11, 12, 13, 14, 15, 20]);
+});
+
+test('under chosen hours, what starts in them stays ahead of other venues that opened before', () => {
+    const { app, event, occ, render, ids } = setup();
+    const run = (id, extra) => event(id, { occurrences: [occ('2026-12-01', '10am', '9pm', '2027-01-15')], ...extra });
+    app.events = [run(1), run(2), ...[11, 12, 13, 14, 15, 16, 17].map(i => run(i, { locationKey: at(i), hoursPlace: 1, score: -10 })), event(20)];
+    render('a');
+    assert.deepEqual(ids(), [20, 1, 2, 11, 12, 13, 14]);
+});
+
+test('of what is on for days, the ones that end sooner come first', () => {
+    const { app, event, occ, render, ids } = setup();
+    const run = (id, first, last, extra) => event(id, { locationKey: at(id), occurrences: [occ(first, '', '', last)], ...extra });
+    const open = run(1, '2026-12-01', '2026-12-24');
+    open.occurrences[0].precision = { end: 'open' };
+    // The nearest end last, and the one that ends first has been on for longest
+    app.events = [open, run(2, '2026-12-20', '2027-03-01'), run(3, '2026-12-20', '2027-01-15'), run(4, '2025-01-01', '2026-12-26'), run(5, '2026-12-28', '2027-01-02')];
+    render('a');
+    assert.deepEqual(ids(), [4, 5, 3, 2, 1], 'one without a published end last');
+    // More than fit: a better one stays, and of equals the ones that end sooner
+    app.events = [...app.events, run(6, '2026-12-01', '2027-06-01', { score: 1 }), run(7, '2026-12-01', '2027-01-20'), run(8, '2026-12-01', '2027-01-21'), run(9, '2026-12-01', '2027-01-22')];
+    app.events.push(event(20)); // another part, so that this one shows six
+    render('b');
+    assert.deepEqual(ids(), [20, 4, 5, 3, 7, 8, 6]);
+    // On the same last day, the nearest
+    app.events = [run(12, '2026-12-01', '2027-01-15'), run(11, '2026-12-22', '2027-01-15'), run(10, '2026-12-10', '2027-01-15')];
+    render('c');
+    assert.deepEqual(ids(), [10, 11, 12]);
+});
+
 test('days have headings with their date, and what is on for days comes after them', () => {
     const { L, app, container, event, occ, render, outline, tabs, ids } = setup();
     const run = id => event(id, { occurrences: [occ('2026-12-01', '', '', '2027-01-15')], score: 5 });
@@ -396,8 +445,8 @@ test('a tab goes to its part and stays marked where the list cannot scroll that 
 test('a market listed day by day is with the runs, and a show without times is not', () => {
     const { app, event, occ, render, cards, outline } = setup();
     const days = ['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'];
-    const market = event(1, { event_type: 'Browsable', occurrences: days.map(day => occ(day, '10am', '6pm')) });
-    const show = event(2, { event_type: 'Performance', occurrences: [occ('2026-12-01', '', '', '2027-01-15')] });
+    const market = event(1, { event_type: 'Exhibits', occurrences: days.map(day => occ(day, '10am', '6pm')) });
+    const show = event(2, { event_type: 'Shows', occurrences: [occ('2026-12-01', '', '', '2027-01-15')] });
     app.events = [{ ...market, matching_occurrences: [market.occurrences[0]] }, show];
     render('a');
     const row = card => card.querySelector('.list-row-time').children.map(el => el.textContent).concat(card.querySelector('.list-row-note').textContent);

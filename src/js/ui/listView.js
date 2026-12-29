@@ -14,12 +14,14 @@
  * Only events within the current map window are shown (the caller supplies
  * `currentlyVisibleMatchingEvents`, re-filtered on every pan), minus — on
  * desktop — events whose markers sit under the open left-docked sheet itself
- * (in the viewport but not visible). They are ranked so that one-off events come before
- * long-running/recurring ones and every location's first event appears before
- * any location's second (round-robin across locations); remaining ties favor
- * events on earlier days of the active date range (start bucketed to the local
- * calendar day), then distance to the map center, then exact start time.
- * The ranking says which events a part shows, the clock in which order.
+ * (in the viewport but not visible). They are ranked by score; among equals, one-off
+ * events come before long-running/recurring ones and what ends sooner before what is on
+ * for longer; remaining ties favor events on earlier days of the active date range (start
+ * bucketed to the local calendar day), then distance to the map center, then exact start time.
+ * In each part every venue's first event comes before any venue's second, whatever their
+ * scores (`mixVenues`), so a cinema with a dozen screenings has one row until there is room.
+ * The ranking says which events a part shows, the clock in which order: by their start, and
+ * what is on for days by its last day.
  * Duplicate titles collapse to their highest-ranked instance.
  *
  * The order holds still while the list is open. Scores and distances are fixed
@@ -177,9 +179,8 @@ const ListView = (() => {
 
     /**
      * Epoch ms of the event's soonest occurrence within the active date filter
-     * (falling back to its first occurrence overall). Orders a location's own
-     * events exactly; across locations within a round the sort compares its
-     * calendar-day bucket so distance can break same-day ties.
+     * (falling back to its first occurrence overall). The sort compares its
+     * calendar-day bucket first so distance can break same-day ties.
      */
     function nextStartForEvent(event) {
         const matching = event.matching_occurrences;
@@ -272,10 +273,11 @@ const ListView = (() => {
      * The time column of a row.
      * @param {number|null} [knownDay] the day (index) that the heading or the dates
      *   chosen name already, so the row need not
+     * @param {boolean} [isUnderNow] the heading says "Now", so the row says until or since when
      * @returns {{state: string, main: string, unit: string, note: string}} state is
-     *   now, soon, later, over, run (on for days) or untimed (no time listed)
+     *   now, on (now, under that heading), soon, later, over, run (on for days) or untimed (no time listed)
      */
-    function timeColumn(event, now = new Date(), knownDay = null) {
+    function timeColumn(event, now = new Date(), knownDay = null, isUnderNow = false) {
         const column = (state, main, note = '', unit = '') => ({ state, main, unit, note });
         const run = Schedule.runOf(event, now), occurrence = run || Schedule.next(event, now);
         if (!occurrence) return column('untimed', '');
@@ -305,6 +307,7 @@ const ListView = (() => {
         const end = Utils.listedEnd(occurrence), last = end && clockParts(end);
         const until = last ? `to ${last[0]}${last[1] === unit && start > now ? '' : last[1]}` : ''; // 12:20pm to 12:50
         const minutes = Math.ceil((start - now) / 60000);
+        if (minutes <= 0 && isUnderNow) return last ? column('on', last[0], 'until', last[1]) : column('on', clock, 'since', unit);
         if (minutes <= 0) return column('now', 'Now', until);
         if (minutes < COUNTDOWN_MINUTES) return column('soon', String(minutes), clock + unit, 'min');
         return column('later', clock, day || until, unit);
@@ -348,7 +351,7 @@ const ListView = (() => {
     function partOf(event, now, [firstDay, lastDay]) {
         const isOneDay = firstDay === lastDay;
         const untimed = { key: 'untimed', order: 3e6, label: 'No time listed', tab: 'No time', byRank: isOneDay };
-        if (Schedule.isMultiDay(event)) return { key: 'runs', order: 1e6, label: 'Multi-day', byRank: true };
+        if (Schedule.isMultiDay(event)) return { key: 'runs', order: 1e6, label: 'Multi-day' };
         const occurrence = Schedule.next(event, now);
         if (!occurrence || Utils.isRun(occurrence)) return untimed; // a run here is a show with only its season listed
         if (Utils.isOccurrenceOver(occurrence, now)) return { key: 'over', order: 95e4, label: 'Over' };
@@ -383,8 +386,28 @@ const ListView = (() => {
         return new Set(best.length * 2 <= events.length ? best : []);
     }
 
+    /** For each of these events, how many of its venue's come before it. */
+    function venueTurns(events) {
+        const counts = new Map(), turns = new Map();
+        for (const event of events) {
+            const venue = event.locationKey || `event:${event.id}`, turn = counts.get(venue) || 0;
+            counts.set(venue, turn + 1);
+            turns.set(event, turn);
+        }
+        return turns;
+    }
+
     /**
-     * The rows and what stands between them, as `items`: `{ id, event, day }`, or a
+     * Ranked events with every venue's first before any venue's second. Under chosen hours,
+     * what starts in them still goes ahead of the rest (see DiscoveryRanking).
+     */
+    function mixVenues(events) {
+        const turns = venueTurns(events);
+        return [...events].sort((a, b) => ((a.hoursPlace || 0) - (b.hoursPlace || 0)) || (turns.get(a) - turns.get(b)));
+    }
+
+    /**
+     * The rows and what stands between them, as `items`: `{ id, event, day, isUnderNow }`, or a
      * heading or a button for more, `{ id, mark: 'head' | 'more', part }`.
      */
     function chooseList(events) {
@@ -404,21 +427,24 @@ const ListView = (() => {
             byKey.get(part.key).events.push(event);
         }
         const parts = [...byKey.values()].sort((a, b) => a.order - b.order), items = [];
-        const startOf = event => {
-            const next = Schedule.next(event, now);
-            if (!next || Utils.isRun(next)) return Infinity;
-            return next.start.getTime() + (Utils.isTimeListed(next.originalStartTime) ? 0 : MS_PER_DAY);
-        };
+        // By the start, then what is on for days by its last day
+        const inOrder = events => events.map(event => {
+            const ends = Schedule.lastDay(event, now), next = Schedule.next(event, now);
+            if (ends !== null) return { event, ends, start: 0 };
+            return { event, ends: -1, start: next ? next.start.getTime() + (Utils.isTimeListed(next.originalStartTime) ? 0 : MS_PER_DAY) : Infinity };
+        }).sort((a, b) => (a.ends - b.ends) || (a.start - b.start) || 0).map(({ event }) => event); // Infinity less itself is NaN
         for (const part of parts) {
+            if (!isRanked) part.events = mixVenues(part.events);
             const limit = state.limits.get(part.key) || (parts.length === 1 ? RENDER_CAP : PART_ROWS);
             // No button for just one or two
             const shown = part.events.length <= limit + 2 ? part.events : part.events.slice(0, limit);
             if (part.label) items.push({ id: `head:${part.key}`, mark: 'head', part });
             const day = part.day ?? (firstDay === lastDay ? firstDay : null); // the best of several days name theirs
-            for (const event of part.byRank ? shown : [...shown].sort((a, b) => startOf(a) - startOf(b))) {
-                items.push({ id: String(event.id), event, day });
+            const isUnderNow = part.key === 'now';
+            for (const event of part.byRank ? shown : inOrder(shown)) {
+                items.push({ id: String(event.id), event, day, isUnderNow });
                 if (!state.openTitles.has(titleOf(event))) continue;
-                for (const other of others.get(String(event.id)) || []) items.push({ id: String(other.id), event: other, day });
+                for (const other of others.get(String(event.id)) || []) items.push({ id: String(other.id), event: other, day, isUnderNow });
             }
             Object.assign(part, { limit, hidden: part.events.length - shown.length });
             if (part.hidden > 0) items.push({ id: `more:${part.key}`, mark: 'more', part });
@@ -448,7 +474,7 @@ const ListView = (() => {
         for (const event of [...events].sort((a, b) => timeOf(a) - timeOf(b) || a.id - b.id)) {
             const part = savedPartOf(event, now);
             if (!byKey.has(part.key)) byKey.set(part.key, { ...part, items: [] });
-            byKey.get(part.key).items.push({ id: String(event.id), event, day: part.day ?? null });
+            byKey.get(part.key).items.push({ id: String(event.id), event, day: part.day ?? null, isUnderNow: part.key === 'now' });
         }
         const parts = [...byKey.values()].sort((a, b) => a.order - b.order).map(part => ({ ...part, count: part.items.length }));
         parts.push(...more);
@@ -479,7 +505,7 @@ const ListView = (() => {
      *   others: event id -> the events of the same title behind its row
      */
     function rank(events) {
-        const map = getMap();
+        const map = getMap(), now = new Date(), tonight = Utils.nightDayInZone(now);
         if (!state.rankCenter || (map && !isRankCenterInView(map))) {
             state.rankCenter = state.getVisibleCenter();
             state.rankDistances = state.getLocationDistances() || {};
@@ -497,50 +523,43 @@ const ListView = (() => {
         const byId = (a, b) => a.event.id < b.event.id ? -1 : a.event.id > b.event.id ? 1 : 0;
 
         const entries = events.map(event => {
-            const next = nextStartForEvent(event);
+            const next = nextStartForEvent(event), lastDay = Schedule.lastDay(event, now), isRun = lastDay !== null;
             return {
                 event,
                 discoveryScore: scoreOf(event),
                 dist: distanceForEvent(event, state.rankDistances, state.rankCenter),
-                spread: spreadDaysForEvent(event),
+                // What is on for days goes by how soon it ends, the rest by how often it comes
+                isRun,
+                lastDay: isRun ? lastDay : 0,
+                spread: isRun ? 0 : spreadDaysForEvent(event),
                 next,
-                // The day `next` counts for: the cross-location sort
-                // compares days, not exact times, so distance can break ties
-                // among same-day events.
+                // The day `next` counts for: the sort compares days, not exact
+                // times, so distance can break ties among same-day events. What
+                // began before today is there today like the rest.
                 nextDay: next === Number.MAX_SAFE_INTEGER
                     ? next
-                    : Utils.nightDayInZone(new Date(next)),
-                rank: 0,
+                    : Math.max(tonight, Utils.nightDayInZone(new Date(next))),
             };
         });
 
-        // Round-robin across locations: order each location's own events
-        // (one-offs first, then soonest), so its i-th event competes in
-        // round i against every other location's i-th event.
-        const byLocation = new Map();
-        for (const entry of entries) {
-            const key = entry.event.locationKey || `event:${entry.event.id}`;
-            const group = byLocation.get(key);
-            if (group) group.push(entry); else byLocation.set(key, [entry]);
-        }
-        for (const group of byLocation.values()) {
-            group.sort((a, b) => (b.discoveryScore - a.discoveryScore) || (a.spread - b.spread) || (a.next - b.next) || byId(a, b));
-            group.forEach((entry, i) => { entry.rank = i; });
-        }
-
-        // Within each round, one-off events outrank long-running/recurring
-        // ones, then events on earlier days of the date range outrank later
-        // ones; within the same day, nearest to the map center goes first,
+        // One-off events outrank long-running/recurring ones, what ends sooner
+        // what is on for longer, then events on earlier days of the date range
+        // later ones; within the same day, nearest to the map center goes first,
         // with exact start time breaking same-distance ties.
-        const sorted = entries.sort((a, b) =>
-            ((a.event.queryRank ?? 0) - (b.event.queryRank ?? 0)) ||
-            (b.discoveryScore - a.discoveryScore) ||
-            (a.rank - b.rank) ||
+        const byScore = (a, b) => ((a.event.queryRank ?? 0) - (b.event.queryRank ?? 0)) || (b.discoveryScore - a.discoveryScore);
+        entries.sort((a, b) =>
+            byScore(a, b) ||
+            (a.isRun - b.isRun) ||
+            (a.lastDay - b.lastDay) ||
             (a.spread - b.spread) ||
             (a.nextDay - b.nextDay) ||
             (a.dist < b.dist ? -1 : a.dist > b.dist ? 1 : 0) ||
             (a.next - b.next) ||
             byId(a, b));
+        // Venues take turns among equals over the whole list too, so that the
+        // parts of it do not all begin with the same few
+        const turns = venueTurns(entries.map(({ event }) => event));
+        const sorted = entries.sort((a, b) => byScore(a, b) || (turns.get(a.event) - turns.get(b.event)));
 
         // Collapse duplicate titles — different venues often list the same
         // touring show or film. The highest-ranked one gets the row, and a button
@@ -648,13 +667,13 @@ const ListView = (() => {
 
     /** Writes a row's time column, if it says something new. */
     function paintTime(row, now) {
-        const { state: timing, main, unit, note } = timeColumn(row.event, now, row.day);
+        const { state: timing, main, unit, note } = timeColumn(row.event, now, row.day, row.isUnderNow);
         const signature = [timing, main, unit, note].join('|');
         if (row.time === signature) return;
         row.time = signature;
         const card = row.el.firstElementChild;
         card.dataset.timing = timing;
-        const large = span('list-row-time-main', main);
+        const large = span(`list-row-time-main${main.includes(':') ? ' is-long' : ''}`, main);
         if (unit) large.append(span('list-row-time-unit', unit));
         card.firstElementChild.replaceChildren(...(note ? [large, span('list-row-time-note', note)] : [large]));
     }
@@ -1083,7 +1102,7 @@ const ListView = (() => {
                     old.el.remove();
                 }
             }
-            const row = { event, day: item.day, look, el, time: el === old?.el ? old.time : null };
+            const row = { event, day: item.day, isUnderNow: item.isUnderNow, look, el, time: el === old?.el ? old.time : null };
             state.rows.set(id, row);
             el.firstElementChild.classList.toggle('is-opened', id === state.openedId);
             paintTime(row, now);

@@ -211,6 +211,7 @@ const DataLoader = {
             tagIconMap: maps.tagIconMap,
             tagSearchTerms: maps.tagSearchTerms,
             formats: maps.formats,
+            formerFormats: maps.formerFormats,
             formatLabels: maps.formatLabels,
             formatOnlyTags: maps.formatOnlyTags,
             neighborhoodTags: new Set([...maps.neighborhoodTags, ...geotags.filter(tag => maps.hierarchyTagsSet.has(tag))]),
@@ -795,7 +796,7 @@ const DataLoader = {
         // Straight reassignments (read live via appState)
         s.manifest = fresh.manifest;
         s.loadedChunks = new Set(fresh.chunks);
-        for (const key of ['formats', 'formatLabels', 'formatOnlyTags', 'tagRedirects', 'tagConfig', 'organizersById',
+        for (const key of ['formats', 'formerFormats', 'formatLabels', 'formatOnlyTags', 'tagRedirects', 'tagConfig', 'organizersById',
             'allEvents', 'eventsById', 'rawLocations', '_rawLocationSeen', 'coordOffsetByVenue', 'locationsByLatLng',
             'tagColors', 'tagFrequencies', 'allAvailableTags', 'searchableTagsForEmptyTerm', 'searchIndex']) {
             s[key] = staging[key];

@@ -6,21 +6,18 @@
  * themselves are listed in the row below the headline (OwnRow). The page of "My places" has the
  * places that one follows instead, each with what is on there next.
  *
- * The same dialog has a page for what is of no interest at all, from the settings.
- *
  * There is nothing to save: what is added or removed counts at once, on the map behind the
  * dialog as well. An interest with nothing in it is gone when the dialog closes. Changing
- * Interests or DiscoveryRanking sends an event, and the page redraws itself on it.
+ * Interests sends an event, and the page redraws itself on it.
  */
 const InterestsDialog = (() => {
     const SLICE_MS = 8; // the longest that looking through all events may hold up the page
     const FULL = 'You have as many as fit. Remove one to add another.';
-    const DISLIKED = 'disliked';
     const LEAST_TOPICS = 8; // a broad topic has at least as many below it: Music, but not Virtual
 
     let getState = () => ({}), getAreaName = () => '';
     let dialog, title, body, status;
-    let shownId = null;     // the interest that is open, or DISLIKED
+    let shownId = null;     // the interest that is open
     let page = {};          // parts of the page that change: { finder, paint, foot, look, name, closeResults }
     let begun = null;       // a new one with what it began with: { id, content }
     let findVersion = 0, countVersion = 0, timer = 0;
@@ -74,7 +71,7 @@ const InterestsDialog = (() => {
     const CROSS = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
     /** Something that was chosen. Pressing it takes it out again; without `remove` it only says what it is. */
-    function createChip({ key, label, tag, title: hint = label, emoji, icon = null, kind }, remove) {
+    function createChip({ key, label, tag, emoji, icon = null, kind }, remove) {
         const item = create('li'), chip = create(remove ? 'button' : 'span', 'tag-button interest-chip state-selected');
         chip.dataset.chip = key;
         chip.dataset.kind = kind;
@@ -83,8 +80,8 @@ const InterestsDialog = (() => {
         item.append(chip);
         if (!remove) return item;
         chip.insertAdjacentHTML('beforeend', CROSS);
-        chip.title = hint;
-        chip.setAttribute('aria-label', `Remove ${hint}`);
+        chip.title = label;
+        chip.setAttribute('aria-label', `Remove ${label}`);
         chip.addEventListener('click', () => {
             const beside = (item.nextElementSibling || item.previousElementSibling)?.firstElementChild.dataset.chip;
             remove();
@@ -528,54 +525,6 @@ const InterestsDialog = (() => {
     }
 
     // ========================================
-    // OF NO INTEREST
-    // ========================================
-
-    /** What an entry of no interest is called and looks like now. */
-    function lookOf({ type, id, label }) {
-        const data = getState();
-        if (type === 'term') return { label: `“${label}”`, kind: 'tag' };
-        if (type === 'tag') {
-            const tag = Object.keys(data.tagEmojiMap || {}).find(name => DiscoveryRanking.normalize(name) === id);
-            return { label: Utils.getTagDisplayName(tag || label), tag, emoji: data.tagEmojiMap?.[tag], kind: 'tag' };
-        }
-        const item = type === 'place' ? (data.rawLocations || []).find(place => DiscoveryRanking.placeKey(place) === id) : data.eventsById?.[id];
-        const emoji = item?.emoji || (type === 'place' ? '📍' : '🎟️');
-        return { label: item?.name || DiscoveryRanking.splitLabel(label)[0], title: label, emoji, icon: { icon_id: item?.icon_id, emoji }, kind: type };
-    }
-
-    function dislike(type, id, label) {
-        if (type === 'place' && /^id:\d+$/.test(id)) Interests.unfollow(Number(id.slice('id:'.length)));
-        return DiscoveryRanking.set(type, id, label, -1);
-    }
-
-    function dislikeSources(query, text) {
-        const state = getState(), isNew = (type, id) => DiscoveryRanking.stance(type, id) !== -1, limit = Utils.isMobileLayout() ? 2 : 3;
-        const read = (type, idOf, contextOf, hintOf) => item => {
-            const id = idOf(item), name = item.name, context = contextOf(item);
-            return isNew(type, id) && { key: `${type}:${id}`, label: name, context, hint: hintOf(context),
-                add: () => dislike(type, id, [name, context].filter(Boolean).join(' — ')) };
-        };
-        return [
-            { limit: limit + 1, items: state.allAvailableTags || [], read: tag => isNew('tag', tag) && { key: `tag:${tag}`, label: Utils.getTagDisplayName(tag),
-                hint: Utils.tagFilterFacet(tag) === 'venue' ? 'Kind of venue' : 'Tag', add: () => dislike('tag', tag, tag) } },
-            ...(isNew('term', query) ? [{ key: 'words', isWords: true, label: `“${text}”`, hint: 'Any event with these words', add: () => dislike('term', query, text) }] : []),
-            { limit, items: state.rawLocations || [], read: read('place', DiscoveryRanking.placeKey, place => place.address, address => Utils.formatAddress(address) || 'Place') },
-            { limit, items: state.allEvents || [], read: read('event', event => String(event.id), event => event.location, location => location || 'Event') }
-        ];
-    }
-
-    function drawDisliked() {
-        const chips = createList('interest-chips interest-disliked', 'Not interested', []);
-        page.paint = () => {
-            const disliked = DiscoveryRanking.entries().filter(({ stance }) => stance === -1);
-            chips.replaceChildren(...disliked.map(entry => createChip({ key: `${entry.type}:${entry.id}`, ...lookOf(entry) }, () => DiscoveryRanking.remove(entry.type, entry.id))));
-        };
-        body.replaceChildren(create('p', 'interest-note', 'Events with these come last.'), createFinder('Add a tag, a place or any words', dislikeSources), chips);
-        page.paint();
-    }
-
-    // ========================================
     // THE DIALOG
     // ========================================
 
@@ -592,17 +541,16 @@ const InterestsDialog = (() => {
         say('');
     }
 
-    /** @param {string} id - An interest, or DISLIKED */
     function goTo(id, isNew = false) {
         leavePage();
         shownId = id;
-        setTitle(id === DISLIKED ? 'Not interested' : id === Interests.PLACES ? 'My places' : 'New interest'); // or its name, see drawInterest
-        if (id === DISLIKED) drawDisliked(); else if (id === Interests.PLACES) drawPlaces(); else drawInterest(id, isNew);
+        setTitle(id === Interests.PLACES ? 'My places' : 'New interest'); // or its name, see drawInterest
+        if (id === Interests.PLACES) drawPlaces(); else drawInterest(id, isNew);
         body.scrollTop = 0;
     }
 
     /**
-     * @param {string} id - An interest, 'new' for one that is begun now, or 'disliked'
+     * @param {string} id - An interest, or 'new' for one that is begun now
      * @param {Object} [options]
      * @param {Object|null} [options.content] - What a new one begins with
      * @param {boolean} [options.isNaming] - Whether it is opened for its name
@@ -611,7 +559,7 @@ const InterestsDialog = (() => {
         const isNew = id === 'new';
         if (isNew) id = Interests.add(content || {})?.id;
         if (isNew && !id) ToastNotifier.showToast(FULL, 'info', 4000);
-        if (id !== DISLIKED && !Interests.get(id)) return;
+        if (!Interests.get(id)) return;
         begun = isNew ? { id, content: contentOf(id) } : null;
         FilterList.close();
         ModalManager.show(dialog);
@@ -648,19 +596,13 @@ const InterestsDialog = (() => {
         dialog.addEventListener('cancel', event => { if (page.closeResults?.() || page.look?.close?.()) event.preventDefault(); });
         ModalManager.closeOnBackdropClick(dialog);
 
-        document.querySelector('[data-open-disliked]')?.addEventListener('click', event => {
-            event.currentTarget.closest('dialog')?.close();
-            open(DISLIKED);
-        });
-        document.querySelector('[data-new-interest]')?.addEventListener('click', () => open('new'));
         const repaint = () => {
             if (!dialog.open || !page.paint) return;
-            if (shownId !== DISLIKED && !Interests.get(shownId)) dialog.close(); // deleted in another tab
+            if (!Interests.get(shownId)) dialog.close(); // deleted in another tab
             else page.paint();
-            if (!Interests.canPersist() || !DiscoveryRanking.canPersist()) say('Kept for this visit only: this browser does not let the page save anything.');
+            if (!Interests.canPersist()) say('Kept for this visit only: this browser does not let the page save anything.');
         };
         document.addEventListener('fomo:interests-changed', repaint);
-        document.addEventListener('fomo:preferences-changed', repaint);
     }
 
     return { init, open, FULL };

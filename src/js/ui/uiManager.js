@@ -236,15 +236,16 @@ const UIManager = (() => {
     }
 
     /**
-     * Marks the weeks that the calendar in the phone's list of filters leaves out (menus.css):
-     * a week that is over has no day to pick, and one of the next month comes with that month.
+     * Marks the weeks that the calendar leaves out (menus.css): one that is over has no day to
+     * pick, and in the phone's list of filters one of the next month comes with that month.
      */
     function markSpareWeek(day, instance) {
         const date = day.dateObj, place = (date.getDay() - instance.l10n.firstDayOfWeek + 7) % 7;
         const dayOfWeek = n => new Date(date.getFullYear(), date.getMonth(), date.getDate() - place + n);
         const isOver = dayOfWeek(6) < instance.config.minDate;
         const isNextMonths = dayOfWeek(0) > new Date(instance.currentYear, instance.currentMonth + 1, 0);
-        day.classList.toggle('is-spare-week', isOver || isNextMonths);
+        day.classList.toggle('is-past-week', isOver);
+        day.classList.toggle('is-spare-week', isNextMonths);
     }
 
     function onCalendarToggle(callback) {

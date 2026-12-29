@@ -204,11 +204,11 @@ test('under chosen hours, unlisted hours keep out what is on for days, but not a
     const { Time, ctx, occ } = setup({ now: '2026-12-26T17:00:00Z' }); // Saturday noon
     const day = new ctx.Date(2026, 11, 26), days = Array.from({ length: 5 }, (_, i) => `2026-12-${26 + i}`);
     const events = {
-        dates: { event_type: 'Browsable', occurrences: days.map(date => occ(date)) },
-        run: { event_type: 'Browsable', occurrences: [occ('2026-12-01', '', '2027-01-15')] },
-        lanterns: { event_type: 'Browsable', occurrences: days.map(date => occ(date, '5pm', date, '10pm')) },
-        season: { event_type: 'Performance', occurrences: [occ('2026-12-01', '', '2027-01-15')] },
-        film: { event_type: 'Performance', occurrences: days.map(date => occ(date)) },
+        dates: { event_type: 'Exhibits', occurrences: days.map(date => occ(date)) },
+        run: { event_type: 'Exhibits', occurrences: [occ('2026-12-01', '', '2027-01-15')] },
+        lanterns: { event_type: 'Exhibits', occurrences: days.map(date => occ(date, '5pm', date, '10pm')) },
+        season: { event_type: 'Shows', occurrences: [occ('2026-12-01', '', '2027-01-15')] },
+        film: { event_type: 'Shows', occurrences: days.map(date => occ(date)) },
     };
     ctx.FilterManager.init({ appState: { allEvents: Object.entries(events).map(([id, event]) => ({ id, ...event })) }, config: {} });
     const found = () => ctx.FilterManager.filterEventsByDateRange(day, day, Time.hasHours() ? Time : null).map(event => `${event.id} ${event.hoursPlace}`);

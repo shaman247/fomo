@@ -24,7 +24,7 @@ function createSelectorPanel({ id, noun, label, isOn, draw, search: searchBox, w
     const folds = () => search.trim() ? searchCollapsed : expanded;
     const isExpanded = name => folds().has(name) !== Boolean(search.trim());
 
-    function checkbox({ key, text, name = text, hint, state, onChange }) {
+    function checkbox({ key, text, name = text, hint, dot, state, onChange }) {
         const row = document.createElement('label');
         const input = document.createElement('input');
         input.type = 'checkbox';
@@ -34,6 +34,12 @@ function createSelectorPanel({ id, noun, label, isOn, draw, search: searchBox, w
         checkboxes.set(input, state);
         Object.assign(input, state());
         row.append(input, document.createTextNode(text));
+        if (dot) {
+            const element = document.createElement('span');
+            element.className = 'format-dot';
+            element.style.setProperty('--dot', dot);
+            row.append(element);
+        }
         if (hint) {
             const element = document.createElement('span');
             element.className = 'tag-selector-state';
@@ -233,9 +239,10 @@ const FormatSelector = (() => {
         }
         commit([...next]);
     }
-    function fromLegacyTags(names) {
+    /** The formats that an old link names as tags, one by one or by their former groups. */
+    function fromLegacyTags(names, former = {}) {
         if (names.includes('Format')) return null;
-        return [...new Set(names.flatMap(name => groups[name === 'Outings' ? 'Outing' : name] || (types.includes(name) ? [name] : [])))];
+        return [...new Set(names.flatMap(name => former[name === 'Outings' ? 'Outing' : name] || (types.includes(name) ? [name] : [])))];
     }
     function matches(event) {
         return selected === null || selected.has(formatOf(event.event_type));
@@ -245,10 +252,9 @@ const FormatSelector = (() => {
     function toggleSole(type) { commit(isSoleSelection(type) ? null : [formatOf(type)]); }
     function label() {
         if (selected === null) return 'All Events';
-        if (selected.size === 1) return displayName(selection()[0]);
         const category = Object.keys(groups).find(name =>
             new Set(groups[name]).size === selected.size && groupState(name).checked);
-        return category || `${selected.size} Formats`;
+        return category || (selected.size === 1 ? displayName(selection()[0]) : `${selected.size} Formats`);
     }
     function commit(values) {
         setSelection(values);
@@ -259,7 +265,9 @@ const FormatSelector = (() => {
         if (checked) next.add(type); else next.delete(type);
         commit([...next]);
     }
-    const formatRow = type => panel.checkbox({ key: type, text: displayName(type),
+    /** The color of a group (variables.css), beside its name: nothing else says what the dots on the map mean. */
+    const dotOf = category => `var(--paper-${category.toLowerCase()}, var(--paper-other))`;
+    const formatRow = (type, dot, text = displayName(type)) => panel.checkbox({ key: type, text, dot,
         state: () => ({ checked: Boolean(selected?.has(type)) }),
         onChange: checked => setFormat(type, checked) });
     function draw() {
@@ -269,14 +277,14 @@ const FormatSelector = (() => {
         for (const [category, formats] of Object.entries(groups)) {
             const isSelected = type => Boolean(selected?.has(type));
             if (categoryCount(category) === 0 && !formats.some(isSelected)) continue;
-            if (formats.length === 1 && formats[0] === category) {
-                rows.push(panel.group({ row: formatRow(category) }));
+            if (formats.length === 1) { // nothing to unfold
+                rows.push(panel.group({ row: formatRow(formats[0], dotOf(category), category) }));
                 continue;
             }
             // A category can share its name with one of its formats
             const key = `group:${category}`;
             rows.push(panel.group({ key, name: category, contents: `${category} formats`,
-                row: panel.checkbox({ key, text: category, state: () => groupState(category),
+                row: panel.checkbox({ key, text: category, dot: dotOf(category), state: () => groupState(category),
                     onChange: checked => setGroupSelection(category, checked) }),
                 children: formats.filter(type => count(type) > 0 || isSelected(type)).map(type => () => formatRow(type)) }));
         }
@@ -295,9 +303,10 @@ const FormatSelector = (() => {
             + px(element.querySelector('input'), 'width') + parseFloat(style.columnGap);
         const indent = px(element.querySelector('.format-selector-children'), 'paddingLeft');
         const disclosureWidth = px(element.querySelector('.format-selector-disclosure'), 'width');
+        const dotWidth = px(element.querySelector('.format-dot'), 'width') + parseFloat(style.columnGap);
         const contentWidth = Math.max(
             ...types.map(type => textWidth(displayName(type)) + indent),
-            ...Object.keys(groups).map(category => textWidth(category) + disclosureWidth),
+            ...Object.keys(groups).map(category => textWidth(category) + dotWidth + disclosureWidth),
             textWidth('All Events')
         );
         return Math.ceil(contentWidth + rowChrome + px(element, 'borderLeftWidth') + px(element, 'borderRightWidth'));

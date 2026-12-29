@@ -126,7 +126,7 @@
     padding: 4px 9px;
     border: 0;
     border-radius: var(--radius-pill);
-    background: var(--paper-participatory);
+    background: var(--paper-yellow);
     color: var(--ink);
     font-family: var(--font-display);
     font-size: 16px;
@@ -142,7 +142,7 @@
 
 @media (hover: hover) {
     #saved-close:hover {
-        background: color-mix(in oklab, var(--paper-participatory), white 32%);
+        background: color-mix(in oklab, var(--paper-yellow), white 32%);
     }
 }
 

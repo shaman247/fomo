@@ -28,12 +28,12 @@
 
 /* === Each Filter's Paper === */
 /* The same in its button, its menu and its row in the phone's list of filters */
-:is(#date-picker, .flatpickr-calendar, [data-kind="date"]) { --paper: var(--paper-participatory); }
-:is(#time-selector-button, #time-selector-panel, [data-kind="time"]) { --paper: var(--paper-performance); }
-:is(#format-selector-button, #format-selector-panel, [data-kind="format"]) { --paper: var(--paper-social); }
-:is(#neighborhood-selector-button, #neighborhood-selector-panel, [data-kind="neighborhood"]) { --paper: var(--paper-browsable); }
-:is(#tag-selector-button, #tag-selector-panel, [data-kind="tag"]) { --paper: var(--paper-outing); }
-:is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"], [data-kind="place"]) { --paper: var(--paper-gathering); }
+:is(#date-picker, .flatpickr-calendar, [data-kind="date"]) { --paper: var(--paper-yellow); }
+:is(#time-selector-button, #time-selector-panel, [data-kind="time"]) { --paper: var(--paper-coral); }
+:is(#format-selector-button, #format-selector-panel, [data-kind="format"]) { --paper: var(--paper-pink); }
+:is(#neighborhood-selector-button, #neighborhood-selector-panel, [data-kind="neighborhood"]) { --paper: var(--paper-blue); }
+:is(#tag-selector-button, #tag-selector-panel, [data-kind="tag"]) { --paper: var(--paper-green); }
+:is(#venue-selector-button, #venue-selector-panel, [data-kind="venue"], [data-kind="place"]) { --paper: var(--paper-violet); }
 /* These two are no filters: the app's own surface, as the buttons on the map */
 :is(#omni-search-input, #filters-button) { --paper: var(--menu-bg); }
 

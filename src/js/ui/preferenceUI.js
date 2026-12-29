@@ -11,7 +11,7 @@ const PreferenceUI = (() => {
 
     const THIS_VISIT = 'only: this browser does not let the page save anything.';
 
-    const isSaved = ({ id }) => DiscoveryRanking.stance('event', String(id)) === 1;
+    const isSaved = ({ id }) => DiscoveryRanking.has('event', String(id));
 
     function setPressed(button, isOn, action) {
         button.setAttribute('aria-pressed', String(isOn));
@@ -40,7 +40,7 @@ const PreferenceUI = (() => {
     function save({ id, name, location }) {
         if (isSaved({ id })) { DiscoveryRanking.remove('event', String(id)); return; }
         const isFirst = !SavedView.hasAny();
-        if (!DiscoveryRanking.set('event', String(id), [name, location].filter(Boolean).join(' — '), 1)) ToastNotifier.showToast(LIST_FULL, 'info', 4000);
+        if (!DiscoveryRanking.set('event', String(id), [name, location].filter(Boolean).join(' — '))) ToastNotifier.showToast(LIST_FULL, 'info', 4000);
         // Where it went. Later the number on the button says it
         else if (isFirst && !SavedView.isOpen()) ToastNotifier.showToast('Event saved', 'info', 5000, { label: 'Show saved events', run: SavedView.open });
         else if (!DiscoveryRanking.canPersist()) ToastNotifier.showToast(`Saved for this visit ${THIS_VISIT}`, 'info', 5000);

@@ -196,14 +196,13 @@
                             <img src="images/torch.svg" alt="{{SITE_NAME}} Logo" id="logo">
                         </button>
                         <div id="logo-menu" class="logo-menu-hidden">
-                            <button type="button" id="settings-btn">⚙️ Settings</button>
+                            <!-- What is on the map, then the app -->
                             <button type="button" data-open-saved>⭐ Saved events</button>
-                            <button type="button" data-new-interest>💛 New interest</button>
                             <button type="button" id="share-view-btn">🔗 Share this view</button>
+                            <hr>
+                            <button type="button" id="settings-btn">⚙️ Settings</button>
                             <button type="button" id="feedback-btn">💬 Send feedback</button>
-                            <a href="events">📋 Browse as lists</a>
                             <a href="about.html" target="_blank">{{EMOJI}} About {{DOMAIN}}</a>
-                            <p id="data-updated" hidden></p>
                         </div>
                     </div>
                     <!-- In the filters' place while the saved events are shown -->
@@ -358,9 +357,16 @@
                 </div>
             </div>
             <div class="setting-group">
-                <span class="setting-group-label">Not interested</span>
-                <div class="setting-options">
-                    <button type="button" class="setting-button" data-open-disliked>Edit</button>
+                <span class="setting-group-label" id="transit-label">Public transit</span>
+                <div class="setting-options" id="transit-options" role="radiogroup" aria-labelledby="transit-label">
+                    <label class="setting-option">
+                        <input type="radio" name="transit" value="on" checked>
+                        <span>On</span>
+                    </label>
+                    <label class="setting-option">
+                        <input type="radio" name="transit" value="off">
+                        <span>Off</span>
+                    </label>
                 </div>
             </div>
         </div>

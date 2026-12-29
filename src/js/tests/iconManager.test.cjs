@@ -124,3 +124,36 @@ test('fractional device pixel ratios get a whole-pixel sprite matching the slot'
     assert.equal(canvases[0].width, slot);
     assert.equal(pixels.width, slot, 'MapLibre updateImage rejects any size change');
 });
+test('a picture that fills its slot is sized by what is drawn, not by its empty edge', async () => {
+    // Drawn: a tree, 28 of the 56px wide and 42 high, in the middle but for 7px
+    const box = { left: 18, right: 46, top: 4, bottom: 46 }, size = 64;
+    const data = new Uint8Array(size * size * 4);
+    for (let y = box.top; y < box.bottom; y++) for (let x = box.left; x < box.right; x++) data[(y * size + x) * 4 + 3] = 255;
+    data[3] = 9; // a trace of a shadow in the corner
+    const pictures = [];
+    const element = tag => {
+        const el = { style: {}, dataset: {}, classList: { add() {} }, setAttribute() {}, replaceChildren() {},
+            getContext: () => ({ drawImage() {}, getImageData: () => ({ data, width: size, height: size }) }) };
+        if (tag === 'img') pictures.push(el);
+        return el;
+    };
+    const { manager } = setup({
+        Image: class { set src(value) { this._src = value; queueMicrotask(() => this.onload()); } get src() { return this._src; } },
+        Utils: { getCurrentTheme: () => 'dark' },
+        TagColorManager: { extractColorFromPixels: () => '#d02020' },
+        document: { createElement: element }
+    });
+    manager.createElement({ icon_id: CUSTOM }, { fill: true });
+    manager.createElement({ icon_id: CUSTOM });
+    await new Promise(resolve => setImmediate(resolve));
+    const [filled, plain] = pictures;
+    assert.equal(plain.style.padding, '6.25%');
+    assert.equal(plain.style.transform, undefined);
+    assert.equal(filled.style.padding, undefined);
+    const [x, y, scale] = filled.style.transform.match(/-?[\d.]+/g).map(Number);
+    const at = (px, shift) => shift + scale * (px - 4) / 56 * 100; // where it is in the slot, in %
+    const near = (value, expected) => assert.ok(Math.abs(value - expected) < .1, `${value} is not ${expected}`);
+    near(at(box.top, y), 0);
+    near(at(box.bottom, y), 100);
+    near(at(box.right, x), 100);
+});

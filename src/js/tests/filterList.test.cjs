@@ -32,10 +32,10 @@ function setup({ isPhone = true } = {}) {
         list.dataset.open = newState === 'open';
         list.dispatch('beforetoggle', { newState });
     };
-    const timers = [], sizes = {};
+    const timers = [], sizes = { of: [] };
     const { FilterList } = load([['ui/filterList.js', 'FilterList']], {
         setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = null; },
-        ResizeObserver: class { constructor(fn) { sizes.change = fn; } observe(el) { sizes.of = el; } },
+        ResizeObserver: class { constructor(fn) { sizes.change = fn; } observe(el) { sizes.of.push(el); } },
         document, window: { matchMedia: () => media }, Event: class { constructor(type) { this.type = type; } },
         PopoverSupport: { isOpen: element => element.dataset.open === 'true', show: () => toggle('open'), hide: () => toggle('closed') },
         UIManager: { getCalendar: () => calendar, showDockedCalendar: isOpen => shown.push(isOpen) }
@@ -166,16 +166,54 @@ test('a list longer than the screen ends in the middle of a row, whatever the mo
     };
     toggle('open');
     FilterList.open('date');
-    assert.equal(sizes.of, row('date').children[1]);
+    assert.ok(FilterList.KINDS.every((kind, i) => sizes.of[i] === row(kind).children[1]), 'each filter tells when its size changes');
     assert.equal(lay(300, 700), '', 'all in view');
     assert.equal(lay(400, 570), '', 'the second row below it is cut already');
-    assert.equal(lay(400, 550), '25px', 'between two rows');
-    assert.equal(lay(400, 546), '21px');
-    assert.equal(lay(400, 540), '15px', 'nearly all of a row is seen');
-    assert.equal(lay(400, 502), '23px', 'the calendar itself ends there: through its last week');
+    assert.equal(lay(400, 550), '22px', 'between two rows');
+    assert.equal(lay(400, 546), '18px');
+    assert.equal(lay(400, 540), '12px', 'nearly all of a row is seen');
+    assert.equal(lay(400, 502), '20px', 'the calendar itself ends there: through its last week');
     assert.equal(lay(400, 570), '', 'and back');
     lay(400, 546);
     FilterList.open('time');
     sizes.change();
     assert.equal(spare(), '', 'the other menus shrink to fit');
+});
+
+test('a menu longer than its room ends in the middle of a row, too', () => {
+    const { FilterList, document, list, sizes } = setup();
+    const menu = FilterList.menuOf('format'), spare = () => list.style['--filter-list-spare'] || '';
+    /** Rows 38px high from 100px down, each `folded` one without a height, in a menu that ends at `end`. */
+    const lay = (count, end, { folded = [], scrollTop = 0 } = {}) => {
+        let top = 100 - scrollTop;
+        menu.replaceChildren(...Array.from({ length: count }, (_, i) => {
+            const row = document.createElement('label'), box = folded.includes(i) ? { top: 0, height: 0 } : { top, height: 38 };
+            row.getBoundingClientRect = () => box;
+            top += box.height;
+            return row;
+        }));
+        menu.getBoundingClientRect = () => ({ bottom: end });
+        Object.assign(menu, { scrollTop, scrollHeight: top + scrollTop - 100, clientHeight: end - 100 });
+        sizes.change();
+        return spare();
+    };
+    Object.assign(list, { scrollHeight: 600, clientHeight: 600 });
+    lay(13, 405);
+    assert.equal(spare(), '', 'nothing is unfolded');
+    FilterList.open('format');
+    assert.equal(spare(), '19px', 'at once, not only when its size changes');
+    assert.equal(lay(8, 405), '', 'all in view');
+    assert.equal(lay(13, 553), '15px', 'only the last row is missing');
+    assert.equal(lay(13, 385), '', 'cut already');
+    assert.equal(lay(13, 405, { scrollTop: 100 }), '19px', 'by where it starts, not by where it is now');
+    assert.equal(lay(14, 405, { folded: [13] }), '19px', 'a folded group has no rows there');
+    list.scrollHeight = 700;
+    assert.equal(lay(13, 405), '', 'the list scrolls: the menu has its least height');
+    list.scrollHeight = 600;
+    list.classList.add('is-typing');
+    assert.equal(lay(13, 405), '', 'it does not jump while one types');
+    list.classList.remove('is-typing');
+    lay(13, 405);
+    FilterList.close();
+    assert.equal(spare(), '');
 });

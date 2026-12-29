@@ -18,8 +18,6 @@ const DATA = {
 
 function setup({ url = 'transit.json', stored = null, answers = [DATA] } = {}) {
     const document = createUiDocument(), requests = [], store = new Map(stored ? [['transitLines', stored]] : []);
-    const group = document.createElement('div');
-    document.querySelector = selector => selector.includes('ctrl-group') ? group : null;
     const canvas = () => { const context = { measureText: text => ({ width: text.length * 8 }), scale() {}, beginPath() {}, roundRect() {}, fill() {}, fillText() {}, getImageData: (x, y, width, height) => ({ width, height }) };
         return context; };
     const create = document.createElement;
@@ -49,15 +47,15 @@ function setup({ url = 'transit.json', stored = null, answers = [DATA] } = {}) {
         getLayoutProperty: (id, name) => layers.get(id).now[name], setLayoutProperty: (id, name, value) => { layers.get(id).now[name] = value; },
         setPaintProperty: (id, name, value) => { layers.get(id).now[name] = value; }
     };
-    return { TransitLines, group, map, layers, sources, images, listeners, requests, store, theme, settle: () => new Promise(resolve => setImmediate(resolve)) };
+    return { TransitLines, map, layers, sources, images, listeners, requests, store, theme, settle: () => new Promise(resolve => setImmediate(resolve)) };
 }
 const at = (lat, lng) => ({ lat, lng });
 
 test('a city without the setting has no transit lines', () => {
-    const { TransitLines, map, group, requests } = setup({ url: '' });
+    const { TransitLines, map, requests } = setup({ url: '' });
     TransitLines.init(map);
     assert.equal(TransitLines.createNearby(at(0, 0)), null);
-    assert.deepEqual([group.children.length, requests], [0, []]);
+    assert.deepEqual([TransitLines.isAvailable(), requests], [false, []]);
 });
 
 test('the lines are drawn below the labels, and again after a change of theme', async () => {
@@ -83,17 +81,16 @@ test('the lines are drawn below the labels, and again after a change of theme', 
     assert.equal(requests.length, 1);
 });
 
-test('the button hides the lines, and that is remembered', async () => {
-    const { TransitLines, map, layers, group, store, settle } = setup();
+test('the setting hides the lines, and that is remembered', async () => {
+    const { TransitLines, map, layers, store, settle } = setup();
     TransitLines.init(map);
     await settle();
-    const [button] = group.children;
-    assert.equal(button.getAttribute('aria-pressed'), 'true');
-    button.click();
-    assert.equal(button.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual([TransitLines.isAvailable(), TransitLines.isShown()], [true, true]);
+    TransitLines.setShown(false);
+    assert.equal(TransitLines.isShown(), false);
     assert.ok([...layers.values()].every(layer => layer.now.visibility === 'none'));
     assert.equal(store.get('transitLines'), 'off');
-    button.click();
+    TransitLines.setShown(true);
     await settle();
     assert.ok([...layers.values()].every(layer => layer.now.visibility === 'visible'));
     assert.equal(store.has('transitLines'), false);
@@ -102,9 +99,17 @@ test('the button hides the lines, and that is remembered', async () => {
     next.TransitLines.init(next.map);
     await next.settle();
     assert.deepEqual([next.requests.length, next.layers.size], [0, 0], 'hidden lines are not loaded');
-    next.group.children[0].click();
+    next.TransitLines.setShown(true);
     await next.settle();
     assert.deepEqual([next.requests.length, next.layers.size], [1, 5]);
+});
+
+test('the lines can be hidden before the map is there', async () => {
+    const { TransitLines, map, layers, requests, settle } = setup();
+    TransitLines.setShown(false);
+    TransitLines.init(map);
+    await settle();
+    assert.deepEqual([TransitLines.isShown(), layers.size, requests.length], [false, 0, 0]);
 });
 
 test('the stops to walk to: the nearest, others with other lines, and railroads about as near', async () => {

@@ -156,7 +156,7 @@ const FomoQueryCore = (() => {
             places.set(`${l.lat},${l.lng}|${l.name}`, records.get(identity));
         }
         for (const [id, o] of Object.entries(data.organizers || {})) add('organizer', o.name, o, `organizer:${id}`);
-        for (const name of new Set([...Object.values(hierarchy.formats || {}).flat(), ...data.events.map(e => e.event_type || 'Other')])) {
+        for (const name of new Set([...Object.values(hierarchy.format_groups || hierarchy.formats || {}).flat(), ...data.events.map(e => e.event_type || 'Other')])) {
             const label = hierarchy.format_labels?.[name]; // the name people read; the stored one keeps the identity
             add('format', name, label ? { displayName: label, aliases: [label] } : {});
         }

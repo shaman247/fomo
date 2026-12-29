@@ -13,7 +13,7 @@ synchronous `FilterProfiler` spans. See `.claude/decisions.md` (2026-09-07 INP).
 
 `DiscoveryRanking` owns the versioned on-device preference store and exact-match
 scoring. Each matching event ID, place identity, event tag or saved whole phrase
-contributes +1 or -1. Personal counts sort before the bounded 0–6 broad-appeal
+contributes 1. Personal counts sort before the bounded 0–6 broad-appeal
 prior (outing-format groups, free tags, extra listing hostnames). The prior is
 an unvalidated popularity proxy, never measured attendance. Tag matches use
 only event tags, avoiding venue-audience spillover. `SimilarityModel` adds a bounded
@@ -21,11 +21,12 @@ offline-trained affinity term and suggested interest chips; see
 [the model documentation](../../pipeline/similarity.md). Exact preferences remain
 stronger than inferred similarity. There is no inferred geographic or transit model.
 
-Its store (`fomo.interests.v1:<domain>`) holds what is saved (events with
-stance 1) and what is of no interest (any type with stance -1), at most 200 entries. What
+Its store (`fomo.interests.v1:<domain>`) holds the saved events, at most 200 entries. What
 is *liked* beyond that comes from the interests: `Interests` hands the tags, words and
-places of all of them to `setLikes`, and they are not stored twice. A dislike goes before such a
-like. See "Saved events, followed places and interests" in [ui/CLAUDE.md](ui/CLAUDE.md).
+places of all of them to `setLikes`, and they are not stored twice. There are no dislikes:
+"Not interested" was removed on 2026-12-29, and old entries of it (stance -1) are dropped on
+load. "Never with" in an interest is a filter, not a dislike. See "Saved events, followed
+places and interests" in [ui/CLAUDE.md](ui/CLAUDE.md).
 
 `MapManager` promotes the best eligible event at each place, then selects 20
 places on desktop or 10 on mobile. Other places use translucent, single-color
@@ -48,8 +49,7 @@ sheet/filter overlays when choosing candidates, not the backing canvas bounds.
 Recompute after map movement; restore both filters and dot styles after a theme
 swap. Preference revision belongs in popup/label cache signatures.
 
-The star buttons are `PreferenceUI`'s, on cards, in the list and beside venues. A star turns
-"not interested" into saved; clearing it returns to neutral. All stars of an event or place
+The star buttons are `PreferenceUI`'s, on cards and in the list. All stars of an event
 change together and say whether they are pressed.
 
 Run `npm run test:discovery` for the scoring, persistence and selection tests.

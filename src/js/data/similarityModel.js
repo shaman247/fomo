@@ -2,12 +2,12 @@
 const SimilarityModel = (() => {
     const base = 'data/similarity/';
     let dimensions = 0, manifest = null, loading = null, loaded = false;
-    let preferences = [], positive = null, likedEvents = null, negative = null, positiveCount = 0, negativeCount = 0;
+    let preferences = [], liked = null, likedEvents = null, likedCount = 0;
     let version = 0;
     let fallback = new WeakMap();
     let preparedScores = new WeakMap(), scoreQueue = new Map(), scoring = false;
     let profileEpoch = 0;
-    let thresholds = { positive: .35, negative: .55 };
+    let threshold = .35;
     // Neighbours of a liked event below this cosine were mostly judged irrelevant by
     // the BL16 blind panel (ad0b2d7f: graded P@5 .66 at the published .35; .76 here).
     // Place and tag likes keep the published threshold; the model files are unchanged.
@@ -101,20 +101,17 @@ const SimilarityModel = (() => {
     }
 
     function rebuildProfile() {
-        positive = []; likedEvents = []; negative = [];
-        positiveCount = 0;
-        negativeCount = 0;
+        liked = []; likedEvents = [];
+        likedCount = 0;
         for (const entry of preferences) {
             const vector = vectors[entry.type]?.get(entry.type === 'place' ? resolvePlace(entry.id) : entry.id);
             if (!vector?.length) continue;
-            const target = entry.stance !== 1 ? negative : entry.type === 'event' ? likedEvents : positive;
-            if (entry.stance === 1) positiveCount++;
-            else negativeCount++;
-            target.push(...vector);
+            likedCount++;
+            (entry.type === 'event' ? likedEvents : liked).push(...vector);
         }
         // Parent and child preferences can share many exact constituents.
         const unique = parts => [...new Set(parts)];
-        positive = unique(positive); likedEvents = unique(likedEvents); negative = unique(negative);
+        liked = unique(liked); likedEvents = unique(likedEvents);
         version++;
         fallback = new WeakMap();
         preparedScores = new WeakMap(); scoreQueue.clear();
@@ -220,12 +217,10 @@ const SimilarityModel = (() => {
                 const core = await fetchJSON(`${base}${next.generation}/core.json`);
                 if (core.schemaVersion !== next.schemaVersion || core.dimensions !== next.dimensions || core.domain !== next.domain) return false;
                 if (window.__CITY__?.domain && core.domain !== window.__CITY__.domain) return false;
-                const nextThresholds = core.affinityThresholds ?? { positive: next.schemaVersion === 1 ? 0 : .35,
-                    negative: next.schemaVersion === 1 ? 0 : .55 };
-                if (['positive', 'negative'].some(key => !Number.isFinite(nextThresholds[key])
-                    || nextThresholds[key] < 0 || nextThresholds[key] >= 1)) return false;
-                if (next.affinityThresholds && ['positive', 'negative'].some(key =>
-                    next.affinityThresholds[key] !== nextThresholds[key])) return false;
+                // Models have a threshold for dislikes too, which the app does not have any more
+                const nextThreshold = core.affinityThresholds ? core.affinityThresholds.positive : next.schemaVersion === 1 ? 0 : .35;
+                if (!Number.isFinite(nextThreshold) || nextThreshold < 0 || nextThreshold >= 1) return false;
+                if (next.affinityThresholds && next.affinityThresholds.positive !== nextThreshold) return false;
                 // Decode into temporary maps. An incomplete generation never installs.
                 const decoded = {};
                 for (const type of ['event', 'place', 'tag']) decoded[type] = await decode(core.blocks[type], next.dimensions);
@@ -238,7 +233,7 @@ const SimilarityModel = (() => {
                         || Math.ceil(core.blocks.tag.ids.length / 64) !== next.tagShards.length)))) return false;
                 dimensions = next.dimensions; manifest = next;
                 placeAliases = aliases;
-                thresholds = nextThresholds;
+                threshold = nextThreshold;
                 for (const type of ['event', 'place', 'tag']) {
                     vectors[type] = decoded[type];
                     core.blocks[type].ids.forEach((id, i) => support[type].set(String(id), core.blocks[type].support?.[i] ?? 1));
@@ -313,29 +308,25 @@ const SimilarityModel = (() => {
         return best;
     }
 
-    const strength = (value, threshold) => Math.max(0, (value - threshold) / (1 - threshold));
-    const eventThreshold = () => Math.max(thresholds.positive, EVENT_LIKE_THRESHOLD);
+    const strength = (value, least) => Math.max(0, (value - least) / (1 - least));
+    const eventThreshold = () => Math.max(threshold, EVENT_LIKE_THRESHOLD);
 
     async function affinityAsync(parts) {
-        const liked = positive, events = likedEvents, disliked = negative;
-        return Math.max(strength(await closestAsync(parts, liked), thresholds.positive),
-            strength(await closestAsync(parts, events), eventThreshold()))
-            - strength(await closestAsync(parts, disliked), thresholds.negative);
+        const others = liked, events = likedEvents;
+        return Math.max(strength(await closestAsync(parts, others), threshold),
+            strength(await closestAsync(parts, events), eventThreshold()));
     }
 
     function affinity(parts) {
         // Separate interests are alternatives, not coordinates to average. A
         // pottery preference must not dilute an existing strong jazz match.
         // Conservative semantic propagation; exact preferences remain separate.
-        // Generic thematic overlap is weaker evidence for a negative inference.
-        return Math.max(strength(closest(parts, positive), thresholds.positive),
-            strength(closest(parts, likedEvents), eventThreshold()))
-            - strength(closest(parts, negative), thresholds.negative);
+        return Math.max(strength(closest(parts, liked), threshold), strength(closest(parts, likedEvents), eventThreshold()));
     }
 
     function measureAbout(key, own, parts) {
         aboutWork += own.length * parts.length;
-        const value = strength(closest(own, parts), thresholds.positive);
+        const value = strength(closest(own, parts), threshold);
         aboutness.set(key, value);
         return value;
     }
@@ -398,9 +389,9 @@ const SimilarityModel = (() => {
     }
 
     function score(event) {
-        if (!loaded || !(positiveCount || negativeCount)) return 0;
+        if (!loaded || !likedCount) return 0;
         const parts = eventVector(event);
-        if (parts.length * (positive.length + likedEvents.length + negative.length) <= 32) return affinity(parts);
+        if (parts.length * (liked.length + likedEvents.length) <= 32) return affinity(parts);
         if (preparedScores.has(event)) return preparedScores.get(event);
         scoreQueue.set(event, parts);
         if (!scoring) { scoring = true; void pause().then(prepareScores); }
@@ -419,7 +410,7 @@ const SimilarityModel = (() => {
         if (type === 'tag') await loadAggregates(type, items.map(normalize));
         const epoch = profileEpoch, isStale = () => !near && epoch !== profileEpoch;
         const selected = new Set(near ?? preferences.filter(e => e.type === type).map(e => type === 'place' ? resolvePlace(e.id) : e.id));
-        const model = near?.flatMap(id => vectors.tag.get(id) || []), hasLikes = near ? model.length : positiveCount;
+        const model = near?.flatMap(id => vectors.tag.get(id) || []), hasLikes = near ? model.length : likedCount;
         const candidates = [];
         const seen = new Set();
         for (let index = 0; index < items.length; index++) {
@@ -433,9 +424,9 @@ const SimilarityModel = (() => {
             if (type === 'place' && support.place.get(modelId) === 0) continue;
             const vector = type === 'event' ? eventVector(item) : vectors[type].get(modelId);
             if (!vector?.length) continue;
-            const personal = near ? strength(await closestAsync(vector, model), thresholds.positive) : await affinityAsync(vector);
+            const personal = near ? strength(await closestAsync(vector, model), threshold) : await affinityAsync(vector);
             if (isStale()) return [];
-            if ((hasLikes && personal < .12) || (!hasLikes && personal < -.1)) continue;
+            if (hasLikes && personal < .12) continue;
             const coverage = Math.log1p(support[type].get(modelId) || 1);
             candidates.push({ id, label: type === 'tag' ? item : item.name,
                 context: type === 'place' ? item.address : type === 'event' ? item.location : '',

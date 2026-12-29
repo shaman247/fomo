@@ -14,11 +14,11 @@
  */
 const InterestLook = (() => {
     const DEFAULT = 'sand';
-    // The papers of the formats, and some more like them. In the order of the rainbow, with the plain ones first
+    // The named papers (variables.css). In the order of the rainbow, with the plain ones first
     const COLORS = Object.freeze({
-        [DEFAULT]: ['Sand', 'other'], silver: ['Silver', 'silver'], pink: ['Pink', 'social'], coral: ['Coral', 'performance'],
-        orange: ['Orange', 'orange'], yellow: ['Yellow', 'participatory'], lime: ['Lime', 'lime'], green: ['Green', 'outing'],
-        teal: ['Teal', 'teal'], blue: ['Blue', 'browsable'], violet: ['Violet', 'gathering'], purple: ['Purple', 'purple']
+        [DEFAULT]: ['Sand', 'other'], silver: ['Silver', 'silver'], pink: ['Pink', 'pink'], coral: ['Coral', 'coral'],
+        orange: ['Orange', 'orange'], yellow: ['Yellow', 'yellow'], lime: ['Lime', 'lime'], green: ['Green', 'green'],
+        teal: ['Teal', 'teal'], blue: ['Blue', 'blue'], violet: ['Violet', 'violet'], purple: ['Purple', 'purple']
     });
     const PIN = '📍', PLAIN = '🔖';                        // of an area, and of words alone
     const ALWAYS = ['❤️', '⭐', '🔥', '🎉', '✨', '🏠'];     // offered whatever is in it

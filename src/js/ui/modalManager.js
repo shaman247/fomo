@@ -8,7 +8,7 @@
  *
  * Features:
  * - Welcome dialog for first-time visitors
- * - Settings dialog (theme)
+ * - Settings dialog (theme, public transit)
  * - Click-outside-to-close behavior
  *
  * @module ModalManager
@@ -52,12 +52,14 @@ const ModalManager = (() => {
     // SETTINGS MODAL
     // ========================================
 
-    /** Reflects the active theme onto the theme radios (modal open, changes). */
-    function _syncThemeRadios() {
-        const current = Utils.getCurrentTheme();
-        document.querySelectorAll('input[name="theme"]').forEach(radio => {
-            radio.checked = radio.value === current;
-        });
+    /** Shows what is set now. */
+    function _syncSettings() {
+        const now = { theme: Utils.getCurrentTheme(), transit: TransitLines.isShown() ? 'on' : 'off' };
+        for (const [name, value] of Object.entries(now)) {
+            document.querySelectorAll(`input[name="${name}"]`).forEach(radio => {
+                radio.checked = radio.value === value;
+            });
+        }
     }
 
     /**
@@ -71,8 +73,9 @@ const ModalManager = (() => {
         const dialog = document.getElementById('settings-modal');
         const closeBtn = document.getElementById('settings-close-btn');
         const themeOptions = document.getElementById('theme-options');
+        const transitOptions = document.getElementById('transit-options');
 
-        _syncThemeRadios();
+        _syncSettings();
 
         if (!dialog || !closeBtn || !themeOptions) return;
 
@@ -85,13 +88,17 @@ const ModalManager = (() => {
                 state.onThemeChange(e.target.value);
             }
         });
+
+        // A city without transit lines has no such setting
+        if (!TransitLines.isAvailable()) transitOptions?.closest('.setting-group').remove();
+        transitOptions?.addEventListener('change', (e) => TransitLines.setShown(e.target.value === 'on'));
     }
 
     /**
      * Opens the settings modal
      */
     function openSettingsModal() {
-        _syncThemeRadios();
+        _syncSettings();
         show(document.getElementById('settings-modal'));
     }
 

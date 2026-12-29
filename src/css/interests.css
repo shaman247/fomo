@@ -348,19 +348,9 @@ button.interest-tile {
     opacity: .6;
 }
 
-/* Of no interest: not a choice, so without its color */
-.interest-disliked .interest-chip {
-    background: var(--tertiary-bg);
-    color: var(--primary-text);
-}
-
 @media (hover: hover) {
     .interest-chip:hover svg {
         opacity: 1;
-    }
-
-    .interest-disliked .interest-chip:hover {
-        background: var(--tertiary-hover-bg);
     }
 }
 

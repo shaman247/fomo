@@ -14,7 +14,7 @@ const FilterList = (() => {
 
     /** A row looks cut off when at least this much of it is seen, and this much is missing (px). */
     const LEAST_CUT = 12;
-    const HALF_ROW = 21;
+    const HALF_ROW = 18;
 
     let button, list, foot, clearButton, saveButton, doneButton;
     let docked = false, unfolded = '', typingTimer = 0;
@@ -87,7 +87,8 @@ const FilterList = (() => {
             clearTimeout(typingTimer);
             typingTimer = setTimeout(stopTyping, 300);
         });
-        new ResizeObserver(cutThroughRow).observe(rows.get('date').body); // also another month
+        const sizes = new ResizeObserver(cutThroughRow); // another month, or the browser's bar comes and goes
+        for (const { body } of rows.values()) sizes.observe(body);
         const phone = window.matchMedia('(max-width: 768px)');
         phone.addEventListener('change', () => dock(phone.matches));
         dock(phone.matches);
@@ -99,17 +100,21 @@ const FilterList = (() => {
     }
 
     /**
-     * A calendar of six weeks leaves no room for the last filters. The list then ends in the
-     * middle of a row, not between two, or nothing would show that it goes on.
+     * What is longer than its room ends in the middle of a row, not between two, or nothing
+     * would show that it goes on: a menu, or the list itself, when a calendar of six weeks
+     * leaves no room for the last filters.
      */
     function cutThroughRow() {
         list.style.removeProperty('--filter-list-spare');
-        if (unfolded !== 'date' || list.scrollHeight <= list.clientHeight) return;
-        const end = foot.getBoundingClientRect().top;
-        const boxes = KINDS.map(kind => {
-            const { top, height } = rows.get(kind).item.getBoundingClientRect();
-            return { seen: end - top - list.scrollTop, height };
-        });
+        if (!unfolded || list.classList.contains('is-typing')) return;
+        const isLong = element => element.scrollHeight > element.clientHeight;
+        const menu = unfolded === 'date' ? null : menuOf(unfolded), scroller = menu || list;
+        if (!isLong(scroller) || (menu && isLong(list))) return; // a menu in a list that scrolls is as small as it gets
+        const end = menu ? menu.getBoundingClientRect().bottom : foot.getBoundingClientRect().top;
+        const boxes = (menu ? [...menu.querySelectorAll('label')] : KINDS.map(kind => rows.get(kind).item)).map(row => {
+            const { top, height } = row.getBoundingClientRect();
+            return { seen: end - top - scroller.scrollTop, height };
+        }).filter(({ height }) => height); // not the rows of a folded group
         if (boxes.some(({ seen, height }) => seen >= LEAST_CUT && seen <= height - LEAST_CUT)) return;
         const last = boxes.findLast(({ seen, height }) => seen > height - LEAST_CUT);
         if (last) list.style.setProperty('--filter-list-spare', `${Math.round(last.seen - last.height + HALF_ROW)}px`);
@@ -161,6 +166,7 @@ const FilterList = (() => {
             body.hidden = !isOpen;
             setMenuOpen(name, isOpen);
         }
+        cutThroughRow();
         if (kind) rows.get(kind).item.scrollIntoView({ block: 'nearest' });
         onToggle();
     }

@@ -142,9 +142,8 @@
         margin-bottom: 3px;
     }
 
-    /* Smaller tag buttons inside the sheet */
-    #sheet .tag-button {
+    /* In the search results. The chips of a card are sized in popups.css. */
+    #sheet #results-container .tag-button {
         font-size: 0.95em;
-        padding: 3px 6px;
     }
 }

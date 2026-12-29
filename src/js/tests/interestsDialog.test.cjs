@@ -178,9 +178,9 @@ test('sharing says how it went inside the dialog; deleting closes it and can be 
     t.press('Share');
     assert.deepEqual([t.shared[0].title, t.shared[0].url, status.textContent], ['Late sets', t.I.linkTo(t.I.get(id)), 'Link copied']);
     t.press('Delete');
-    assert.deepEqual([t.I.all().length, t.dialog.open, t.toasts[0][0], t.row.hidden], [0, false, 'Deleted “Late sets”', true]);
+    assert.deepEqual([t.I.all().length, t.dialog.open, t.toasts[0][0], t.inRow()], [0, false, 'Deleted “Late sets”', ['+']]);
     t.toasts[0][1].run();
-    assert.deepEqual([t.inRow(), t.row.hidden], [['[Everything]', '★', 'Late sets', '+'], false]);
+    assert.deepEqual(t.inRow(), ['[Everything]', '★', 'Late sets', '+']);
 });
 
 test('one with nothing in it is gone when its page closes, and so is a new one that was left as it began', () => {
@@ -242,27 +242,17 @@ test('filters are saved on top of places only where one interest can say it', ()
     assert.equal(canSave(), false);
 });
 
-test('what is of no interest is found among tags, words, places and events', async () => {
-    const t = setup();
-    t.D.open('disliked');
-    assert.deepEqual((await t.type('jazz')).map(([, hint]) => hint), ['Tag', 'Tag', 'Tag', 'Kind of venue', 'Any event with these words', '1 Main St, Brooklyn, NY 11215', 'Place', 'Place', 'Main Hall']);
-    t.all('.interest-result').at(-1).click();
-    await t.type('jazz');
-    await t.enter();
-    assert.deepEqual(plain(t.R.entries()).map(({ type, id, stance }) => [type, id, stance]), [['event', '3', -1], ['tag', 'jazz', -1]]);
-    assert.deepEqual(t.texts('.interest-chip'), ['Jazz Brunch', 'Jazz']);
-    t.all('.interest-chip')[0].click();
-    assert.deepEqual(t.R.entries().length, 1);
-});
-
-
-test('the row is there once something is saved, and one press shows just that', () => {
+test('the plus is always there, the others once something is saved, and one press shows just that', () => {
     const t = setup();
     t.ctx.OwnRow.paint();
-    assert.equal(t.row.hidden, true);
+    assert.deepEqual([t.row.hidden, t.inRow(), t.row.classList.contains('has-plus-only')], [false, ['+'], true]);
+    t.pressRow('+');
+    assert.equal(t.dialog.open, true);
+    t.dialog.close();
+    assert.deepEqual(t.inRow(), ['+'], 'nothing was put in it');
     t.starred.hasAny = true;
     t.ctx.OwnRow.paint();
-    assert.deepEqual([t.row.hidden, t.inRow()], [false, ['[Everything]', '★', '+']]);
+    assert.deepEqual([t.inRow(), t.row.classList.contains('has-plus-only')], [['[Everything]', '★', '+'], false]);
     const a = t.I.add({ name: 'A', tags: [['Jazz', 'selected']] });
     assert.deepEqual(t.inRow(), ['[Everything]', '★', 'A', '+'], 'one alone is all there is');
     const b = t.I.add({ name: 'B', tags: [['Art', 'selected']] });
@@ -273,7 +263,7 @@ test('the row is there once something is saved, and one press shows just that', 
     t.pressRow('All mine');
     assert.deepEqual(t.inRow(), ['Everything', '★', '[All mine]', 'A', 'B', '+']);
     t.pressRow('A');
-    assert.deepEqual([plain(t.I.selection()), t.dialog.open], [[a.id], undefined], 'only this one now');
+    assert.deepEqual([plain(t.I.selection()), t.dialog.open], [[a.id], false], 'only this one now');
     t.pressRow('A');
     assert.deepEqual([t.dialog.open, t.dialog.querySelector('#interest-name').value], [true, 'A'], 'its page, the second time');
 });
@@ -360,7 +350,7 @@ test('an interest has a color and an icon of its own, and until then the usual c
     assert.deepEqual([look().hidden, t.all('.interest-swatch').length, pressed(t.all('.interest-swatch')), pressed(choices())], [false, 12, ['Sand'], ['Saxophone']], 'what it has is lit');
 
     swatch('Pink').click();
-    assert.deepEqual([t.I.get(id).color, tile().style['--own'], pressed(t.all('.interest-swatch'))], ['pink', 'var(--paper-social)', ['Pink']]);
+    assert.deepEqual([t.I.get(id).color, tile().style['--own'], pressed(t.all('.interest-swatch'))], ['pink', 'var(--paper-pink)', ['Pink']]);
     assert.deepEqual([await find('pizz'), await find('doily'), await find('🍕'), await find('xyz')], [['Slice of pizza'], ['Lace'], ['Slice of pizza'], []], 'by any of its names, or the emoji; not what is not there');
     assert.equal(look().querySelector('.interest-note').hidden, false);
     await find('pizza');
@@ -369,9 +359,9 @@ test('an interest has a color and an icon of its own, and until then the usual c
 
     // The row has both
     const inRow = t.row.children.find(el => el.querySelector('.own-label')?.textContent === 'Nights');
-    assert.deepEqual([icon(inRow), inRow.style['--own']], ['noto-pizza', 'var(--paper-social)']);
+    assert.deepEqual([icon(inRow), inRow.style['--own']], ['noto-pizza', 'var(--paper-pink)']);
     t.I.setSelection([id]);
-    assert.equal(t.document.documentElement.style['--own'], 'var(--paper-social)', 'for what the list and the cards say it matched');
+    assert.equal(t.document.documentElement.style['--own'], 'var(--paper-pink)', 'for what the list and the cards say it matched');
 
     // Escape folds it before it closes the page
     let isStopped = false;

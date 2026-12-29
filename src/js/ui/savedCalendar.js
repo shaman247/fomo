@@ -25,7 +25,7 @@ const SavedCalendar = (() => {
 
     function kept() {
         const inOrder = ids => ids.filter(Boolean).sort((a, b) => a - b);
-        return { events: inOrder(DiscoveryRanking.entries().filter(e => e.type === 'event' && e.stance === 1).map(e => Number(/^\d+$/.exec(e.id)))),
+        return { events: inOrder(DiscoveryRanking.entries().filter(e => e.type === 'event').map(e => Number(/^\d+$/.exec(e.id)))),
             places: inOrder(Interests.followed()) };
     }
 

@@ -273,25 +273,6 @@ test('tags of a shared link apply once, when the dates that have them arrive', (
     assert.equal(renders.length, 1);
 });
 
-test('the menu says when the events were updated, and stands out once that is days ago', () => {
-    const { app, context } = harness();
-    const classes = new Set();
-    const element = { hidden: true, classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
-    context.document.getElementById = id => (id === 'data-updated' ? element : null);
-    app._showDataDate();
-    assert.equal(element.hidden, true, 'exports without a date show nothing');
-    // 11 p.m. in the city is the next day in UTC.
-    app.state.manifest.exportedAt = new Date(Date.now() - 86400000).toISOString().slice(0, 10) + 'T03:00:00+00:00';
-    app._showDataDate();
-    assert.equal(element.hidden, false);
-    assert.match(element.textContent, /Updated [A-Z][a-z]{2} \d{1,2}$/);
-    assert.equal(classes.has('stale'), false);
-    app.state.manifest.exportedAt = '2026-10-02T03:00:00+00:00';
-    app._showDataDate();
-    assert.match(element.textContent, /Updated Oct 1, \d+\sdays\sago$/);
-    assert.equal(classes.has('stale'), true);
-});
-
 test('the loading pill says what is missing and offers another try', () => {
     const { app, loader, context } = harness();
     const parts = Object.fromEntries(['.phase2-label', '.phase2-progress', '.phase2-spinner', '.phase2-retry']

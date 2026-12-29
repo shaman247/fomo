@@ -86,14 +86,14 @@
     color: var(--ink);
 }
 
-/* On the right. The words may run over it, on an outline in the color of the block. */
+/* On the right, as high as the block but for a little room around it; on a small phone a
+   long name keeps half of the width. The words may run over it, on an outline in the color
+   of the block. */
 .event-card-art.event-icon {
     position: absolute;
-    top: 7px;
-    right: 12px;
-    bottom: 7px;
+    inset: 7px 8px 7px auto;
     width: auto !important;
-    height: min(124px, 100% - 14px) !important;
+    height: min(100% - 14px, 48vw) !important;
     margin: auto 0;
     aspect-ratio: 1;
     pointer-events: none;
@@ -158,7 +158,7 @@
 .event-card-name .save-toggle[aria-pressed] {
     width: 28px;
     height: 28px;
-    margin: 0 84px 0 2px; /* the end of the name goes to the next line before the star gets onto the picture */
+    margin: 0 104px 0 2px; /* the end of the name goes to the next line before the star gets onto the picture */
     background: color-mix(in srgb, currentColor 14%, transparent);
     color: inherit;
     font-size: 19px;
@@ -198,6 +198,11 @@
 
 .event-card-place b {
     font-weight: 700;
+}
+
+/* As far from the buttons as the lines about its dates are */
+.event-card-place:has(+ .popup-actions) {
+    padding-bottom: 10px;
 }
 
 .event-card-dates {
@@ -334,12 +339,16 @@
 
 /* === Format and Tags === */
 .popup-tags-container {
-    gap: 5px;
+    gap: 4px;
     padding-top: 11px;
 }
 
+.maplibre-popup-content :is(.tag-button, .tag-keyword) {
+    padding: 2px 6px;
+    font-size: 16px;
+}
+
 .maplibre-popup-content .tag-button {
-    padding: 3px 7px;
     background: color-mix(in srgb, var(--tertiary-bg) 62%, transparent);
     color: var(--primary-text);
 }
@@ -679,7 +688,7 @@
 }
 
 .popup-calendar-date {
-    padding: 5px 14px;
+    padding: 5px 12px;
     font-size: 15px;
 }
 
@@ -687,8 +696,8 @@
     display: flex;
     align-items: center;
     box-sizing: border-box;
-    min-height: 36px;
-    padding: 7px 14px;
+    min-height: 30px;
+    padding: 5px 12px;
     color: var(--primary-text);
     font-weight: 580;
     letter-spacing: -0.02em;
@@ -745,8 +754,8 @@
     }
 
     .maplibre-popup-content .tag-button {
-        border-width: 4px 0;
-        border-radius: 5px / 9px;
+        border-width: 3px 0;
+        border-radius: 5px / 8px;
     }
 
     .popup-actions {
@@ -767,11 +776,6 @@
 
 /* === Phones === */
 @media (max-width: 768px) {
-    /* The sheet's grip is above it, in the same color */
-    .event-card-head {
-        padding-top: 1px;
-    }
-
     /* Drags the sheet, as the grip does (js/ui/sheet.js) */
     .sheet-detail :is(.event-card-head, .venue-card-head) {
         touch-action: none;

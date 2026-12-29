@@ -92,7 +92,7 @@ function structured(array $event, ?array $venue, array $dates, string $url, stri
 $row = function (array $e, array $o, bool $isUnderDay = false) use ($withNow): string {
     $line = is_live($o) ? live_text($o)
         : ($isUnderDay && !$o['isRun'] ? (hours($o) ?: 'No time listed') : date_line($o, true));
-    return '<li><a href="' . h(page_path('event', $e) . $withNow) . '"><img src="/images/event-icons/' . h($e['icon']) . '" alt="" width="26" height="26" loading="lazy">'
+    return '<li><a href="' . h(page_path('event', $e) . $withNow) . '">' . row_icon($e)
         . '<span><b>' . h(plain($e['name'])) . '</b><small' . (is_live($o) ? ' class="live"' : '') . '>' . h($line) . '</small></span></a></li>';
 };
 $isOver = $kind === 'event' && !$next;

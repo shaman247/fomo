@@ -228,27 +228,26 @@ test('a link with nonsense in it opens the map', () => {
 
 test('tags and words that were liked before become an interest, once', () => {
     const liked = [{ type: 'tag', id: 'jazz', label: 'Jazz', stance: 1 }, { type: 'term', id: 'contra dance', label: 'Contra dance', stance: 1 }];
-    const rest = [{ type: 'tag', id: 'golf', label: 'Golf', stance: -1 }, { type: 'event', id: '5', label: 'New', stance: 1 }];
+    const rest = [{ type: 'event', id: '5', label: 'New', stance: 1 }];
     const { I, R, store } = setup({ [OLD_KEY]: [...liked, ...rest] });
     assert.deepEqual(plain(I.all()).map(({ name, tags }) => [name, tags]), [['What I like', [['Jazz', 'selected'], ['word:contra dance', 'selected']]]]);
     assert.deepEqual(JSON.parse(store.get(OLD_KEY)), rest);
-    assert.deepEqual([I.on(), R.stance('tag', 'Jazz'), R.stance('term', 'contra dance')], [null, 1, 1], 'nothing is left out, and they still come first');
+    assert.deepEqual([I.on(), R.has('tag', 'Jazz'), R.has('term', 'contra dance')], [null, true, true], 'nothing is left out, and they still come first');
     I.remove(I.all()[0].id);
-    assert.equal(R.stance('tag', 'Jazz'), 0);
+    assert.equal(R.has('tag', 'Jazz'), false);
     assert.equal(setup(store).I.all().length, 0);
 
     const noRoom = setup({ [OLD_KEY]: liked }, { isFull: true });
     assert.deepEqual([noRoom.I.canPersist(), noRoom.I.all().length, JSON.parse(noRoom.store.get(OLD_KEY)).length], [false, 1, 2], 'nothing is lost where nothing can be saved');
 });
 
-test('events with what is in an interest come first; what is of no interest stays last', () => {
+test('events with what is in an interest come first, and it is not kept twice', () => {
     const { I, R } = setup();
-    R.set('tag', 'golf', 'Golf', -1);
     const a = add(I, ['Jazz', 'Golf', ['Loud', 'forbidden']]);
-    assert.deepEqual(['Jazz', 'Golf', 'Loud'].map(tag => R.stance('tag', tag)), [1, -1, 0]);
-    assert.equal(R.entries().length, 1, 'they are not kept twice');
+    assert.deepEqual(['Jazz', 'Golf', 'Loud'].map(tag => R.has('tag', tag)), [true, true, false]);
+    assert.equal(R.entries().length, 0);
     I.remove(a.id);
-    assert.equal(R.stance('tag', 'Jazz'), 0);
+    assert.equal(R.has('tag', 'Jazz'), false);
 });
 
 test('a tag that has a new name now is found under it', () => {
@@ -383,9 +382,9 @@ test('the places one follows are the first of one\'s own, and gone with the last
     I.follow({ id: 80, name: 'Hall' });
     assert.deepEqual(plain([I.all().map(({ id }) => id), I.followed(), I.isFollowed(70), I.on()]), [[I.PLACES, jazz.id], [70, 80], true, [jazz.id]]);
     assert.deepEqual(said().map(({ isView }) => isView), [false, false], 'what is shown stays as it is');
-    assert.equal(R.stance('place', 'id:70'), 0, 'only what is on says what comes first');
+    assert.equal(R.has('place', 'id:70'), false, 'only what is on says what comes first');
     I.setSelection([I.PLACES]);
-    assert.deepEqual([I.label(), R.stance('place', 'id:70'), I.whyOf(event(1, []), at(70))], ['My Places', 1, ''], 'no row has to say it');
+    assert.deepEqual([I.label(), R.has('place', 'id:70'), I.whyOf(event(1, []), at(70))], ['My Places', true, ''], 'no row has to say it');
     I.unfollow(80);
     I.unfollow(70);
     assert.deepEqual([I.on(), I.followed().length, stored().interests.map(({ id }) => id)], [null, 0, [jazz.id]]);
@@ -403,7 +402,7 @@ test('under all of one\'s own a place counts once, however many interests have i
 });
 
 const starred = [{ type: 'place', id: 'id:70', label: 'Club — 1 Main St', stance: 1 }, { type: 'place', id: 'old hall|2 main st', label: 'Old Hall — 2 Main St', stance: 1 }];
-const other = [{ type: 'place', id: 'id:90', label: 'Dull', stance: -1 }, { type: 'event', id: '5', label: 'New', stance: 1 }];
+const other = [{ type: 'event', id: '5', label: 'New', stance: 1 }];
 
 test('places that had a star are followed now; the saved events stay', () => {
     const { I, R, store, said } = setup({ [OLD_KEY]: [...starred, ...other] });

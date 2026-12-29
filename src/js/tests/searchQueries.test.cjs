@@ -36,7 +36,7 @@ function app({ inView = EVENTS.map(event => event.id), active = ['Today'], event
         performance, setTimeout,
         __CITY__: { neighborhoodSelector: { groups: { Metropolis: ['Riverside', 'Oldtown'] } } },
         Constants: { DISTANCE: { MAX_PROXIMITY_METERS: 50000 } },
-        DiscoveryRanking: { score: () => 0, stance: () => 0, placeKey: () => '' },
+        DiscoveryRanking: { score: () => 0, has: () => false, placeKey: () => '' },
         UIManager: { activePresets: () => active }
     });
     const maps = ctx.DataManager.buildTagHierarchyMaps({ tags: TAGS });

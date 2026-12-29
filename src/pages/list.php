@@ -54,7 +54,8 @@ $rows = mixed(choose_events($from, $to, $filters));
 $total = count($rows);
 $pages = max(1, (int) ceil($total / SHOWN));
 $shown = array_slice($rows, ($number - 1) * SHOWN, SHOWN);
-usort($shown, fn($a, $b) => [$a['left'][0]['start'], $a['id']] <=> [$b['left'][0]['start'], $b['id']]);
+$order = fn(array $row): array => [$row['left'][0]['day'], !$row['left'][0]['isTimed'], $row['left'][0]['start'], $row['id']]; // within a day, last what has no listed time, as in the app
+usort($shown, fn($a, $b) => $order($a) <=> $order($b));
 $runs = $number === 1 ? array_slice(choose_runs($from, $to, $filters), 0, RUNS_SHOWN) : [];
 
 $in = $chosen['area'] !== null ? $areas[$chosen['area']]['name'] : lists()['region'];
@@ -100,7 +101,7 @@ $entry = function (array $row) use ($records, $link): string {
     $when = $o['isRun'] ? date_line($o) : (is_live($o) ? live_text($o) : (hours($o) ?: 'No time listed'));
     $source = web_links($event)[0] ?? null;
     $place = array_filter(is_online_only($event) ? ['Online', online_host($venue)] : [$venue ? plain($venue['name']) : null, local_area($venue)]);
-    return '<li><a href="' . h($link(page_path('event', $event))) . '"><img src="/images/event-icons/' . h($event['icon']) . '" alt="" width="26" height="26" loading="lazy">'
+    return '<li><a href="' . h($link(page_path('event', $event))) . '">' . row_icon($event)
         . '<span><b>' . h(plain($event['name'])) . '</b><small' . (is_live($o) ? ' class="live"' : '') . '>' . h($when . ($more ? " and $more more" . ($more > 1 ? ' times' : ' time') : '')) . '</small>'
         . ($place ? '<small> · ' . h(implode(', ', $place)) . '</small>' : '') . ($event['free'] ? '<small> · <strong>Free</strong></small>' : '') . '</span></a>'
         . ($event['text'] !== '' ? '<p>' . h(shorten(plain($event['text']), 180)) . '</p>' : '')

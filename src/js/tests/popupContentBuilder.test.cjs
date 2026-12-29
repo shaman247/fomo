@@ -56,7 +56,7 @@ function setup({ userAgent = '', maxTouchPoints = 0 } = {}) {
         vm.runInContext(`${fs.readFileSync(path.join(__dirname, '..', file), 'utf8')}\nthis.${name} = ${name};`, context);
     }
     const builder = context.PopupContentBuilder;
-    context.FormatColors.configure({ Performance: ['Concert'], Gathering: ['Service'], Participatory: ['Storytime'] });
+    context.FormatColors.configure({ Shows: ['Concert'], Meetings: ['Service'], Activities: ['Storytime'] });
     const found = { of: undefined };
     context.Utils.configureTagKinds({ Bebop: ['Jazz'] });
     builder.init({ getFound: () => found.of, createInteractiveTagButton: tag => {
@@ -99,11 +99,10 @@ const rowIds = root => rowsOf(root).map(row => row.closest('[data-event-id]').da
 const nameOf = root => root.querySelector('.event-card-name').childNodes[0].textContent;
 
 test('a venue opens as the card of one event, on the color of its format, with the others below', () => {
-    const { document, open, event, context } = setup();
+    const { open, event, context } = setup();
     const root = open([event(1, { event_type: 'Concert' }), event(2), event(3, { event_type: 'Service' })], { area: 'Old Town' });
-    const paper = context.FormatColors.paper('Performance');
+    const paper = context.FormatColors.paper('Shows');
     assert.equal(cardOf(root).style['--paper'], paper);
-    assert.equal(document.documentElement.style['--card-paper'], paper, 'the grip of the sheet lies on it too');
     assert.equal(nameOf(root), 'Event 1');
     assert.equal(root.querySelector('.event-card-time').textContent, '7pmtoday');
     assert.equal(root.querySelector('.event-card-place').textContent, 'Venue · Old Town');

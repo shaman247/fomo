@@ -1,8 +1,8 @@
 /**
  * Rail and ferry lines on the map, each in its own color, lines that share a tunnel side by
  * side, and the nearest stops in an event's card. Quiet until you are close enough to use
- * them: stops from zoom 12.5, their lines' badges from 14 and names from 14.6. A button by
- * the zoom buttons takes them off the map, which is remembered; the cards keep their stops.
+ * them: stops from zoom 12.5, their lines' badges from 14 and names from 14.6. An option in
+ * the settings takes them off the map, which is remembered; the cards keep their stops.
  *
  * The data is a file of the city config (`transit`; no file, no transit lines):
  *   systems   {id: {name, short, kind, badge, color, routes: {id: color}}}
@@ -21,7 +21,7 @@ const TransitLines = (() => {
     const MOST_IN_A_ROW = 7;                                                            // badges on the map
     const WALK = { most: 1600, further: 320, others: 900, detour: 1.25, perMinute: 80 }; // meters
 
-    let map = null, button = null, isShown = true, paintedTheme = '';
+    let map = null, isOn = Utils.SafeStorage.getItem(STORAGE_KEY) !== 'off', paintedTheme = '';
     let systems = {}, lines = null, stations = [];
     let loading = null;
 
@@ -186,50 +186,37 @@ const TransitLines = (() => {
 
     /** Puts on the map what is missing there: at first, and after a change of theme, which drops every layer. */
     function draw() {
-        if (!lines || !map.style) return;
+        if (!lines || !map?.style) return;
         const hasLayers = Boolean(map.getLayer(BADGE_LAYER));
-        if (!hasLayers && (!isShown || !map.isStyleLoaded())) return;
+        if (!hasLayers && (!isOn || !map.isStyleLoaded())) return;
         if (!hasLayers) addLayers();
-        const theme = Utils.getCurrentTheme(), visibility = isShown ? 'visible' : 'none';
-        if (isShown && paintedTheme !== theme) paint(theme);
+        const theme = Utils.getCurrentTheme(), visibility = isOn ? 'visible' : 'none';
+        if (isOn && paintedTheme !== theme) paint(theme);
         for (const id of LAYERS) {
             if ((map.getLayoutProperty(id, 'visibility') || 'visible') !== visibility) map.setLayoutProperty(id, 'visibility', visibility);
         }
     }
 
-    function toggle() {
-        isShown = !isShown;
-        if (isShown) Utils.SafeStorage.removeItem(STORAGE_KEY); else Utils.SafeStorage.setItem(STORAGE_KEY, 'off');
-        button.setAttribute('aria-pressed', String(isShown));
-        draw();
-    }
+    const isAvailable = () => Boolean(globalThis.__CITY__?.transit);
+    const isShown = () => isOn;
 
-    function createToggle() {
-        const toggleButton = document.createElement('button');
-        toggleButton.type = 'button';
-        toggleButton.id = 'transit-toggle';
-        toggleButton.title = 'Show transit lines';
-        toggleButton.setAttribute('aria-label', 'Transit lines');
-        toggleButton.setAttribute('aria-pressed', String(isShown));
-        toggleButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-4.4 0-8 .5-8 4v9.500A3.500 3.500 0 0 0 7.500 19L6 20.500v.5h2.200l2-2h3.600l2 2H18v-.5L16.500 19a3.500 3.500 0 0 0 3.500-3.500V6c0-3.500-3.600-4-8-4Zm-4.500 15a1.500 1.500 0 1 1 0-3 1.500 1.500 0 0 1 0 3Zm3.500-7H6V6h5v4Zm2 0V6h5v4h-5Zm3.500 7a1.500 1.500 0 1 1 0-3 1.500 1.500 0 0 1 0 3Z"/></svg>';
-        toggleButton.addEventListener('click', toggle);
-        return toggleButton;
+    /** @param {boolean} on - Whether the map has them, now and the next time */
+    function setShown(on) {
+        isOn = on;
+        if (isOn) Utils.SafeStorage.removeItem(STORAGE_KEY); else Utils.SafeStorage.setItem(STORAGE_KEY, 'off');
+        draw();
+        if (isOn) load().then(draw); // the file is asked for when they are shown first
     }
 
     /**
-     * Adds the button and the lines. Called when the app has started: nothing waits for it.
+     * Adds the lines. Called when the app has started: nothing waits for it.
      * @param {maplibregl.Map} mapInstance
      */
     function init(mapInstance) {
-        if (!globalThis.__CITY__?.transit) return;
+        if (!isAvailable()) return;
         map = mapInstance;
-        isShown = Utils.SafeStorage.getItem(STORAGE_KEY) !== 'off';
-        button = createToggle();
-        document.querySelector('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-group')?.prepend(button);
         for (const type of ['style.load', 'idle']) map.on(type, () => queueMicrotask(draw));
-        if (isShown) load().then(draw);
-        // Shown later: the file is asked for then
-        button.addEventListener('click', () => { if (isShown) load().then(draw); });
+        if (isOn) load().then(draw);
     }
 
     // ========================================
@@ -264,7 +251,7 @@ const TransitLines = (() => {
     /** "F G  Carroll St  16 min walk", one line per stop. Filled in when the file has loaded. */
     function createNearby(venue) {
         const at = { lat: Number(venue.lat), lng: Number(venue.lng) };
-        if (!globalThis.__CITY__?.transit || !Number.isFinite(at.lat) || !Number.isFinite(at.lng)) return null;
+        if (!isAvailable() || !Number.isFinite(at.lat) || !Number.isFinite(at.lng)) return null;
         const box = document.createElement('div');
         box.className = 'transit-nearby';
         const fill = () => box.append(...nearest(at).map(station => {
@@ -281,5 +268,5 @@ const TransitLines = (() => {
         return box;
     }
 
-    return { init, load, nearest, createNearby };
+    return { init, load, isAvailable, isShown, setShown, nearest, createNearby };
 })();

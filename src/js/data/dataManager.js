@@ -1031,7 +1031,8 @@ const DataManager = (() => {
         });
 
         return { childrenOf, parentsOf, descendantsOf, hierarchyTagsSet, tagEmojiMap, tagSearchTerms,
-            formats: data.formats || {}, formatLabels: data.format_labels || {}, formatOnlyTags: new Set(data.format_only_tags || []),
+            // Exports from before 2026-12-29 have only the former groups, which old links still name
+            formats: data.format_groups || data.formats || {}, formerFormats: data.formats || {}, formatLabels: data.format_labels || {}, formatOnlyTags: new Set(data.format_only_tags || []),
             tagRedirects: data.tag_redirects || {},
             neighborhoodTags: new Set(['Neighborhood', 'venue:Neighborhood', ...(descendantsOf.Neighborhood || []), ...(descendantsOf['venue:Neighborhood'] || [])]),
             tagIconMap: { ...(data.icon_ids || {}) } };

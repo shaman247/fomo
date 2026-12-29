@@ -149,8 +149,30 @@ const IconManager = (() => {
         promise.catch(() => { if (rendered.get(key) === promise) rendered.delete(key); });
         return promise;
     }
+    /**
+     * Sizes a picture by what is drawn: most artwork has an empty edge, of up to a fifth of
+     * its side. The drawing fills the square slot, against its right side.
+     */
+    function fillSlot(img, { data, width }) {
+        const edge = width * (1 - UI_SPRITE.art / UI_SPRITE.size) / 2, side = width - 2 * edge;
+        let left = width, top = width, right = 0, bottom = 0;
+        for (let i = 3; i < data.length; i += 4) {
+            if (data[i] < 26) continue; // a shadow's last trace
+            const x = (i >> 2) % width, y = Math.floor((i >> 2) / width);
+            left = Math.min(left, x);
+            right = Math.max(right, x + 1);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y + 1);
+        }
+        if (right <= left) return;
+        const scale = side / Math.max(right - left, bottom - top);
+        const x = 1 - scale * (right - edge) / side, y = .5 - scale * ((top + bottom) / 2 - edge) / side;
+        img.style.transformOrigin = '0 0';
+        img.style.transform = `translate(${(x * 100).toFixed(2)}%, ${(y * 100).toFixed(2)}%) scale(${scale.toFixed(4)})`;
+    }
+    /** `fill`: the drawing takes all of the slot, without the space icons have around them. */
     function createElement(record, { onAccent = () => {}, onPendingAccent = onAccent,
-        className = 'popup-event-emoji event-icon', resolveRecord = null } = {}) {
+        className = 'popup-event-emoji event-icon', resolveRecord = null, fill = false } = {}) {
         const span = document.createElement('span');
         span.className = className;
         span.classList.add('event-icon');
@@ -170,7 +192,8 @@ const IconManager = (() => {
                 img.alt = '';
                 img.width = img.height = 24;
                 img.style.cssText = 'width:100%;height:100%;object-fit:contain;box-sizing:border-box;';
-                img.style.padding = '6.25%';
+                if (fill) fillSlot(img, result.pixels);
+                else img.style.padding = '6.25%';
                 img.onload = () => {
                     if (!stillCurrent()) return;
                     span.replaceChildren(img);

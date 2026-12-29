@@ -36,7 +36,7 @@ function setup({ formatLabels, style = {} } = {}) {
     const changes = [];
     const onChange = id => () => changes.push(id);
     const Format = get('FormatSelector'), Area = get('NeighborhoodSelector'), Tag = get('TagSelector'), Venue = get('VenueSelector');
-    Format.init({ Performance: ['Concert', 'Theater'], Social: ['Party'] }, null, onChange('format'), formatLabels);
+    Format.init({ Shows: ['Concert', 'Theater'], Parties: ['Party', 'Mixer'] }, null, onChange('format'), formatLabels);
     Area.init({ North: ['Hill', 'Valley'] }, ['North', 'Hill', 'Valley'], null, onChange('area'));
     Tag.init({ childrenOf: tree, names, onChange: onChange('tag') });
     Venue.init({ childrenOf: tree, names, onChange: onChange('venue') });
@@ -106,10 +106,10 @@ test('format rows, the button and the panel width use the label people read', ()
     const width = h => { h.count(h.events); h.panels.format.toggle('open'); return parseFloat(h.panels.format.panel.style.width); };
     const plain = setup({ style }), plainWidth = width(plain);
     const h = setup({ style, formatLabels: { Concert: 'Live music on a stage' } });
-    assert.equal(width(h) - plainWidth, ('Live music on a stage'.length - 'Performance'.length) * 8, 'the longest text sets the width');
+    assert.equal(width(h) - plainWidth, ('Live music on a stage'.length - 'All Events'.length) * 8, 'the longest text sets the width');
     const { format } = h.panels;
-    change(format.row('Performance'), true);
-    format.panel.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Expand Performance').click();
+    change(format.row('Shows'), true);
+    format.panel.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Expand Shows').click();
     assert.equal(format.row('Concert'), undefined);
     change(format.row('Live music on a stage'), false);
     assert.deepEqual([...h.Format.selection()], ['Theater']);
@@ -124,13 +124,13 @@ test('checkboxes change the filters and each other', () => {
     for (const { toggle } of Object.values(h.panels)) toggle('open');
     const { format, neighborhood, tag } = h.panels;
 
-    assert.equal(format.row('Performance').checked, false, 'only All Events is ticked at first');
-    change(format.row('Performance'), true);
+    assert.equal(format.row('Shows').checked, false, 'only All Events is ticked at first');
+    change(format.row('Shows'), true);
     assert.deepEqual([...h.Format.selection()], ['Concert', 'Theater']);
     assert.equal(format.row('All Events').indeterminate, true);
     change(format.row('All Events'), true);
     assert.equal(h.Format.selection(), null);
-    assert.equal(format.row('Performance').checked, false);
+    assert.equal(format.row('Shows').checked, false);
     change(format.row('All Events'), false);
     assert.equal(format.row('All Events').checked, true, 'all events cannot be unticked, only narrowed');
 

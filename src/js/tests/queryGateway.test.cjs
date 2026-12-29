@@ -70,7 +70,7 @@ test('invalid, zero-result and incomplete-data queries never silently widen', as
     assert.equal(partial.gateway.active(), false);
 });
 test('either wording finds a format, and its chip shows the clearer one', async () => {
-    const hierarchy = { tags: [], formats: { Gathering: ['Service'], Participatory: ['Drop-In Service', 'Open Practice'] },
+    const hierarchy = { tags: [], format_groups: { Meetings: ['Service'], Activities: ['Drop-In Service', 'Open Practice'] },
         format_labels: { Service: 'Worship Service', 'Drop-In Service': 'Walk-In Help', 'Open Practice': 'Drop-In Activity' } };
     const find = async (g, text) => (await g.dispatch('lookup_catalog', { kinds: ['format'], text, match: 'exact' })).items.map(r => r.name);
     const chips = async f => {

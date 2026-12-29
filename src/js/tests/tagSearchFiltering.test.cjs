@@ -10,7 +10,7 @@ function app(venueLabels = {}) {
         __CITY__: {venueSelector: {labels: venueLabels}, conditionTags: ['Free', 'Age']},
         Constants: { DISTANCE: { MAX_PROXIMITY_METERS: 50000 } },
         FormatColors: { categoryFor: () => 'Other' },
-        DiscoveryRanking: { score: e => e.preferenceScore || 0, stance: () => 0, placeKey: () => '' }
+        DiscoveryRanking: { score: e => e.preferenceScore || 0, has: () => false, placeKey: () => '' }
     });
     for (const [file, name] of [['core/utils.js','Utils'], ['core/schedule.js','Schedule'], ['data/dataManager.js','DataManager'],
         ['data/searchManager.js','SearchManager'], ['data/filterManager.js','FilterManager']]) {

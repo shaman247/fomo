@@ -130,7 +130,6 @@ const Analytics = (() => {
         ['.flatpickr-preset-btn', 'date_preset'],
         ['#feedback-btn', 'feedback_open'],
         ['#list-toggle, .sheet-drag-area', 'list_toggle'],
-        ['#transit-toggle', 'transit_toggle'],
         ['.saved-active #results-container .list-row', 'favorite_open'],
         ['#results-container .list-row', 'list_event_open'],
         ['.tag-button, .tag-keyword', 'tag_click']
@@ -142,7 +141,8 @@ const Analytics = (() => {
         ['#neighborhood-selector-panel', 'filter_area'],
         ['#time-selector-panel', 'filter_time'],
         ['#date-filter-container, .flatpickr-calendar', 'date_change'],
-        ['#theme-options', 'theme_change']
+        ['#theme-options', 'theme_change'],
+        ['#transit-options', 'transit_toggle']
     ];
 
     function start() {

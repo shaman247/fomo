@@ -567,7 +567,7 @@ const PopupContentBuilder = (() => {
         name.append('\u00a0', PreferenceUI.createStar(event));
         if (text.length > LONG_NAME) name.classList.add(text.length > LONGER_NAME ? 'is-longer' : 'is-long');
         name.tabIndex = -1;
-        return create('div', 'event-card-head', IconManager.createElement(event, { className: 'event-card-art' }), time, name);
+        return create('div', 'event-card-head', IconManager.createElement(event, { className: 'event-card-art', fill: true }), time, name);
     }
 
     /** When it comes again: how often or its next dates, and all of them on request. */
@@ -728,8 +728,6 @@ const PopupContentBuilder = (() => {
         const paper = FormatColors.paperOf(event);
         card.dataset.eventId = event.id;
         card.style.setProperty('--paper', paper);
-        // On phones the sheet's grip lies on the block of color too
-        document.documentElement.style.setProperty('--card-paper', paper);
 
         const body = create('div', 'event-card-body'), scroll = create('div', 'event-card-scroll', body);
         if (!isArea(venue)) {

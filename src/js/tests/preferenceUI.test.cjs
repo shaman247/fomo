@@ -15,7 +15,7 @@ function setup(saved = []) {
         CustomEvent: class { constructor(type, { detail } = {}) { Object.assign(this, { type, detail }); } },
         ToastNotifier: { showToast: (text, kind, ms, action) => toasts.push([text, action]) },
         SavedView: { ...closedSaved(), open: () => { shown.push('saved'); },
-            hasAny: () => ctx.DiscoveryRanking.entries().some(e => e.stance === 1 && e.type === 'event') }
+            hasAny: () => ctx.DiscoveryRanking.entries().some(e => e.type === 'event') }
     });
     ctx.PreferenceUI.init();
     return { ctx, document, toasts, shown, stored: () => JSON.parse(store.get(KEY)) };
@@ -47,7 +47,7 @@ test('the first star says where the event went; later the number on the button d
 });
 
 test('a star that cannot be saved says so', () => {
-    const t = setup(Array.from({ length: 200 }, (_, i) => ({ type: 'term', id: `t${i}`, label: `t${i}`, stance: -1 })));
+    const t = setup(Array.from({ length: 200 }, (_, i) => ({ type: 'event', id: String(100 + i), label: `Event ${i}`, stance: 1 })));
     const star = t.ctx.PreferenceUI.createStar(EVENT);
     star.click();
     assert.equal(star.getAttribute('aria-pressed'), 'false');
@@ -57,13 +57,13 @@ test('a star that cannot be saved says so', () => {
 const HALL = { id: 7, name: 'The Old Jazz Hall &amp; Bar', short_name: 'Jazz Hall &amp; Bar', address: '1 Main St' };
 
 test('Follow takes a place among one\'s own and lets it go again', () => {
-    const t = setup([{ type: 'place', id: 'id:7', label: 'Jazz Hall', stance: -1 }]), { PreferenceUI: P, Interests: I, DiscoveryRanking: R } = t.ctx, button = P.createFollowButton(HALL);
+    const t = setup(), { PreferenceUI: P, Interests: I, DiscoveryRanking: R } = t.ctx, button = P.createFollowButton(HALL);
     const look = () => [button.textContent, button.getAttribute('aria-pressed'), button.getAttribute('aria-label')];
     t.document.body.append(button);
     assert.deepEqual(look(), ['Follow', 'false', 'Follow Jazz Hall & Bar']);
     button.click();
     assert.deepEqual(look(), ['Following', 'true', 'Stop following Jazz Hall & Bar']);
-    assert.deepEqual([I.isFollowed(7), R.stance('place', 'id:7')], [true, 1], 'it was of no interest before');
+    assert.deepEqual([I.isFollowed(7), R.has('place', 'id:7')], [true, true]);
     const [[text, action]] = t.toasts;
     assert.deepEqual([text, action.label], ['Following Jazz Hall & Bar', 'Show my places']);
     action.run();

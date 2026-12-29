@@ -332,7 +332,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 this._requestFilterUpdate(true);
                 HistoryManager.push();
             };
-            FormatSelector.init(this.state.formats, urlParams.formats ?? (legacyFormats.length ? FormatSelector.fromLegacyTags(legacyFormats) : null),
+            FormatSelector.init(this.state.formats, urlParams.formats ?? (legacyFormats.length ? FormatSelector.fromLegacyTags(legacyFormats, this.state.formerFormats) : null),
                 onFilterChange, this.state.formatLabels);
             NeighborhoodSelector.init(this.state.tagChildrenOf, this.state.neighborhoodTags,
                 urlParams.neighborhoods ?? (legacyNeighborhoods.length ? NeighborhoodSelector.fromLegacyTags(legacyNeighborhoods) : null), onFilterChange);
@@ -454,23 +454,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Remove tags-collapsed so panel is visible
             this.elements.filterPanel.classList.remove('tags-collapsed');
-        },
-
-        /**
-         * Show in the logo menu when the listings were last updated, and make it
-         * stand out once that is more than two days ago.
-         * @private
-         */
-        _showDataDate() {
-            const element = document.getElementById('data-updated');
-            const exported = new Date(this.state.manifest?.exportedAt || NaN);
-            if (!element || isNaN(exported)) return; // exports from before 2026-12 carry no date
-            const days = Utils.dayIndexInZone(new Date()) - Utils.dayIndexInZone(exported);
-            const stale = days > 2;
-            const date = exported.toLocaleDateString('en-US', { timeZone: CITY.timezone, month: 'short', day: 'numeric' });
-            element.textContent = `🗓️ Updated ${date}${stale ? `, ${days}\u00a0days\u00a0ago` : ''}`;
-            element.classList.toggle('stale', stale);
-            element.hidden = false;
         },
 
         /**
@@ -635,7 +618,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 this._setLoadingProgress(100);
                 this._showMainUI();
-                this._showDataDate();
                 // Time to markers, for Analytics: marked on the first frame that
                 // draws them (startTime = ms since navigation).
                 const markerSource = this.state.dataFromCache ? 'cache' : 'network';
@@ -746,7 +728,6 @@ document.addEventListener('DOMContentLoaded', () => {
             // Viewport aggregates and labels were computed against the old dataset.
             this._viewportCache = null;
             MarkerController.invalidateLabels();
-            this._showDataDate();
             this._showLoadStatus('done');
         },
 
@@ -1128,33 +1109,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     // history entry always stores the PRE-pan camera. On
                     // restore the map jumps back to that camera, so the
                     // fit-pan must re-run (instantly) or the popup reopens
-                    // cut off. Capture the flag now — it may clear before rAF.
+                    // cut off. Capture the flag now — it may clear before then.
                     const restoring = HistoryManager.isRestoring();
                     if (!restoring) Motion.openPopup(popup);
                     if (!popup && Utils.isMobileLayout()) {
                         // Bottom sheet (mobile) — pan marker to visible area above the sheet
                         requestAnimationFrame(() => this._centerAboveSheet(lngLat, restoring ? 0 : Motion.MAP_MS));
                     } else {
-                        // Desktop popup — measure and pan to fit
-                        requestAnimationFrame(() => {
-                            const popupElement = popup.getElement();
-                            if (!popupElement) return;
-
-                            const contentElement = popupElement.querySelector('.maplibre-popup-content');
-                            const actualWidth = contentElement ? contentElement.offsetWidth : popupElement.offsetWidth;
-                            const actualHeight = contentElement ? contentElement.offsetHeight : popupElement.offsetHeight;
-
-                            const panOffset = ViewportManager.calculatePopupPanOffset(
-                                this.state.map,
-                                lngLat,
-                                actualHeight,
-                                actualWidth
-                            );
-
-                            if (panOffset) {
-                                this.state.map.panBy([-panOffset.panX, -panOffset.panY], { animate: !restoring, duration: Motion.MAP_MS });
-                            }
-                        });
+                        // Desktop popup — pan to fit once it is measured, and again if it grows
+                        ViewportManager.keepPopupInView(this.state.map, popup, lngLat, restoring ? 0 : Motion.MAP_MS);
                     }
 
                     // Re-run search to update the UI with the selected location

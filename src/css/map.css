@@ -6,7 +6,7 @@
  * MapLibre GL map integration and customization:
  * - Map canvas with gradient background for transparent water
  * - Custom emoji markers with hardware acceleration and labels
- * - MapLibre controls (attribution, navigation) and the button for the transit lines
+ * - MapLibre controls (attribution, navigation)
  *
  * Performance: Uses transform3d and will-change for GPU acceleration
  * Mobile behavior: Hides zoom controls (pinch gestures used instead)
@@ -84,21 +84,6 @@
     border-top: 1px solid var(--menu-tint);
 }
 
-/* The transit lines, on or off (js/map/transitLines.js) */
-#transit-toggle svg {
-    display: block;
-    width: 19px;
-    height: 19px;
-    margin: auto;
-    color: var(--secondary-text);
-    opacity: .75;
-}
-
-#transit-toggle[aria-pressed="true"] svg {
-    color: var(--accent-text);
-    opacity: 1;
-}
-
 /* Navigation control icons */
 .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
     filter: var(--icon-filter, none);
@@ -114,6 +99,11 @@
     display: block;
 }
 
+/* As large as the signs above it */
+.maplibregl-ctrl-group button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+    background-size: 38px 38px;
+}
+
 /* === Tile Buffer Compensation === */
 /* The map renders at 140% size with 20% offset for tile buffering.
    Controls need to be offset back into the visible viewport area. */
@@ -127,22 +117,10 @@
 }
 
 /* === Mobile Responsive Styles === */
-/* Hide zoom controls on mobile (pinch gestures used instead). The transit button stays,
-   above the closed sheet. */
+/* Hide zoom controls on mobile (pinch gestures used instead) */
 @media (max-width: 768px) {
-    .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group:not(:has(#transit-toggle)),
-    .maplibregl-ctrl-group > button:not(#transit-toggle) {
+    .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
         display: none;
-    }
-
-    #transit-toggle {
-        width: 42px;
-        height: 42px;
-    }
-
-    .maplibregl-ctrl-bottom-right {
-        right: calc(20vw + 8px) !important;
-        bottom: calc(var(--app-height, 100dvh) * 0.2 + var(--sheet-strip-height, 56px) + 10px) !important;
     }
 }
 
@@ -227,9 +205,9 @@
     to { transform: rotate(360deg); }
 }
 
-/* On mobile, sit above the bottom sheet's collapsed handle area and the transit button. */
+/* On mobile, sit above the bottom sheet's collapsed handle area. */
 @media (max-width: 768px) {
     #phase2-loading-indicator {
-        bottom: 116px;
+        bottom: 70px;
     }
 }

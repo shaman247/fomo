@@ -36,7 +36,7 @@
 
 @media (min-width: 769px) {
     :root {
-        --list-width: 420px;
+        --list-width: 430px;
         /* From the edge of the screen, with what the camera takes of a phone held sideways */
         --sheet-width: calc(var(--list-width) - 8px + var(--edge-left));
         --top-bar-height: 44px;        /* measured, set by JS */
@@ -199,9 +199,10 @@
     }
 
     .sheet-drag-area .sheet-handle-label {
-        color: var(--secondary-text);
+        color: var(--primary-text);
         font-family: var(--font-display);
-        font-size: 0.9em;
+        font-size: 15px;
+        font-weight: 600;
         letter-spacing: -0.03em;
         line-height: 1.2;
     }
@@ -283,17 +284,10 @@
         height: 100%;
     }
 
-    /* The grip lies on the card's own color, between the buttons */
-    #sheet.is-detail {
-        overflow: hidden;
-    }
-
+    /* Over a card the grip lies between the buttons, on the sheet's own surface; the card's
+       color starts below them */
     #sheet.open.is-detail .sheet-drag-area {
         height: 42px;
-    }
-
-    #sheet.open.is-detail:has(.event-card) .sheet-drag-area {
-        background: var(--card-paper);
     }
 
     #sheet.open.is-detail .sheet-grip {
@@ -316,10 +310,6 @@
 
     #sheet.open.is-detail .sheet-nav {
         display: flex;
-    }
-
-    #sheet:has(.event-card) .sheet-nav {
-        color: var(--ink);
     }
 
     .sheet-nav button {
@@ -358,10 +348,5 @@
     .sheet-nav button:focus-visible {
         outline: 2px solid currentColor;
         outline-offset: -5px;
-    }
-
-    #sheet.open.is-detail:has(.event-card) .sheet-grip {
-        background: var(--ink);
-        opacity: .45;
     }
 }

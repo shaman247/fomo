@@ -12,17 +12,35 @@ function setup() {
 }
 test('only the canonical format controls hue, including shared topic names and missing formats', () => {
     const { palette } = setup();
-    palette.configure({ Performance: ['Concert', 'Sports'], Participatory: ['Fitness'], Outing: ['Outing', 'Tour'] });
-    assert.equal(palette.categoryFor({ event_type: 'Fitness', tags: ['Sports', 'Concert'] }), 'Participatory');
-    assert.equal(palette.categoryFor({ event_type: 'Tour' }), 'Outing');
+    palette.configure({ Shows: ['Concert'], Sports: ['Sports'], Classes: ['Fitness'], Tours: ['Tour'] });
+    assert.equal(palette.categoryFor({ event_type: 'Fitness', tags: ['Sports', 'Concert'] }), 'Classes');
+    assert.equal(palette.categoryFor({ event_type: 'Tour' }), 'Tours');
     for (const event of [null, {}, { tags: ['Concert'] }, { event_type: 'Other' }, { event_type: '__proto__' }]) {
         assert.equal(palette.categoryFor(event), 'Other');
     }
-    palette.configure({ Performance: ['New format'] });
-    assert.equal(palette.categoryFor({ event_type: 'New format' }), 'Performance');
+    palette.configure({ Shows: ['New format'] });
+    assert.equal(palette.categoryFor({ event_type: 'New format' }), 'Shows');
     assert.equal(palette.categoryFor({ event_type: 'Concert' }), 'Other');
 });
-test('a family keeps its hue on the map, darker on a light one, and unknown families use the neutral paper', () => {
+test('a stored snapshot with the former groups has colors, too', () => {
+    const { palette } = setup();
+    palette.configure({ Performance: ['Concert', 'Sports'], Browsable: ['Market'], Outing: ['Tour'], constructor: ['Odd'] });
+    assert.deepEqual(['Concert', 'Sports', 'Market', 'Tour', 'Odd'].map(event_type => palette.categoryFor({ event_type })), ['Shows', 'Shows', 'Exhibits', 'Tours', 'Other']);
+});
+test('no two groups look alike, on a card or as dots on the light map', () => {
+    const { palette, color } = setup();
+    const lab = hex => { const n = parseInt(hex.slice(1), 16), { L, C, h } = color.rgbToOklch(n >> 16, n >> 8 & 255, n & 255);
+        return [L, C * Math.cos(h * Math.PI / 180), C * Math.sin(h * Math.PI / 180)]; };
+    const groups = Object.keys(palette.PAPERS);
+    assert.equal(groups.length, 12);
+    for (const draw of [palette.paper, category => palette.dotColor(category, 'light')]) {
+        for (const [i, a] of groups.entries()) for (const b of groups.slice(i + 1)) {
+            const [p, q] = [lab(draw(a)), lab(draw(b))], distance = 100 * Math.hypot(...p.map((v, k) => v - q[k]));
+            assert.ok(distance > 8.5, `${a} and ${b}: ${distance.toFixed(1)}`);
+        }
+    }
+});
+test('a group keeps its hue on the map, darker on a light one, and unknown groups use the neutral paper', () => {
     const { palette, color } = setup();
     for (const [category, [lightness, , hue]] of Object.entries(palette.PAPERS)) {
         assert.equal(palette.dotColor(category, 'dark'), palette.paper(category));
@@ -32,7 +50,7 @@ test('a family keeps its hue on the map, darker on a light one, and unknown fami
             assert.ok(Math.abs((lch(hex).h - hue + 540) % 360 - 180) < 4, `${category}: ${hex}`);
         }
     }
-    for (const category of ['New family', '__proto__', undefined]) assert.equal(palette.paper(category), palette.paper('Other'));
+    for (const category of ['New group', '__proto__', undefined]) assert.equal(palette.paper(category), palette.paper('Other'));
     assert.deepEqual([...palette.direction('Other')], [0, 0], 'neutral dots add no hue to the dark map');
 });
 test('every paper is light enough for dark ink, and the stylesheet has the same ones', () => {
@@ -44,6 +62,8 @@ test('every paper is light enough for dark ink, and the stylesheet has the same 
     for (const category of Object.keys(palette.PAPERS)) {
         const hex = palette.paper(category);
         assert.ok((luminance(hex) + .05) / (ink + .05) >= 7, `${category} ${hex}`);
-        assert.equal(new RegExp(`--paper-${category.toLowerCase()}: (#[0-9a-f]{6});`).exec(css)?.[1], hex, category);
+        const valueOf = name => new RegExp(`--paper-${name}: (?:var\\(--paper-([a-z]+)\\)|(#[0-9a-f]{6}));`).exec(css) || [];
+        const [, named, own] = valueOf(category.toLowerCase());
+        assert.equal(named ? valueOf(named)[2] : own, hex, category);
     }
 });

@@ -24,7 +24,7 @@ const SavedView = (() => {
     let view = null;                // what the entries are now, see collect
     const kept = new Map();         // elements of the list by id, with what they show
 
-    const saved = () => DiscoveryRanking.entries().filter(({ type, stance }) => stance === 1 && type === 'event');
+    const saved = () => DiscoveryRanking.entries().filter(({ type }) => type === 'event');
     const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
 
     // ========================================
@@ -107,7 +107,7 @@ const SavedView = (() => {
     function undoClear() {
         const entries = cleared;
         cleared = [];
-        for (const { type, id, label, stance } of entries) DiscoveryRanking.set(type, id, label, stance);
+        for (const { type, id, label } of entries) DiscoveryRanking.set(type, id, label);
     }
 
     /**

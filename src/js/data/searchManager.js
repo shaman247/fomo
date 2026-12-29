@@ -682,7 +682,7 @@ const SearchManager = (() => {
             displayName: Utils.formatPlain(Utils.getDisplayName(location)),
             emoji: location.emoji,
             icon_id: location.icon_id,
-            score: score + DiscoveryRanking.stance('place', DiscoveryRanking.placeKey(location)) * 100,
+            score: score + (DiscoveryRanking.has('place', DiscoveryRanking.placeKey(location)) ? 100 : 0),
             isVisible: isVisible
         };
     }

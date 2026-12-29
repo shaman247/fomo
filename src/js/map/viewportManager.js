@@ -491,6 +491,39 @@ const ViewportManager = (() => {
         return { panX, panY };
     }
 
+    /**
+     * Moves the map so that all of a popup is in view: when it opens, and when it grows. It
+     * stands on its marker, so a description that loads later, or a part that is unfolded,
+     * pushes its top up and out of the window. Ends when the popup closes, or as soon as
+     * anything else moves the map: from then on it is where the visitor wants it.
+     *
+     * @param {maplibregl.Map} map - MapLibre map instance
+     * @param {maplibregl.Popup} popup - The popup, on the map
+     * @param {Object} lngLat - The lng/lat position of its marker
+     * @param {number} duration - How long the map takes when the popup opens (ms), 0 for at once.
+     *   When it grows later the map moves at once, so what one reads stays where it is.
+     */
+    function keepPopupInView(map, popup, lngLat, duration) {
+        let isPlaced = false;
+        const sizes = new ResizeObserver(() => {
+            const card = popup.getElement()?.querySelector('.maplibre-popup-content');
+            if (!card) return;
+            const pan = calculatePopupPanOffset(map, lngLat, card.offsetHeight, card.offsetWidth);
+            // It may grow while the map is still on its way: then that goes on to the new place
+            const animate = duration > 0 && (!isPlaced || map.isMoving());
+            isPlaced = true;
+            if (pan) map.panBy([-pan.panX, -pan.panY], { animate, duration }, { isPopupFit: true });
+        });
+        const onMove = event => { if (isPlaced && !event.isPopupFit) stop(); };
+        const stop = () => {
+            sizes.disconnect();
+            map.off('movestart', onMove);
+        };
+        map.on('movestart', onMove);
+        popup.once('close', stop);
+        sizes.observe(popup.getElement()); // calls back for the size it has now, too
+    }
+
     // ========================================
     // DEBUG OVERLAY
     // ========================================
@@ -589,6 +622,7 @@ const ViewportManager = (() => {
 
         // Popup positioning
         calculatePopupPanOffset,
+        keepPopupInView,
 
         // Debug
         updateDebugOverlay

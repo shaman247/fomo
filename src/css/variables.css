@@ -67,22 +67,32 @@
     --map-bg: #111;
 
     /* === Paper === */
-    /* What is colored is flat paper with dark ink on it, in both themes. One for each family
-       of formats; FormatColors has the same ones, and a test compares them. Each filter has
-       one, too (filter-panel.css). */
-    --paper-performance: #f98d78;
-    --paper-social: #f093c9;
-    --paper-participatory: #f4cd4b;
-    --paper-outing: #80d58d;
-    --paper-browsable: #69cee6;
-    --paper-gathering: #a1aff4;
-    --paper-other: #c0b29c;
-    /* More of them, to choose from for an interest (js/ui/interestLook.js) */
+    /* What is colored is flat paper with dark ink on it, in both themes. By name: for the
+       filters (filter-panel.css), and to choose from for an interest (js/ui/interestLook.js) */
+    --paper-coral: #f98d78;
+    --paper-pink: #f093c9;
+    --paper-yellow: #f4cd4b;
+    --paper-green: #80d58d;
+    --paper-blue: #69cee6;
+    --paper-violet: #a1aff4;
     --paper-orange: #fba35e;
     --paper-lime: #bada63;
     --paper-teal: var(--accent-color);
     --paper-purple: #cc9eed;
     --paper-silver: #b2b8bf;
+    /* One for each group of formats; FormatColors has the same ones, and a test compares them */
+    --paper-shows: var(--paper-coral);
+    --paper-sports: #c1e975;
+    --paper-classes: var(--paper-yellow);
+    --paper-activities: #81f2d0;
+    --paper-exhibits: var(--paper-blue);
+    --paper-tours: var(--paper-green);
+    --paper-markets: #fea53c;
+    --paper-festivals: #c690f8;
+    --paper-parties: var(--paper-pink);
+    --paper-talks: var(--paper-violet);
+    --paper-meetings: #44a9f5;
+    --paper-other: #c0b29c;
     --ink: #141310;
     /* What is on is printed the other way round: its paper as lettering on this, not white on black */
     --ink-block: #26241f;
@@ -142,33 +152,34 @@
 :root[data-theme="light"] {
     color-scheme: light;
 
-    /* Inverted backgrounds - light instead of dark */
-    --primary-bg: #f0f0f0;           /* Neutral light gray */
-    --secondary-bg: #e5e5e5;         /* Slightly darker gray */
-    --tertiary-bg: #cccccc;          /* Medium gray for buttons/inputs */
-    --tertiary-hover-bg: #b3b3b3;    /* Darker gray on hover */
+    /* Paper: a warm white, as the papers above are warm. What lies on it is a step darker,
+       what drops down over it a step lighter. */
+    --primary-bg: #eae7e0;           /* Behind the cards of a page */
+    --secondary-bg: #f5f3ee;         /* Panels, cards, modals */
+    --tertiary-bg: #dfdbd2;          /* Buttons, inputs */
+    --tertiary-hover-bg: #ccc7bb;
 
     /* Inverted text - dark instead of light */
     --primary-text: #1a1a1a;         /* Near black for headings */
-    --secondary-text: #333;       /* Dark gray for body text */
+    --secondary-text: #36332d;       /* Warm dark gray for body text */
 
-    --attribution-bg: rgba(240, 240, 240, 0.85);
+    --attribution-bg: rgba(245, 243, 238, 0.85);
 
     /* Map background matches theme */
     --map-bg: #c8c8c8;               /* Neutral gray */
 
     /* Adjusted accent colors for light background */
-    --accent-text: #006557;          /* 5.6:1 on --secondary-bg, 6.1:1 on --primary-bg */
+    --accent-text: #006557;          /* 6.3:1 on --secondary-bg, 5.7:1 on --primary-bg */
     --accent-text-hover: #00433b;
     --secondary-accent-color: #d76fd1;  /* Darker pink */
     --secondary-accent-hover: #ca57d7;  /* Even darker on hover */
-    --live-text: #7f4100;          /* 4.9:1 on --tertiary-bg, a hovered row */
+    --live-text: #7f4100;          /* 5.7:1 on --tertiary-bg, a hovered row */
     --error-text: #a3271c;
 
     /* Borders are lighter in light theme */
-    --border-color: #b0b0b0;
+    --border-color: #b8b2a5;
 
-    --menu-bg: #f4f3f0;
+    --menu-bg: #fbfaf7;
     --menu-tint: rgba(20, 19, 16, 0.08);
     --menu-box: rgba(20, 19, 16, 0.2);
 

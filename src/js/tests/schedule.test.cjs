@@ -5,7 +5,8 @@ const { load, fixedDate } = require('./helpers/uiHarness.cjs');
 const NOW = '2026-12-26T19:00:00Z'; // Saturday, 2pm in New York
 const { Schedule, Utils, FormatColors } = load([['core/constants.js', 'Constants'], ['core/utils.js', 'Utils'],
     ['core/formatColors.js', 'FormatColors'], ['core/schedule.js', 'Schedule']], { Date: fixedDate(NOW), window: {}, document: {} });
-FormatColors.configure({ Performance: ['Concert', 'Theater Show', 'Screening'], Browsable: ['Exhibition', 'Market'], Participatory: ['Class', 'Self-Paced Challenge'] });
+FormatColors.configure({ Shows: ['Concert', 'Theater Show', 'Screening'], Sports: ['Sports'], Exhibits: ['Exhibition'],
+    Markets: ['Market'], Classes: ['Class'], Activities: ['Self-Paced Challenge', 'Storytime', 'Game'], Talks: ['Reading', 'Talk'] });
 
 const occ = (day, startTime = '', endTime = '', endDay = day) => ({
     start: Utils.parseDateInZone(day, startTime), end: Utils.parseDateInZone(endDay, endTime || startTime),
@@ -42,6 +43,14 @@ test('on for days is something to drop in on, on most days in a row', () => {
     assert.equal(multi('Class', saturday, range(9), '6pm'), false);
 });
 
+test('the date rules go by what people do there, not by the group a format is filtered in', () => {
+    const isOn = type => Schedule.isMultiDay(run(type, '2026-11-20', '2027-01-03'));
+    assert.deepEqual(['Concert', 'Sports', 'Reading', 'Storytime'].map(isOn), [false, false, false, false], 'a start to be there for');
+    assert.deepEqual(['Exhibition', 'Talk', 'Game'].map(isOn), [true, true, true]);
+    const isOpen = type => Schedule.isMultiDay(event(type, '2026-12-25', range(30)));
+    assert.deepEqual(['Exhibition', 'Market', 'Self-Paced Challenge', 'Game', 'Class'].map(isOpen), [true, true, true, false, false]);
+});
+
 test('a show whose season is all that is listed has a start we do not know', () => {
     const season = run('Theater Show', '2026-11-20', '2027-01-03');
     assert.equal(Schedule.isMultiDay(season), false);
@@ -66,6 +75,18 @@ test('the hours of a run are those of the next day on screen', () => {
     show.occurrences.push(opening);
     assert.equal(Schedule.isMultiDay({ ...show, matching_occurrences: [show.occurrences[0], opening] }), false);
     assert.equal(Schedule.isMultiDay({ ...show, matching_occurrences: [show.occurrences[0]] }), true);
+});
+
+test('the last day of what is on for days, and of a season without times', () => {
+    const last = e => { const day = Schedule.lastDay(e); return day === null ? null : new Date(day * 86400000).toISOString().slice(0, 10); };
+    assert.equal(last(run('Exhibition', '2026-12-01', '2027-01-15')), '2027-01-15');
+    assert.equal(last(event('Market', saturday, range(9), '10am', '6pm')), '2027-01-03', 'listed as single days');
+    assert.equal(last(run('Musical', '2026-12-01', '2027-02-04')), '2027-02-04');
+    assert.equal(last(event('Musical', saturday, range(9), '8pm')), null, 'each evening is at a time');
+    assert.equal(last(event('Class', saturday, [0, 7, 14], '6pm')), null);
+    const open = run('Exhibition', '2026-12-01', '2027-01-15');
+    open.occurrences[0].precision = { end: 'open' };
+    assert.equal(Schedule.lastDay(open), Infinity, 'no end published');
 });
 
 test('how often an event comes, in words', () => {

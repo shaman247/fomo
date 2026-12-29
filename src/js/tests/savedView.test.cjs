@@ -61,10 +61,10 @@ function setup(saved, { missing = null, isPhone = false, canPersist = true } = {
     return { F, U, app, env, log, occ, addEvent, part, root, onMap, button: parts['saved-button'], exit: parts['saved-close'], item, document,
         D: ctx.DiscoveryRanking, stored: () => JSON.parse(store.get(KEY)), over: () => part('gone')?.items[0].el.textContent };
 }
-const event = (id, label, stance = 1) => ({ type: 'event', id: String(id), label, stance });
+const event = (id, label) => ({ type: 'event', id: String(id), label, stance: 1 });
 
 test('it holds the saved events whenever they are, with the dates that are not over', () => {
-    const t = setup([event(1, 'Far'), event(2, 'Weekly'), event(3, 'Dull', -1), { type: 'place', id: 'id:7', label: 'Main Hall', stance: 1 }, { type: 'tag', id: 'jazz', label: 'Jazz', stance: 1 }]);
+    const t = setup([event(1, 'Far'), event(2, 'Weekly'), { ...event(3, 'Dull'), stance: -1 }, { type: 'place', id: 'id:7', label: 'Main Hall', stance: 1 }, { type: 'tag', id: 'jazz', label: 'Jazz', stance: 1 }]);
     t.addEvent(1, 'Far', t.occ('2027-02-12', '8pm'));
     t.addEvent(2, 'Weekly', t.occ('2026-12-20', '7pm'), t.occ('2026-12-27', '7pm'), t.occ('2027-01-03', '7pm'));
     t.addEvent(3, 'Dull', t.occ('2026-12-27', '7pm'));

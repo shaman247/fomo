@@ -306,17 +306,18 @@ test('the logo menu closes on Escape, on a choice and when focus leaves it', () 
     assert.equal(isOpen(), false);
 });
 
-test('the calendar on a phone leaves out the weeks that are over and those of the next month', () => {
+test('the calendar leaves out the weeks that are over, and on a phone those of the next month', () => {
     const { UI, document } = setup(WEDNESDAY);
-    const spare = (y, m, d, currentMonth, minDate, firstDayOfWeek = 0) => {
+    const left = (className, y, m, d, currentMonth, minDate, firstDayOfWeek = 0) => {
         const day = Object.assign(document.createElement('span'), { dateObj: new Date(y, m, d) });
         UI.markSpareWeek(day, { l10n: { firstDayOfWeek }, config: { minDate }, currentYear: 2026, currentMonth });
-        return day.classList.contains('is-spare-week');
+        return day.classList.contains(className);
     };
     const today = new Date(2026, 11, 26); // a Saturday
-    assert.deepEqual([19, 20, 25, 26, 27].map(d => spare(2026, 11, d, 11, today)), [true, false, false, false, false]);
+    const [over, spare] = ['is-past-week', 'is-spare-week'].map(className => left.bind(null, className));
+    assert.deepEqual([19, 20, 25, 26, 27].map(d => over(2026, 11, d, 11, today)), [true, false, false, false, false]);
     assert.deepEqual([[2026, 11, 31], [2027, 0, 2], [2027, 0, 3], [2027, 0, 9]].map(d => spare(...d, 11, today)), [false, false, true, true]);
-    assert.equal(spare(2026, 11, 20, 11, today, 1), true, 'where weeks start on Monday, Sunday the 20th ends one');
+    assert.equal(over(2026, 11, 20, 11, today, 1), true, 'where weeks start on Monday, Sunday the 20th ends one');
 });
 
 test('after a click or a tap no focus ring is drawn, and who uses Tab gets it again', () => {

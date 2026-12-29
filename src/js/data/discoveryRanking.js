@@ -46,15 +46,11 @@ const DiscoveryRanking = (() => {
         const ambiguityChanged = ambiguousPlaces.size !== nextAmbiguous.size
             || [...ambiguousPlaces].some(key => !nextAmbiguous.has(key));
         ambiguousPlaces = nextAmbiguous;
-        const canonical = new Set(entries.filter(e => e.type === 'place' && e.id.startsWith('id:')).map(e => e.id));
         const unique = new Map();
         let changed = false;
         for (const entry of entries) {
             const target = entry.type === 'place' && aliases.get(entry.id);
-            if (target) {
-                changed = true;
-                if (canonical.has(target.id)) continue;
-            }
+            changed ||= Boolean(target);
             const next = target ? clean({ ...entry, ...target }) : entry;
             unique.set(`${next.type}:${next.id}`, next);
         }
@@ -64,20 +60,19 @@ const DiscoveryRanking = (() => {
         else if (ambiguityChanged) reindex();
     }
 
+    /** Until 2026-12-29 an entry could also say that something was of no interest (stance -1). Those are forgotten. */
     function clean(entry) {
-        if (!entry || !types.has(entry.type) || ![1, -1].includes(entry.stance)) return null;
+        if (!entry || !types.has(entry.type) || entry.stance === -1) return null;
         const id = String(entry.id || '').slice(0, 500);
         const label = String(entry.label || '').trim().slice(0, 250);
         if (!id || !label) return null;
         const key = ['tag', 'term'].includes(entry.type) ? normalize(id) : id;
         if (!key) return null;
-        return { type: entry.type, id: key,
-            label, stance: entry.stance };
+        return { type: entry.type, id: key, label, stance: 1 }; // the stance is for versions of the app from before
     }
 
     function reindex() {
         Object.values(indexes).forEach(index => index.clear());
-        // What is of no interest stays so when an interest has it, too
         [...likes, ...entries].forEach(e => indexes[e.type].set(e.id, e));
         revision++;
         cache = new WeakMap();
@@ -90,7 +85,7 @@ const DiscoveryRanking = (() => {
      * @param {string} [key] - Changes with everything that `taste` goes by
      */
     function setLikes(wanted, key = '') {
-        const next = wanted.map(like => clean({ ...like, stance: 1 })).filter(Boolean), nextKey = key + JSON.stringify(next);
+        const next = wanted.map(clean).filter(Boolean), nextKey = key + JSON.stringify(next);
         if (nextKey === likesKey) return;
         likesKey = nextKey;
         likes = next;
@@ -133,8 +128,8 @@ const DiscoveryRanking = (() => {
         if (notify) document.dispatchEvent(new CustomEvent('fomo:preferences-changed', { detail: { type } }));
     }
 
-    function set(type, id, label, stance) {
-        const e = clean({ type, id, label, stance });
+    function set(type, id, label) {
+        const e = clean({ type, id, label });
         if (!e) return false;
         const index = entries.findIndex(old => old.type === e.type && old.id === e.id);
         if (index < 0 && entries.length >= 200) return false;
@@ -147,9 +142,7 @@ const DiscoveryRanking = (() => {
         const mapping = new Map(Object.entries(redirects || {}).map(([a, b]) => [normalize(a), b]));
         const unique = new Map();
         let changed = false;
-        // Existing canonical preferences win if old and new names disagree.
-        const sorted = [...entries].sort((a, b) => Number(!mapping.has(a.id)) - Number(!mapping.has(b.id)));
-        for (const entry of sorted) {
+        for (const entry of entries) {
             const target = entry.type === 'tag' && mapping.get(entry.id);
             const next = target ? clean({ ...entry, id: target, label: target }) : entry;
             changed ||= !!target && (next.id !== entry.id || next.label !== entry.label);
@@ -237,7 +230,7 @@ const DiscoveryRanking = (() => {
                 if (fields.some(field => field.includes(` ${term} `))) add(entry);
             });
         }
-        const personal = matches.reduce((sum, e) => sum + e.stance, 0) + taste(event, place);
+        const personal = matches.length + taste(event, place);
         const appeal = baseline(event);
         const similarity = typeof SimilarityModel !== 'undefined' ? SimilarityModel.score(event) : 0;
         // event.timing and event.hoursPlace: from FilterManager, for the dates and times on screen
@@ -275,5 +268,5 @@ const DiscoveryRanking = (() => {
     return { normalize, placeKey, set, migratePlaces, migrateTagAliases, setLikes, setTaste, drop, splitLabel, remove, details, score, baseline, timing, topPlaces,
         entries: () => entries.map(e => ({ ...e })), revision: () => revision,
         canPersist: () => storageAvailable,
-        stance: (type, id) => indexes[type]?.get(['tag', 'term'].includes(type) ? normalize(id) : String(id))?.stance || 0 };
+        has: (type, id) => indexes[type].has(['tag', 'term'].includes(type) ? normalize(id) : String(id)) };
 })();

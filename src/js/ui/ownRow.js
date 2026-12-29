@@ -1,7 +1,7 @@
 /**
  * The row of what is one's own, below the headline: everything, the saved events, all
  * interests together, each of them ("My places" first), and a plus for a new one. One press
- * shows just that. It is there once something is saved, or came with a link.
+ * shows just that. The plus is always there, the others once something is saved or came with a link.
  *
  * What is pressed takes the place of the filters for what and where, and of the search: the
  * same button always shows the same. The dates and times stay, and filters set afterwards
@@ -76,6 +76,9 @@ const OwnRow = (() => {
     function read() {
         const isElsewhere = SavedView.isOpen() || app.isQuery(), on = isElsewhere ? null : Interests.selection();
         const isAll = !isElsewhere && Interests.isAll(), mine = own(), guests = Interests.guests();
+        const add = { key: 'new', text: '+', name: 'New interest', press: () => InterestsDialog.open('new', { content: filtersAsInterest() }) };
+        // Nothing to choose from yet
+        if (!mine.length && !guests.length && !SavedView.hasAny() && !SavedView.isOpen()) return [add];
         const describe = interest => ({ key: interest.id, text: Interests.nameOf(interest), interest, isOn: !isAll && Boolean(on?.includes(interest.id)),
             hasPage: on?.length === 1 && on[0] === interest.id, press: () => pressInterest(interest.id) });
         return [
@@ -85,7 +88,7 @@ const OwnRow = (() => {
             ...mine.map(describe),
             ...guests.map(describe),
             ...(guests.length ? [{ key: 'keep', text: 'Keep', name: 'Keep what was shared with you', press: () => { for (const { id } of [...Interests.guests()]) Interests.keep(id); } }] : []),
-            { key: 'new', text: '+', name: 'New interest', press: () => InterestsDialog.open('new', { content: filtersAsInterest() }) }
+            add
         ];
     }
 
@@ -121,8 +124,7 @@ const OwnRow = (() => {
     /** Headline calls this with every change of what the map shows. */
     function paint() {
         if (!row) return;
-        row.hidden = !own().length && !Interests.guests().length && !SavedView.hasAny() && !SavedView.isOpen();
-        if (row.hidden) return;
+        row.hidden = false;
         const items = read(), focused = row.contains(document.activeElement) ? document.activeElement : null;
         let pressed = null;
         const elements = items.map(({ key, text, name, interest, isOn, hasPage, press }) => {
@@ -142,6 +144,7 @@ const OwnRow = (() => {
             if (name) button.setAttribute('aria-label', name);
             return button;
         });
+        row.classList.toggle('has-plus-only', items.length === 1);
         for (const key of [...buttons.keys()]) if (!items.some(item => item.key === key)) buttons.delete(key);
         if (elements.length !== row.children.length || elements.some((element, i) => row.children[i] !== element)) {
             row.replaceChildren(...elements);

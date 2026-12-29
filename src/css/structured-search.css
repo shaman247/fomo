@@ -48,11 +48,11 @@
     cursor: pointer;
 }
 
-.query-part[data-kind="date"] { --paper: var(--paper-participatory); }
-.query-part[data-kind="format"] { --paper: var(--paper-social); }
-.query-part[data-kind="neighborhood"] { --paper: var(--paper-browsable); }
-.query-part[data-kind="tag"] { --paper: var(--paper-outing); }
-.query-part[data-kind="venue"] { --paper: var(--paper-gathering); }
+.query-part[data-kind="date"] { --paper: var(--paper-yellow); }
+.query-part[data-kind="format"] { --paper: var(--paper-pink); }
+.query-part[data-kind="neighborhood"] { --paper: var(--paper-blue); }
+.query-part[data-kind="tag"] { --paper: var(--paper-green); }
+.query-part[data-kind="venue"] { --paper: var(--paper-violet); }
 
 .query-part[data-kind] {
     color: var(--ink);

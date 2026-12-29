@@ -63,10 +63,10 @@ function harness({ retainUnusedAttributes = false } = {}) {
 test('dark dots carry each place format hue and exclude promoted/offscreen places', () => {
     const h = harness();
     const places = [
-        { key: 'rose', coordinates: [50, 50], formatCategory: 'Social' },
+        { key: 'rose', coordinates: [50, 50], formatCategory: 'Parties' },
         { key: 'neutral', coordinates: [60, 50], formatCategory: 'Other' },
-        { key: 'promoted', coordinates: [50, 60], formatCategory: 'Performance' },
-        { key: 'offscreen', coordinates: [200, 50], formatCategory: 'Participatory' }
+        { key: 'promoted', coordinates: [50, 60], formatCategory: 'Shows' },
+        { key: 'offscreen', coordinates: [200, 50], formatCategory: 'Classes' }
     ];
     h.set({ places, promoted: new Set(['promoted']) }); h.layer.prerender();
     assert.equal(h.draws[0].count, 2);
@@ -76,7 +76,7 @@ test('dark dots carry each place format hue and exclude promoted/offscreen place
     assert.deepEqual(h.buffers[0].slice(6, 8), [0, 0]);
     h.layer.prerender();
     assert.equal(h.buffers.length, 1, 'unchanged data reuses the density buffer');
-    h.set({ places: [{ ...places[0], formatCategory: 'Browsable' }], promoted: new Set() });
+    h.set({ places: [{ ...places[0], formatCategory: 'Exhibits' }], promoted: new Set() });
     h.layer.prerender();
     near(h.buffers[1].slice(2, 4), unit(215)); // format changes invalidate the cached hue
     h.layer.render(); h.layer.onRemove();
@@ -93,7 +93,7 @@ test('fullscreen composite does not read point attributes retained by a GPU driv
     const h = harness({ retainUnusedAttributes: true });
     for (const count of [0, 1, 8, 0]) {
         h.set({ places: Array.from({ length: count }, (_, i) =>
-            ({ key: String(i), coordinates: [50, 50], formatCategory: 'Performance' })), promoted: new Set() });
+            ({ key: String(i), coordinates: [50, 50], formatCategory: 'Shows' })), promoted: new Set() });
         h.layer.prerender();
         h.layer.render();
         assert.equal(h.draws.at(-1).count, 4, 'the fullscreen pass always has four valid vertices');
