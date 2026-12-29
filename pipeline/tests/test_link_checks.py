@@ -1,13 +1,12 @@
-"""Links a visitor should not be sent to (`link_checks`, `scripts/check_main_links.py`)."""
+"""Links a visitor should not be sent to (`link_checks`)."""
 import sys
 import unittest
 from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / 'pipeline'), str(ROOT / 'scripts')]
+sys.path.insert(0, str(ROOT / 'pipeline'))
 
-import check_main_links as check
 from exporter import order_event_urls
 from link_checks import not_a_page, url_hash, visitor_address, visitor_links
 from link_sessions import PageSessions, page_key
@@ -55,47 +54,6 @@ class Export(unittest.TestCase):
         urls = [SITE + 'a', SITE + 'b', SITE + 'c', 'https://tickets.example/b']
         self.assertEqual(order_event_urls(urls, TODAY, sessions, {url_hash(SITE + 'a')}),
                          [SITE + 'c', 'https://tickets.example/b'])
-
-
-class Judge(unittest.TestCase):
-    def judge(self, url=SITE + 'events/quiz-night', text='Quiz night. ' * 60, **page):
-        return check.judge(url, {'status': 200, 'url': url, 'type': 'text/html', 'title': 'Quiz night',
-                                 'text': text, **page}, {page_key(SITE + 'calendar')})
-
-    def test_verdicts(self):
-        self.assertEqual(self.judge(), 'fine')
-        self.assertEqual(self.judge(status=404), 'gone')
-        self.assertEqual(self.judge(status=400, text='Event not found.'), 'gone')
-        self.assertEqual(self.judge(title='Page not found - Venue'), 'gone')
-        self.assertEqual(self.judge(text='x' * 900, status=500), 'server error')
-        self.assertIn('server error', check.NOT_STORED)
-        self.assertEqual(self.judge(text='« All Events This event has passed. Quiz night ' + 'x' * 900), 'over')
-        self.assertEqual(self.judge(type='application/pdf'), 'not a page')
-        self.assertEqual(self.judge(error='ClientConnectorDNSError: Cannot connect to host'), 'no such address')
-        self.assertEqual(self.judge(error='Page.goto: net::ERR_CERT_COMMON_NAME_INVALID'), 'certificate warning')
-
-    def test_a_redirect_to_the_events_page_or_a_sign_in(self):
-        start = SITE + 'events/quiz-night'
-        for final, title, verdict in ((SITE, 'Venue', 'gone'), (SITE + 'calendar/', 'Calendar', 'gone'),
-                                      (SITE + 'events/quiz-night-2', 'Quiz night', 'fine'),
-                                      ('https://auth.venue.example/login?next=x', 'Welcome', 'sign-in'),
-                                      ('https://tickets.example/e/1', 'Quiz night', 'fine')):
-            page = {'status': 200, 'url': final, 'type': 'text/html', 'title': title, 'text': 'x' * 900}
-            self.assertEqual(check.judge(start, page, {page_key(SITE + 'calendar')}), verdict, final)
-
-    def test_nothing_is_concluded_from_a_wall_or_a_timeout(self):
-        self.assertEqual(self.judge(status=403, text='Access denied'), 'unclear')
-        self.assertEqual(self.judge(status=429, text=''), 'unclear')
-        self.assertEqual(self.judge(error='Page.goto: Timeout 25000ms exceeded.'), 'unclear')
-        self.assertEqual(self.judge(title='Just a moment...', text='Verifying you are human. Performing security verification'),
-                         'unclear')
-
-    def test_the_same_words_about_other_things(self):
-        self.assertEqual(self.judge(text='Join us if a class you like is sold out. Past events. ' + 'x' * 900), 'fine')
-        self.assertEqual(self.judge(text='x' * 3000 + ' This event has passed'), 'fine')
-        self.assertEqual(self.judge(text='You can paint at home after the class is over. ' * 20), 'fine')
-        self.assertEqual(self.judge(text='Early bird $20. Sales ended Dec 25. General $30. ' * 20), 'fine')
-        self.assertEqual(self.judge(text='If a cruise is cancelled due to weather, you get a refund. ' * 20), 'fine')
 
 
 if __name__ == '__main__':
