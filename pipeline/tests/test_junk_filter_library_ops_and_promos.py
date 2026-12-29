@@ -2,7 +2,7 @@
 
 Six non-events reached the event-type classifier as UNKNOWN in the 2026-08-20
 run and had to be hand-suppressed. Four are NJ public-library OPERATIONAL rows
-leaking out of the same BCCLS feed (w3530) — the building opens late, a program
+leaking out of the same BCCLS feed — the building opens late, a program
 ends, the AV gets upgraded, a staffer sets up a craft — and two are marketing:
 an attraction's BOGO ticket offer and a bar's permanent happy hour.
 

@@ -97,7 +97,7 @@ def _load_export(directory):
 def _specific_tags(hierarchy):
     """A function that keeps an event's most specific tags, as the app's popups do, without its format."""
     parents = {tag['name']: tag['parents'] for tag in hierarchy['tags']}
-    formats = {*hierarchy['format_only_tags'], *hierarchy['formats'], 'Format'}
+    formats = {*hierarchy['format_only_tags'], 'Format'}
     known = {}
 
     def ancestors(tag):
@@ -235,7 +235,7 @@ def records(directory, looks, config, redirects=None, facts=None):
     events, venues, descriptions, today, exported = _load_export(directory)
     organizers, hierarchy = _read(directory / 'organizers.json'), _read(directory / 'tag_hierarchy.json')
     specific = _specific_tags(hierarchy)
-    category = {event_type: name for name, types in hierarchy['formats'].items() for event_type in types}
+    category = {event_type: name for name, types in hierarchy['format_groups'].items() for event_type in types}
 
     def icon(record):
         emoji = re.sub('[\ufe0e\ufe0f]', '', (record.get('emoji') or '').strip())
@@ -261,7 +261,7 @@ def records(directory, looks, config, redirects=None, facts=None):
             'online': 'Virtual' in tags, 'onlineOnly': 'Virtual' in tags and is_online_only(name, [event.get('location'), event.get('sublocation')], text),
             'checked': checked, 'sites': sites, 'changed': changed}
         listed[id] = record, tags
-        at_venue[place].append({'id': id, 'name': name, 'slug': slug(name), 'icon': icon(event), 'dates': dates})
+        at_venue[place].append({'id': id, 'name': name, 'slug': slug(name), 'icon': icon(event), 'category': record['category'], 'dates': dates})
     area_names = _area_names(config)
     for id, venue in sorted(venues.items()):
         if id in at_venue:
@@ -373,7 +373,7 @@ def write_page_data(directory=None, redirects=None, facts=None):
     """Write data/pages for the export in `directory`. Files whose content is the same stay untouched."""
     directory = Path(directory or ROOT / 'src/data')
     target = directory / 'pages'
-    looks = app_looks([*_read(directory / 'tag_hierarchy.json')['formats'], 'Other'])
+    looks = app_looks([*_read(directory / 'tag_hierarchy.json')['format_groups'], 'Other'])
     if redirects is None and (target / 'redirects.json.gz').exists():  # made without the database: keep what is known
         redirects = {int(old): new for old, new in json.loads(gzip.decompress((target / 'redirects.json.gz').read_bytes())).items()}
     if facts is None:

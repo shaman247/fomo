@@ -385,7 +385,7 @@ class TestInstagramOnlySourcesKeepFutureEvents(ArchivalTestBase):
         """`websites.rotating_listing` generalises the IG exemption to any crawl
         target that is a WINDOW onto a larger set.
 
-        w389 Eventbrite's `/d/ny--new-york/events/` browse page is a ranked,
+        Eventbrite's `/d/ny--new-york/events/` browse page is a ranked,
         rotating slice of a far larger catalogue: 73 live events against 1,465
         archived on 2026-09-03. 18 of the 20 archived-but-still-upcoming events
         were verified live at the source (HTTP 200 + JSON-LD
@@ -415,7 +415,7 @@ class TestInstagramOnlySourcesKeepFutureEvents(ArchivalTestBase):
     def test_rotating_listing_does_not_exempt_an_event_with_another_source(self):
         """A second, non-exempt source's silence IS evidence, so the event
         archives on the normal rules. This is what keeps the flag from
-        protecting the 1-of-20 w389 events that a venue site also lists."""
+        protecting the 1-of-20 browse-page events that a venue site also lists."""
         self.add_website(1, rotating_listing=True)
         self.add_website_url(1, "https://www.eventbrite.com/d/ny--new-york/events/")
         self._calendar_site(2)
@@ -495,7 +495,7 @@ class TestInstagramSiteIdentifiedByBaseUrl(ArchivalTestBase):
     the exemption grouped over `website_urls` alone, and a website with no rows
     there produces no group — so those 43 could never appear in `_ws_ig_only`
     and kept churning while the 313 that did have rows went quiet. Event 193156
-    "Atkinson Beach Club" (w3963 Ke-nee-go-keshek, weekly Sat through 09-05) was
+    "Atkinson Beach Club" (Ke-nee-go-keshek, weekly Sat through 09-05) was
     archived by this hole on 07-31, 08-03 and 08-09 with its next occurrence
     still five days out.
     """
@@ -517,7 +517,7 @@ class TestInstagramSiteIdentifiedByBaseUrl(ArchivalTestBase):
     def test_non_ig_base_url_with_no_website_urls_still_archives(self):
         """The other 13 URL-less sites are ordinary calendar venues. A blanket
         'no website_urls ⇒ exempt' rule would have swept them in too."""
-        self.add_website(1, base_url="https://www.nycballet.com")
+        self.add_website(1, base_url="https://www.ballet.example")
         self.add_event(401, website_id=1, future_days=6)
         self._dropped_from_latest_crawl(1, 401)
         archived, _ = db.archive_outdated_events(self.cursor, self.connection, 1)

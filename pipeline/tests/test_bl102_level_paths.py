@@ -1,6 +1,6 @@
 """BL102 follow-up: every name-keyed merge path keeps symbol-graded levels apart.
 
-Everyone Yoga (w6454, cr 144896, 2026-11-20): "Rebuild Class (Mat Pilates 🔥🔥)" created
+Everyone Yoga (2026-11-20): "Rebuild Class (Mat Pilates 🔥🔥)" created
 333016 and "… 🔥🔥🔥" then joined it with no log line. `normalize_name_for_dedup` drops
 emoji, and two paths compared only that key:
 

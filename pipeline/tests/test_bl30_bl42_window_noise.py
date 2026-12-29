@@ -2,10 +2,10 @@
 
 `chunk_is_beyond_window` kept all-2027 chunks because of dates that say nothing
 about when the chunk's events happen: WordPress/Tribe bookkeeping stamps
-(Ridgefield Playhouse cr-130650), dates inside URL slugs (Mount Vernon Public
-Library cr-131420), year-less but weekday-pinned dates (Brooklyn Community Pride
-Center cr-131417, LIU cr-131348) and a 2017 sentence in a Meetup blurb (Do the
-Write Thing cr-130867). Excerpts below are trimmed from those captures.
+(Ridgefield Playhouse), dates inside URL slugs (Mount Vernon Public
+Library), year-less but weekday-pinned dates (Brooklyn Community Pride
+Center, LIU) and a 2017 sentence in a Meetup blurb (Do the
+Write Thing). Excerpts below are trimmed from those captures.
 """
 from datetime import date
 from pathlib import Path
@@ -35,11 +35,11 @@ def _tribe_record(event_id, start):
 
 
 MOUNT_VERNON_CARD = (
-    '##  [Crochet Group](https://mountvernonpubliclibrary.org/events/crochet-club-'
+    '##  [Crochet Group](https://town-library.example/events/crochet-club-'
     '2026-07-02-2026-07-09-2026-10-08-2026-10-18-2027-03-25/)\n'
     '####  Thursday, March %d, 2027 \n#### 1:00 pm - 3:00 pm\n'
     'Come to the library to work on your crochet project.\n'
-    '[Read more...](https://mountvernonpubliclibrary.org/events/crochet-club-'
+    '[Read more...](https://town-library.example/events/crochet-club-'
     '2026-07-02-2026-07-09-2026-10-08-2026-10-18-2027-03-25/)\n')
 
 
@@ -65,7 +65,7 @@ class NoiseIsIgnoredTests(unittest.TestCase):
         self.assertTrue(ex.chunk_is_beyond_window(chunk, TODAY))
 
     def test_weekday_pinned_title_date(self):
-        chunk = ('### [Make up day for Monday, May 31](https://calendar.liu.edu/event/x)\n'
+        chunk = ('### [Make up day for Monday, May 31](https://calendar.college-one.example/event/x)\n'
                  'Fri, Jun 4, 2027\nFri, Jun 11, 2027\nFri, Jun 18, 2027\n')
         self.assertTrue(ex.chunk_is_beyond_window(chunk, TODAY))
 
@@ -118,7 +118,7 @@ class OccurrenceBudgetIgnoresSlugDatesTests(unittest.TestCase):
     """The occurrence budget counts a URL once (BL30/BL42 follow-up, 2026-10-18).
 
     Mount Vernon's slugs carry each series' whole date history, so the budget
-    read every Crochet Group card as ~50 dates and cut cr-131420's tail into
+    read every Crochet Group card as ~50 dates and cut one capture's tail into
     9 pieces of 4 cards, 3 of them too small to prune (one visible date each).
     """
 
@@ -127,10 +127,10 @@ class OccurrenceBudgetIgnoresSlugDatesTests(unittest.TestCase):
 
     def _card(self, day):
         slug = self._slug(40)
-        return (f'##  [Crochet Group](https://mountvernonpubliclibrary.org/events/crochet-club-{slug}/)\n'
+        return (f'##  [Crochet Group](https://town-library.example/events/crochet-club-{slug}/)\n'
                 f'####  Thursday, March {day}, 2027 \n#### 1:00 pm - 3:00 pm\n'
                 'Come to the library to work on your crochet project.\n'
-                f'[Read more...](https://mountvernonpubliclibrary.org/events/crochet-club-{slug}/)\n')
+                f'[Read more...](https://town-library.example/events/crochet-club-{slug}/)\n')
 
     def test_dated_url_counts_once(self):
         card = self._card(4)

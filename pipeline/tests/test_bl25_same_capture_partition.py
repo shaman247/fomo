@@ -127,8 +127,8 @@ class SameCaptureMergeTests(unittest.TestCase):
             self.assertEqual(created, {links[addams_ce]: ADDAMS[0]})
 
     def test_two_new_listings_create_two_events(self):
-        # Hunterdon w5240 227807: nothing exists yet, both classes arrive together.
-        url = 'https://hclibrary.libcal.com/event/'
+        # Hunterdon 227807: nothing exists yet, both classes arrive together.
+        url = 'https://lib-one.libcal.com/event/'
         links, created = run_merge([
             (1, 'Intro to: Direct To Garment Printing - Learn How to Design a Shirt', url + '17676898'),
             (2, 'Intro to xTool Fiber Laser', url + '17650944'),
@@ -137,8 +137,8 @@ class SameCaptureMergeTests(unittest.TestCase):
         self.assertNotEqual(links[1], links[2])
 
     def test_sibling_linked_by_an_earlier_pass_still_holds_the_event(self):
-        # Oceanside w5247 228478: the game night was merged before this pass.
-        url = 'https://oceansidelibrary.libcal.com/event/'
+        # Oceanside 228478: the game night was merged before this pass.
+        url = 'https://lib-three.libcal.com/event/'
         links, created = run_merge(
             [(2, 'Monday Meditation', url + '17145049')],
             events=[(228478, 'Monday: Open Game Time for Adults')],
@@ -148,7 +148,7 @@ class SameCaptureMergeTests(unittest.TestCase):
 
     def test_multi_date_listing_with_a_permalink_per_date_still_groups(self):
         # LibCal mints a fresh id per occurrence: same title, different URLs.
-        url = 'https://sachem.librarycalendar.com/event/'
+        url = 'https://lib-four.librarycalendar.com/event/'
         links, created = run_merge(
             [(1, 'Lego Club', url + 'lego-club-193997'),
              (2, 'Lego Club', url + 'lego-club-193998')],
@@ -178,7 +178,7 @@ class SameCaptureMergeTests(unittest.TestCase):
         # share only the show's name, which is the event's name. (Whether the
         # second lineup groups is decided by the older tiers; this guard adds
         # nothing either way.)
-        url = 'https://newyorkcomedyclub.com/events/'
+        url = 'https://comedy-two.example/events/'
         links, _ = self.assert_guard_inert(
             [(1, 'Matinee with Ry Daddy ft: Olivia Stadler, Gibran Saleem, Dean David',
               url + 'matinee-with-ry-daddy-ft-olivia-stadler-gibran-saleem-dean', 0),
@@ -190,8 +190,8 @@ class SameCaptureMergeTests(unittest.TestCase):
         self.assertEqual(links[3], 99521)
 
     def test_lineup_titled_nights_are_not_vetoed(self):
-        # East Ville w955: a night of "Stand Up Shenanigans" titled by its lineup.
-        url = 'https://www.eastvillecomedy.com/events/'
+        # East Ville: a night of "Stand Up Shenanigans" titled by its lineup.
+        url = 'https://www.comedy-one.example/events/'
         self.assert_guard_inert(
             [(1, 'Ayanna Dookie, Dara Jemmott, Liam Dalton, Paul Valdes-Rodriguez',
               url + 'ayanna-dookie-dara-jemmott-liam-dalton-pa', 0),

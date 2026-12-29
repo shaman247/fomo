@@ -1,4 +1,4 @@
-"""Weekday-sibling party series must not fuse (mtsproductions w4947, 2026-11-12/16)."""
+"""Weekday-sibling party series must not fuse (mtsproductions, 2026-11-12/16)."""
 import sys
 import unittest
 from pathlib import Path

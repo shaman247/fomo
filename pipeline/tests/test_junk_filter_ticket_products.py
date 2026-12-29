@@ -2,8 +2,7 @@
 
 A venue's ticket store publishes its packages and bundles on the same feed as
 its programming, so a thing you BUY reaches the extractor looking like a thing
-you ATTEND. The 2026-08-17 classification pass could only label two ARTECHOUSE
-(w1166) rows UNKNOWN: e222525 "VIP & Date Night Packages" and e222526
+you ATTEND. The 2026-08-17 classification pass could only label two ARTECHOUSE rows UNKNOWN: e222525 "VIP & Date Night Packages" and e222526
 "ARTECHOUSE x Color Factory Experience Bundle". The venue's genuine exhibitions
 already exist as their own rows, so these add nothing but a duplicate pin.
 
@@ -41,14 +40,14 @@ class TestTicketProductPackages(unittest.TestCase):
             'redeemed within 30 days of purchase.'))
 
     def test_private_hire_birthday_packages(self):
-        # e60559 / e37160 (Empire State Building, w838).
+        # e60559 / e37160 (Empire State Building).
         self.assertTrue(is_obvious_non_event(
             'Birthday Celebration Packages',
             "Host a private birthday celebration in the world's most famous "
             'building. Packages include admission for up to ten guests.'))
 
     def test_membership_bundle(self):
-        # e33731 (SUMMIT One Vanderbilt, w182).
+        # e33731 (SUMMIT One Vanderbilt).
         self.assertTrue(is_obvious_non_event(
             'Spring Bundle',
             'Visiting NYC this spring? Become a SUMMIT Insider to get '
@@ -56,7 +55,7 @@ class TestTicketProductPackages(unittest.TestCase):
             'admission tickets.'))
 
     def test_preorder_food_package(self):
-        # e72503 (Russ & Daughters, w121).
+        # e72503 (Russ & Daughters).
         self.assertTrue(is_obvious_non_event(
             'Russ & Daughters’ Passover Deluxe Package',
             'A pre-order event offering a Passover Deluxe Package provided by '

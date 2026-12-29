@@ -208,7 +208,7 @@ class TestExhibitLogistics(unittest.TestCase):
     """
 
     def test_the_row_that_reached_the_map(self):
-        # e235700, w3530 BCCLS Libraries, hand-suppressed at classification.
+        # e235700, BCCLS Libraries, hand-suppressed at classification.
         self.assertTrue(is_obvious_non_event(
             'Exhibit removal - Suzi Gerace', 'No description available.'))
 
@@ -267,7 +267,7 @@ class TestVenueSpaceDesignation(unittest.TestCase):
     """
 
     def test_the_row_that_reached_the_map(self):
-        # e235378, w3574 The Grisly Pear Comedy Club.
+        # e235378, The Grisly Pear Comedy Club.
         self.assertTrue(is_obvious_non_event(
             'Front Bar @ GP Midtown', 'No description available.'))
 
@@ -293,7 +293,7 @@ class TestVenueSpaceDesignation(unittest.TestCase):
 
 
 class TestBareGivenNameDeliberatelyNotFiltered(unittest.TestCase):
-    """e235790 "Kyle" (w3530 BCCLS Libraries) is NOT filtered, on purpose.
+    """e235790 "Kyle" (BCCLS Libraries) is NOT filtered, on purpose.
 
     A bare given name with an empty body is a patron room booking at a library
     and junk in that context, but the shape is indistinguishable from a real
@@ -323,7 +323,7 @@ class TestCallToArtists(unittest.TestCase):
     """
 
     def test_the_row_that_reached_the_map(self):
-        # e235646, w1716 Huntington Arts Council.
+        # e235646, Huntington Arts Council.
         self.assertTrue(is_obvious_non_event(
             'The Art Guild presents Call to Artist: Abstract Perspectives: '
             'Juried Art & Competition',

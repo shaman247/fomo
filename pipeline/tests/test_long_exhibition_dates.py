@@ -4,8 +4,12 @@ import sys
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import db
+import processor
+from occurrence_provenance import END_OPEN_RUN_HORIZON, open_range_starts
 from processor import _parse_json_events, filter_by_date, group_event_occurrences
 
 
@@ -52,6 +56,70 @@ class LongExhibitionDatesTests(unittest.TestCase):
 
     def test_opening_only_keeps_stale_date_guard(self):
         self.check(self.row(end_date=None), (False, 'duration_too_long'))
+
+    def test_opening_only_passes_when_the_page_prints_it_as_ongoing(self):
+        # BL12: "Mar 7, 2025–ongoing" plus the 60-day horizon is over 400 days.
+        row = self.row(end_date=None)
+        self.assertEqual(
+            filter_by_date(row, self.TODAY, self.LIMIT, open_ranges={'2025-03-07'}), (True, None))
+        self.assertEqual(row['end_date'], '2026-11-19')
+        self.assertEqual(row[processor.SYNTHESIZED_ENDPOINT_KEY], END_OPEN_RUN_HORIZON)
+
+    def test_open_range_exempts_only_its_own_open_run(self):
+        def check(expected, ranges, **changes):
+            slots = changes.pop('dated_slots', 1)
+            self.assertEqual(filter_by_date(self.row(**changes), self.TODAY, self.LIMIT,
+                                            dated_slots=slots, open_ranges=ranges), expected)
+
+        ranges = {'2025-03-07', '2016-09-01'}
+        # Another start on the page says nothing about this one, and wording in
+        # the extracted text is not the page's statement.
+        check((False, 'duration_too_long'), {'2024-01-05'}, end_date=None,
+              description='Currently on view. An ongoing exhibition.')
+        # Not a run: no exhibition tag, a clock, or several listed dates.
+        check((False, 'end_in_past'), ranges, end_date=None, hashtags=['Concert'])
+        check((False, 'end_in_past'), ranges, end_date=None, start_time='7pm')
+        check((False, 'end_in_past'), ranges, end_date=None, dated_slots=3)
+        # A supplied end keeps the ordinary rules, and decades stay out.
+        check((False, 'duration_too_long'), ranges, hashtags=['Gallery'])
+        check((False, 'placeholder_span'), ranges, end_date=None, start_date='2016-09-01')
+
+    def test_open_range_starts_reads_the_page(self):
+        for text, start in (('Mar 8, 2025–ongoing', '2025-03-08'),
+                            ('### [Atrium Mural 06.01.22 – Ongoing](/x)', '2022-06-01'),
+                            ('February 14, 2025 - Ongoing', '2025-02-14'),
+                            ('8 March 2025 — ongoing', '2025-03-08'),
+                            ('Sept. 3rd, 2025 to ongoing', '2025-09-03'),
+                            ('2025-03-08 – ongoing', '2025-03-08'),
+                            ('June 2025–ongoing', '2025-06-01')):
+            with self.subTest(text=text):
+                self.assertIn(start, open_range_starts(text))
+        for text in ('Oct 17, 2024–December 19, 2025', 'Mar 8, 2025. Ongoing support by',
+                     'March 32, 2025 – ongoing', 'Room 2025 – ongoing', 'ongoing', '', None):
+            with self.subTest(text=text):
+                self.assertEqual(open_range_starts(text), frozenset())
+
+    def test_page_text_reaches_the_filter(self):
+        opened = date.today() - timedelta(days=600)
+        extracted = json.dumps({'events': [
+            {'name': name, 'location': 'Museum', 'description': 'A mural.', 'url': '',
+             'hashtags': ['Art', 'Exhibition'], 'occurrences': [{'start_date': start.isoformat()}]}
+            for name, start in (('Atrium Mural', opened), ('Old Show', opened - timedelta(days=9)))]})
+        page = f'Atrium Mural\n{opened:%b} {opened.day}, {opened.year}–ongoing\nOld Show'
+        with mock.patch.object(db, 'get_extracted_content', return_value=(extracted, 7)), \
+                mock.patch.object(db, 'get_crawled_content', return_value=page), \
+                mock.patch.object(db, 'update_crawl_result_processed'), \
+                mock.patch.object(processor, 'log_rejection') as rejected, \
+                mock.patch('icon_catalog.record_unknown'):
+            cursor = mock.MagicMock(lastrowid=1)
+            cursor.fetchone.return_value = None
+            cursor.fetchall.return_value = []
+            processor.process_events(cursor, mock.Mock(), 1, 'Site', '20270101', locations_map={},
+                                     websites_map={}, tag_context=({}, {}, set(), []))
+        stored = [c.args[1][1] for c in cursor.execute.call_args_list
+                  if 'INSERT INTO crawl_events (' in ' '.join(c.args[0].split())]
+        self.assertEqual(stored, ['Atrium Mural'])
+        self.assertEqual([c.kwargs.get('event_name') for c in rejected.call_args_list], ['Old Show'])
 
     def test_closed_exhibitions_stay_rejected(self):
         self.check(self.row(end_date='2026-09-19'), (False, 'end_in_past'))

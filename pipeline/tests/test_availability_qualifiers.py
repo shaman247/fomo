@@ -1,7 +1,7 @@
 """Ticket-availability segments do not fork a listing off its own event page.
 
-Single and the City (w6256) writes ticket state into titles: on 2026-11-19
-"Speed Dating for Jewish Singles 48-64 I Women Sold Out" (ce 1795694) carried
+Single and the City writes ticket state into titles: on 2026-11-19
+"Speed Dating for Jewish Singles 48-64 I Women Sold Out" carried
 323855's own Eventbrite page and its 7pm slot, but the strict URL tier wants the
 exact title and the relaxed (retitle) tier read "Women" as a Men's/Women's split,
 so it became a new row (331959, later dedupe-merged back). "Speed Date Walking
@@ -63,7 +63,7 @@ class StripTests(unittest.TestCase):
         for name in ('Last Chance Saloon Comedy', 'The Sold Out Show', 'Sold Out',
                      'Monet: Last Chance', 'Speed Dating for Men that Love Black Women (28-42)',
                      'Millennial Speed Dating (28-43)', 'Women in Jazz', '',
-                     # a roman numeral is not a leftover " I " separator (w1126 replay)
+                     # a roman numeral is not a leftover " I " separator (replay)
                      'Woodworking Foundations I', 'Foundations Intensive (I + II)'):
             with self.subTest(name=name):
                 self.assertEqual(merger.strip_availability_qualifiers(name), name)

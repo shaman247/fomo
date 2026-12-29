@@ -10,8 +10,8 @@ apart from the fresh extraction, and the merger never reads the stale ones, so
 every fetch spent on them is wasted.
 
 Measured that day across the live candidate pool: **98 of 1533 candidates (6.4%)
-were superseded** — w224 Park Avenue Armory 18, w369 Museum of the Moving Image
-18, w3 NYPL 12. On w224's re-crawl all 28 fresh rows came out at
+were superseded** — Park Avenue Armory 18, Museum of the Moving Image
+18, NYPL 12. On the Armory's re-crawl all 28 fresh rows came out at
 `detail_crawl_attempts = 0` while 17 superseded ones had already burned 1.
 
 These tests run the real MySQL query text against SQLite via the same shim
@@ -102,34 +102,34 @@ class TestSupersededCrawlEventsExcluded(unittest.TestCase):
 
     def test_superseded_row_is_not_a_candidate(self):
         """The regression: a leftover from the previous extraction must be dropped."""
-        self._add(1, 'Glorious Country', 'https://armoryonpark.org/e/glorious', STALE_AT)
+        self._add(1, 'Glorious Country', 'https://armory.example/e/glorious', STALE_AT)
         self.assertEqual(self._ids(), set())
 
     def test_fresh_row_is_a_candidate(self):
-        self._add(2, 'Artist Talk: Steve Reich', 'https://armoryonpark.org/e/reich', FRESH_AT)
+        self._add(2, 'Artist Talk: Steve Reich', 'https://armory.example/e/reich', FRESH_AT)
         self.assertEqual(self._ids(), {2})
 
     def test_only_the_fresh_twin_survives(self):
         """Both rows describe the same event; only the current extraction qualifies."""
-        self._add(1, 'Pottier & Stymus', 'https://armoryonpark.org/e/pottier', STALE_AT)
-        self._add(2, 'Pottier & Stymus', 'https://armoryonpark.org/e/pottier', FRESH_AT)
+        self._add(1, 'Pottier & Stymus', 'https://armory.example/e/pottier', STALE_AT)
+        self._add(2, 'Pottier & Stymus', 'https://armory.example/e/pottier', FRESH_AT)
         self.assertEqual(self._ids(), {2})
 
     def test_guard_applies_to_the_website_ids_branch_too(self):
         """--ids runs go through a separate query string; it must guard identically."""
-        self._add(1, 'Glorious Country', 'https://armoryonpark.org/e/glorious', STALE_AT)
-        self._add(2, 'Under Construction', 'https://armoryonpark.org/e/under', FRESH_AT)
+        self._add(1, 'Glorious Country', 'https://armory.example/e/glorious', STALE_AT)
+        self._add(2, 'Under Construction', 'https://armory.example/e/under', FRESH_AT)
         self.assertEqual(self._ids(website_ids=[224]), {2})
 
     def test_row_created_exactly_at_crawled_at_is_kept(self):
         """Boundary: the guard is >=, so a same-instant row is fresh, not stale."""
-        self._add(3, 'Recital Series', 'https://armoryonpark.org/e/recital', RECRAWL_AT)
+        self._add(3, 'Recital Series', 'https://armory.example/e/recital', RECRAWL_AT)
         self.assertEqual(self._ids(), {3})
 
     def test_pre_existing_guards_still_apply(self):
         """The new predicate must not have displaced the attempts/merged guards."""
-        self._add(4, 'Exhausted', 'https://armoryonpark.org/e/exhausted', FRESH_AT, attempts=2)
-        self._add(5, 'Already Merged', 'https://armoryonpark.org/e/merged', FRESH_AT)
+        self._add(4, 'Exhausted', 'https://armory.example/e/exhausted', FRESH_AT, attempts=2)
+        self._add(5, 'Already Merged', 'https://armory.example/e/merged', FRESH_AT)
         self.conn.execute(
             "INSERT INTO event_sources (id, event_id, crawl_event_id) VALUES (1, 900, 5)")
         self.conn.commit()
@@ -142,7 +142,7 @@ class TestSuffixedGenericLocationNames(unittest.TestCase):
     `generic_locations` is matched by exact string equality, so "New York, NY"
     never matched the "new york" entry and the row never became a detail-crawl
     candidate. Measured 2026-08-31: 1,781 crawl_event rows were stranded this
-    way. The Moth (w199) lost the venue on every event because its listing page
+    way. The Moth lost the venue on every event because its listing page
     emits the city-filter label "New York, NY".
     """
 
@@ -170,7 +170,7 @@ class TestSuffixedGenericLocationNames(unittest.TestCase):
             " description, detail_crawl_attempts, created_at)"
             " VALUES (?, ?, ?, ?, ?, 'A real description.', 0, ?)",
             (ce_id, crawl_result_id, 'Event %d' % ce_id,
-             'https://themoth.org/tickets/e%d' % ce_id, location_name, FRESH_AT))
+             'https://stories.example/tickets/e%d' % ce_id, location_name, FRESH_AT))
         self.conn.execute(
             "INSERT INTO crawl_event_occurrences (id, crawl_event_id) VALUES (?, ?)",
             (ce_id, ce_id))
@@ -224,7 +224,7 @@ class TestSuffixedGenericLocationNames(unittest.TestCase):
     def test_scoped_alt_for_a_different_website_does_not_suppress(self):
         """The guard is per-website; another site's fallback must not apply."""
         self._alt(1, 2331, 'bronx, ny', 763)
-        self._add(7, 'Bronx, NY', crawl_result_id=1)   # w199, not w763
+        self._add(7, 'Bronx, NY', crawl_result_id=1)   # the other crawl
         self.assertEqual(self._ids(), {7})
 
     def test_global_alt_name_suppresses_the_new_arm(self):
@@ -294,9 +294,9 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
         return {row[0] for row in pipeline_db.get_detail_crawl_candidates(self.cur)}
 
     def test_dated_event_whose_url_is_already_complete_is_skipped(self):
-        self._add(1, 'https://bpl.org/node/1')
+        self._add(1, 'https://city-library.example/node/1')
         self.conn.execute('UPDATE crawl_events SET location_id=5 WHERE id=1')
-        self._known(100, 'https://bpl.org/node/1')
+        self._known(100, 'https://city-library.example/node/1')
         self.assertEqual(self._ids(), set())
 
     def test_unresolved_venue_cannot_inherit_known_completeness(self):
@@ -310,8 +310,8 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
         self.assertEqual(self._ids(), {1})
 
     def test_undated_event_is_still_fetched_even_when_url_is_known(self):
-        self._add(2, 'https://bpl.org/node/2', dated=False)
-        self._known(101, 'https://bpl.org/node/2')
+        self._add(2, 'https://city-library.example/node/2', dated=False)
+        self._known(101, 'https://city-library.example/node/2')
         self.assertEqual(self._ids(), {2})
 
     def test_dsa_placeholder_venue_does_not_inherit_offsite_completeness(self):
@@ -330,9 +330,9 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
         self.assertEqual(self._ids(), set())
 
     def test_matching_venue_preserves_known_complete_cost_control(self):
-        self._add(1, 'https://bpl.org/node/1')
+        self._add(1, 'https://city-library.example/node/1')
         self.conn.execute('UPDATE crawl_events SET location_id=5 WHERE id=1')
-        self._known(100, 'https://bpl.org/node/1', location_id=5)
+        self._known(100, 'https://city-library.example/node/1', location_id=5)
         self.assertEqual(self._ids(), set())
 
     def test_saved_known_skip_is_rechecked_without_admitting_cap_tail(self):
@@ -366,8 +366,8 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
         self.assertEqual(self._ids(), set())
 
     def test_hidden_only_event_cannot_supply_completeness(self):
-        self._add(1, 'https://bpl.org/node/1')
-        self._known(100, 'https://bpl.org/node/1')
+        self._add(1, 'https://city-library.example/node/1')
+        self._known(100, 'https://city-library.example/node/1')
         self.conn.execute('UPDATE events SET suppressed=1 WHERE id=100')
         self.assertEqual(self._ids(), {1})
 
@@ -380,25 +380,25 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
         self.assertEqual(self._ids(), {1})
 
     def test_known_event_missing_location_or_description_does_not_count(self):
-        self._add(3, 'https://bpl.org/node/3')
-        self._known(102, 'https://bpl.org/node/3', location_id=None)
-        self._add(4, 'https://bpl.org/node/4')
-        self._known(103, 'https://bpl.org/node/4', description='No description available.')
-        self._add(5, 'https://bpl.org/node/5')
-        self._known(104, 'https://bpl.org/node/5', archived=1)
+        self._add(3, 'https://city-library.example/node/3')
+        self._known(102, 'https://city-library.example/node/3', location_id=None)
+        self._add(4, 'https://city-library.example/node/4')
+        self._known(103, 'https://city-library.example/node/4', description='No description available.')
+        self._add(5, 'https://city-library.example/node/5')
+        self._known(104, 'https://city-library.example/node/5', archived=1)
         self.assertEqual(self._ids(), {3, 4, 5})
 
     def test_reused_slug_for_a_different_show_is_fetched(self):
         # The Moth, 2026-09-25: /tickets/magic-18 was reused for "Teenage
         # Nightmares" while a live "Magic" event still carried the URL.
-        self._add(6, 'https://themoth.org/tickets/magic-18', name='Teenage Nightmares')
-        self._known(105, 'https://themoth.org/tickets/magic-18', name='Magic')
+        self._add(6, 'https://stories.example/tickets/magic-18', name='Teenage Nightmares')
+        self._known(105, 'https://stories.example/tickets/magic-18', name='Magic')
         self.assertEqual(self._ids(), {6})
 
     def test_merger_naming_variant_keeps_the_skip(self):
-        self._add(7, 'https://symphonyspace.org/events/x', name='Eric Idle, Idle in Provence')
+        self._add(7, 'https://stage.example/events/x', name='Eric Idle, Idle in Provence')
         self.conn.execute('UPDATE crawl_events SET location_id=5 WHERE id=7')
-        self._known(106, 'https://symphonyspace.org/events/x', name='Symphony Space Eric Idle, Idle in Provence')
+        self._known(106, 'https://stage.example/events/x', name='Symphony Space Eric Idle, Idle in Provence')
         self.assertEqual(self._ids(), set())
 
     def test_name_without_significant_words_keeps_the_skip(self):
@@ -409,7 +409,7 @@ class TestKnownCompleteSkipAndSiteCap(unittest.TestCase):
 
     def test_site_cap_defers_the_tail_and_can_be_disabled(self):
         for i in range(10, 16):
-            self._add(i, f'https://bpl.org/node/{i}')
+            self._add(i, f'https://city-library.example/node/{i}')
         os.environ['DETAIL_CRAWL_SITE_CAP'] = '4'
         self.assertEqual(len(self._ids()), 4)
         os.environ['DETAIL_CRAWL_SITE_CAP'] = '0'

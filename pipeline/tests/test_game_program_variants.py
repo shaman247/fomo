@@ -38,7 +38,7 @@ class GameProgramVariantTests(unittest.TestCase):
 
 
     def test_qualified_head_named_session_stays_distinct(self):
-        # Twenty Sided w1030 cr 142785: generic card and a "Spotlight" session
+        # Twenty Sided generic card and a "Spotlight" session
         # share one product URL; the named session must not fold into it.
         generic = '[Gallery Event] RPG SideQuest'
         spot = '[Gallery Event] RPG SideQuest Spotlight | Mindpaths w/ Smitha Nagar'

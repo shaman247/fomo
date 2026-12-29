@@ -199,7 +199,7 @@ Individual events.
 |--------|------|-------------|
 | `id` | INT UNSIGNED | Auto-increment primary key |
 | `name` | VARCHAR(500) | Event name |
-| `short_name` | VARCHAR(255) | Short display name |
+| `short_name` | VARCHAR(255) | Name cut by fixed rules when crawled. Not shown: the site uses the titles of `pipeline/short_titles.py` |
 | `description` | TEXT | Event description |
 | `emoji` | VARCHAR(10) | Event emoji |
 | `location_id` | INT UNSIGNED | Foreign key to locations (nullable) |
@@ -374,7 +374,7 @@ Individual events extracted from a crawl result (raw data before deduplication).
 | `id` | INT UNSIGNED | Auto-increment primary key |
 | `crawl_result_id` | INT UNSIGNED | Foreign key to crawl_results |
 | `name` | VARCHAR(500) | Event name |
-| `short_name` | VARCHAR(255) | Short display name |
+| `short_name` | VARCHAR(255) | Name cut by fixed rules when crawled. Not shown: the site uses the titles of `pipeline/short_titles.py` |
 | `description` | TEXT | Event description |
 | `emoji` | VARCHAR(10) | Event emoji |
 | `location_name` | VARCHAR(255) | Raw location name from crawl |

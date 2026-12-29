@@ -1,6 +1,6 @@
 """BL23 R2: a season envelope yields to another publisher's dated sessions.
 
-The w3524 NYC Tourism "New York Knicks Basketball" card (untimed Oct 20 – Apr 11)
+The NYC Tourism "New York Knicks Basketball" card (untimed Oct 20 – Apr 11)
 re-attached to e240927 beside MSG's dated games on the 2026-10-10 merge:
 schedule_envelopes.envelope() stops at 30 days and SESSION_TYPES lacks Sports,
 so nothing reconciled it. `_drop_covered_season_envelopes` refuses (incoming)

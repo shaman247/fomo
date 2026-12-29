@@ -202,7 +202,7 @@ class DetectPeriodicityTest(unittest.TestCase):
 class FrequencyLockTest(unittest.TestCase):
     """crawl_frequency_locked is the per-site cadence override: the analyzer
     must neither back the frequency off nor set a periodicity crawl_after.
-    African Film Festival w1547 (posts 0-20 days ahead) is locked at 7d after a
+    African Film Festival (posts 0-20 days ahead) is locked at 7d after a
     22d+ cadence missed its Aug 1 / Aug 29 / Sep 12 2026 events."""
 
     def test_locked_site_is_never_adjusted(self):
@@ -240,7 +240,7 @@ class AnalysisWindowTest(unittest.TestCase):
         self.assertEqual(_analysis_window(recent[:3], self.today), ANALYSIS_WINDOW_MAX_DAYS)
 
 
-# 10th Muses (w4460) as of 2026-10-12: productive May/June crawls, then six
+# 10th Muses as of 2026-10-12: productive May/June crawls, then six
 # empty crawls Aug 9 - Sep 22. (days_ago, new_events, horizon, lead_time)
 TENTH_MUSES_CRAWLS = [
     (161, 1, 27, 27), (154, 1, 20, 12), (147, 1, 14, None), (141, 0, 12, None),

@@ -1,6 +1,6 @@
 """One untimed upcoming day gets its own page fetched for the clock (D12 / old A14).
 
-Bruce Museum w4759 (2026-11): the calendar prints each program's date but not
+Bruce Museum (2026-11): the calendar prints each program's date but not
 its time; each program's own page does ("Sunday, December 20, 2026, 2-4pm").
 The rows carry a date and a venue and, through the URL's live event, a
 description, so the known-complete skip kept 29 of 31 rows of one crawl from
@@ -26,7 +26,7 @@ import db as pipeline_db
 from tests.test_archival import _ShimCursor
 from tests.test_detail_crawl_candidates import SCHEMA, FRESH_AT, RECRAWL_AT, STALE_AT
 
-URL = 'https://brucemuseum.org/events/museum-movers-dec-2026/'
+URL = 'https://museum-two.example/events/museum-movers-dec-2026/'
 NAME = 'Museum Movers'
 # Relative to today: the arm only wants upcoming days, and a literal ages out.
 DAY = (date.today() + timedelta(days=15)).isoformat()
@@ -150,7 +150,7 @@ class TestUntimedDayCandidates(unittest.TestCase):
         self.assertEqual(self._ids(), set())
 
     def test_an_earlier_multi_row_fetch_does_not_exhaust_the_page(self):
-        # Bruce ce 1729484: fetched on 11-06 holding two untimed rows, which
+        # Bruce: fetched on 11-06 holding two untimed rows, which
         # apply_crawled_details could not replace, so it proves nothing.
         self._add(1, rows=(UNTIMED, (PAST_DAY, '', None, '')), attempts=1, created_at=STALE_AT)
         self._add(2)
@@ -171,13 +171,13 @@ class TestUntimedDayCandidates(unittest.TestCase):
     def test_site_cap_still_applies(self):
         os.environ['DETAIL_CRAWL_SITE_CAP'] = '2'
         for i in range(1, 5):
-            url = f'https://brucemuseum.org/events/e{i}/'
+            url = f'https://museum-two.example/events/e{i}/'
             self._add(i, url=url, name=f'Program {i}')
             self._event(event_id=100 + i, url=url, name=f'Program {i}')
         self.assertEqual(self._ids(), {1, 2})
 
     def test_revalidation_scope_is_respected(self):
-        other = 'https://brucemuseum.org/events/other/'
+        other = 'https://museum-two.example/events/other/'
         self._add(1)
         self._add(2, url=other, name='Other Program')
         self._event()

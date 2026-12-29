@@ -3,7 +3,7 @@
 The merge tail used to reach a website only through crawl_events this merge
 linked from its latest crawl, so a site whose latest crawl listed zero events
 never got an archival pass and the events only its older crawls carried stayed
-live (DUMBO Archway & Plaza w3966, Filthy Diamond, five AMC houses). The fix
+live (DUMBO Archway & Plaza, Filthy Diamond, five AMC houses). The fix
 hands such websites to the same `archive_outdated_events` guards, but only for
 a clean empty crawl: processed, no error, no crawl_events, and content that is
 not a challenge / soft 404 / FOMO-CRAWL-INCOMPLETE capture. An event whose name
@@ -133,7 +133,7 @@ class EmptyLatestArchivalGuardTests(_EmptyLatestBase):
         self.assertEqual(self.archive()[0], 0)
 
     def test_name_still_printed_by_the_empty_crawl_holds(self):
-        """WCHS w4793: the homepage still prints the History Hunt; the extraction missed it."""
+        """WCHS: the homepage still prints the History Hunt; the extraction missed it."""
         self.add_event(100, SITE, future_days=14)
         self.connection.execute(
             "UPDATE events SET name = '250th Anniversary History Hunt: The American "

@@ -1,6 +1,6 @@
 """BL25 (2026-10-16 watch): roll-up listings whose leading count changes.
 
-NYC-DSA w591 prints one row per canvass date, on a date-filter URL
+NYC-DSA prints one row per canvass date, on a date-filter URL
 (`canvass.socialists.nyc/?date=[...]`), titled by how many canvasses sit behind
 it. When the count changed the title changed, and the URL tiers forked a new
 event: "1 Candidate Canvass (2026-10-22)" 268913 -> "2 Candidate Canvasses

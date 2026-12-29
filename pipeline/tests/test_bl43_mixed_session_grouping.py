@@ -1,7 +1,7 @@
 """BL43 producer fix (2026-10-23): a "<venue>, <street address>" session that
 did not resolve must not fuse into a same-titled session at a resolved venue.
 
-BCCLS w3530 "Novels at Night" (cr 135010): the extraction obeyed the SESSION
+BCCLS "Novels at Night": the extraction obeyed the SESSION
 VENUES rule and emitted two records with separate libcal URLs, one at "Upper
 Saddle River Public Library" (resolved) and one at "Bonefish Grill, 601 From
 Road" (unresolved). `group_event_occurrences` fused them, because
@@ -23,7 +23,7 @@ from processor import group_event_occurrences, _venue_shaped_mismatch
 USR = 5555
 USR_REFS = {USR: ['Upper Saddle River Public Library',
                   '245 Lake St, Upper Saddle River, NJ 07458']}
-SRC = 'https://bccls.libcal.com/calendar'
+SRC = 'https://consortium.libcal.com/calendar'
 
 
 def _row(name, loc, loc_id, url, date):
@@ -37,9 +37,9 @@ class TestNovelsAtNight(unittest.TestCase):
     def test_two_session_venues_stay_two_groups(self):
         rows = [
             _row('Novels at Night', 'Upper Saddle River Public Library', USR,
-                 'https://bccls.libcal.com/event/17161059', '2026-11-05'),
+                 'https://consortium.libcal.com/event/17161059', '2026-11-05'),
             _row('Novels at Night', 'Bonefish Grill, 601 From Road', None,
-                 'https://bccls.libcal.com/event/17197435', '2026-11-12'),
+                 'https://consortium.libcal.com/event/17197435', '2026-11-12'),
         ]
         events = group_event_occurrences(rows, SRC, location_refs=USR_REFS)
         self.assertEqual(len(events), 2)
@@ -59,7 +59,7 @@ class TestNovelsAtNight(unittest.TestCase):
         self.assertFalse(_venue_shaped_mismatch('Bonefish Grill, 601 From Road', refs))
 
     def test_other_nyc_gov_session_venue(self):
-        # cr 120054: the Oct 3 Nostrand Playground session (own sequence URL)
+        # the Oct 3 Nostrand Playground session (own sequence URL)
         # was fused into the unresolved Farah Louis office row.
         base = 'https://www.nyc.gov/main/events/?permalinkName=hpd-cd45&id=951676&sequence='
         rows = [
@@ -88,7 +88,7 @@ class TestStillGroups(unittest.TestCase):
                 self.assertFalse(_venue_shaped_mismatch(text, refs))
 
     def test_street_head_sharing_the_area(self):
-        # nyc.gov cr 129764: the same Oct 17 recycling event under two URL
+        # nyc.gov the same Oct 17 recycling event under two URL
         # forms, one resolved, one "Alameda Ave, Little Neck".
         rows = [
             _row('Community Recycling Event - Little Neck',
@@ -103,9 +103,9 @@ class TestStillGroups(unittest.TestCase):
         self.assertEqual(len(events), 1)
 
     def test_same_url_duplicate_with_room_address(self):
-        # cr 119538: one Hunter listing extracted twice, once as "Hunter
+        # one Hunter listing extracted twice, once as "Hunter
         # College", once as its gallery's address. One URL, one event.
-        url = 'https://www.hunter.cuny.edu/event/humanities-action-lab/'
+        url = 'https://www.college-three.example/event/humanities-action-lab/'
         rows = [
             _row('Humanities Action Lab', 'Hunter College', 77, url, '2026-10-07'),
             _row('Humanities Action Lab',
@@ -113,7 +113,7 @@ class TestStillGroups(unittest.TestCase):
                  None, url, '2026-10-07'),
         ]
         events = group_event_occurrences(
-            rows, 'https://www.hunter.cuny.edu', location_refs={77: ['Hunter College']})
+            rows, 'https://www.college-three.example', location_refs={77: ['Hunter College']})
         self.assertEqual(len(events), 1)
 
     def test_entrance_without_comma(self):
@@ -122,7 +122,7 @@ class TestStillGroups(unittest.TestCase):
 
     def test_same_url_room_with_address(self):
         # A room of the resolved venue plus its address, same permalink.
-        url = 'https://bccls.libcal.com/event/1'
+        url = 'https://consortium.libcal.com/event/1'
         rows = [
             _row('Book Club', 'Upper Saddle River Public Library', USR, url, '2026-11-05'),
             _row('Book Club', 'Meeting Room, 245 Lake St', None, url, '2026-11-12'),

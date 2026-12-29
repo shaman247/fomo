@@ -13,16 +13,6 @@ import extractor
 
 
 class EnrichmentContextTests(unittest.TestCase):
-    def test_saved_corruption_cases_recover_their_own_prose(self):
-        cases = json.loads((Path(__file__).parent / 'fixtures' / 'enrichment_context_cards.json').read_text())
-        for case in cases:
-            with self.subTest(event=case['event_id']):
-                snippet = extract_content_snippets([case['name']], case['content'])[case['name']]
-                self.assertIn(case['must_contain'], snippet)
-                self.assertNotIn(case['must_not_contain'], snippet)
-                self.assertNotIn('https://', snippet)
-                self.assertLessEqual(len(snippet), 500)
-
     def test_caption_before_heading_and_next_card_date_are_excluded(self):
         content = '''## [Previous](https://example.org/old)
 Other event prose.
@@ -95,29 +85,17 @@ Next event prose.
 
 
 class SnippetCutTests(unittest.TestCase):
-    """Long Beach Public Library cr120805: the enrichment copied snippets cut
-    mid-word (`...where Bear hides his end`) into event descriptions."""
-    FIXTURE = json.loads((Path(__file__).parent / 'fixtures' / 'bl11_long_beach_snippets.json')
-                         .read_text(encoding='utf-8'))
+    CARD = '### Bear Hunt\n' + 'The bear hides his enduring love for her behind the garden wall. ' * 8
 
     def test_cut_snippets_end_on_a_word_and_say_so(self):
-        for card in self.FIXTURE['cards']:
-            name = card.split('\n')[0].strip('# ').strip()
-            full = extract_content_snippets([name], card)[name]
-            for limit in range(120, len(full), 7):
-                with self.subTest(name=name, limit=limit):
-                    cut = extract_content_snippets([name], card, limit)[name]
-                    self.assertLessEqual(len(cut), limit)
-                    self.assertTrue(cut.endswith('…'), cut[-30:])
-                    kept = cut[:-1]
-                    self.assertTrue(full.startswith(kept))
-                    self.assertIn(full[len(kept)], ' \n')
-
-    def test_snippets_within_the_limit_are_untouched(self):
-        card = self.FIXTURE['cards'][0]
-        name = card.split('\n')[0].strip('# ').strip()
-        self.assertIn(self.FIXTURE['expect'][name] + ' enduring love for her.',
-                      extract_content_snippets([name], card)[name])
+        full = extract_content_snippets(['Bear Hunt'], self.CARD, 5000)['Bear Hunt']
+        for limit in range(120, 400, 7):
+            with self.subTest(limit=limit):
+                cut = extract_content_snippets(['Bear Hunt'], self.CARD, limit)['Bear Hunt']
+                self.assertLessEqual(len(cut), limit)
+                self.assertTrue(cut.endswith('…'), cut[-30:])
+                self.assertTrue(full.startswith(cut[:-1]))
+                self.assertIn(full[len(cut) - 1], ' \n')
 
 
 if __name__ == '__main__':

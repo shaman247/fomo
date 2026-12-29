@@ -6,7 +6,7 @@ were refused by the same-capture veto on the survivor (a sibling listing of
 the same capture, under another title, holds it), so the source stayed on the
 HIDDEN loser:
 
-- the survivor already ran every slot (w463 Sunday Skate Club 200548 and its
+- the survivor already ran every slot (Sunday Skate Club 200548 and its
   per-night DICE listings; Recess Grove Jazz & Draw 255543; Mehanata Y2K
   Saturdays 276875 with the Thanksgiving Saturday): the listing now follows
   the redirect (`redirect_survivor_covers`);

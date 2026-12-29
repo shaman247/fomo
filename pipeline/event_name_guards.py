@@ -1,6 +1,7 @@
 """Small name-identity guards shared by source grouping and canonical matching."""
 import functools
 import re
+from datetime import date
 import unicodedata
 
 
@@ -133,6 +134,59 @@ def named_sub_event_mismatch(left, right):
         return a[0] == b[0] and a[1] != b[1]
     return bool((a and a[0] == normalize(right))
                 or (b and b[0] == normalize(left)))
+
+
+_SUBTITLE_BREAK_RE = re.compile(r'\s*[:–—|]\s+|\s+-\s+')
+
+
+def days_and_runs(slots):
+    """({single day}, [(first, last)]) of (start, start_time, end, ...) slots.
+
+    A run covers several days. A timed slot that ends the next day is one night.
+    """
+    days, runs = set(), []
+    for start, start_time, end, *_ in slots:
+        try:
+            first = date.fromisoformat(str(start))
+        except ValueError:
+            continue
+        try:
+            last = date.fromisoformat(str(end))
+        except ValueError:
+            last = first
+        if (last - first).days >= (2 if start_time else 1):
+            runs.append((first, last))
+        else:
+            days.add(first)
+    return days, runs
+
+
+def named_run_beside_series(left, left_slots, right, right_slots):
+    """"<series>: <named run>" is not one more date of "<series>".
+
+    A club lists its weekly residency as single dates and, on the same ticket
+    page, the residency's anniversary week as one run with its own billing.
+    The titles contain each other and the page is shared, so only the dates
+    tell them apart: the subtitled title has a run of several days, the bare
+    one has single days only, and at least one of those lies outside the run.
+    When every bare day lies inside it, the two may be one engagement listed
+    twice. The reverse shape (a bare exhibition and its reception) is not
+    judged here. Slots are (start, start_time, end, ...) with ISO dates.
+    """
+    def normalize(value):
+        return ' '.join(re.findall(r'\w+', value.casefold()))
+
+    for run, run_slots, series, series_slots in (
+            (left, left_slots, right, right_slots), (right, right_slots, left, left_slots)):
+        head = normalize(series)
+        if not head or not any(normalize(run[:cut.start()]) == head
+                               for cut in _SUBTITLE_BREAK_RE.finditer(run)):
+            continue
+        runs = days_and_runs(run_slots)[1]
+        days, series_runs = days_and_runs(series_slots)
+        return bool(runs) and not series_runs and any(
+            not any(first <= day <= last for first, last in runs) for day in days)
+    return False
 
 
 def library_program_variant_mismatch(left, right):

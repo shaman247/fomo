@@ -696,7 +696,7 @@ class TestIsObviousNonEvent(unittest.TestCase):
             "London-based producer and DJ HAAi."))
 
     def test_bare_nursery_care_title_dropped_without_during_framing(self):
-        # e53674 (Grace Church w1419) — no during-another-activity signal, but
+        # e53674 (Grace Church) — no during-another-activity signal, but
         # a title of nothing except nursery/childcare words is the amenity on
         # its own (BL26 tail 2026-10-16: 300 of 300 such crawl rows were
         # amenity listings). Was fail-open before.
@@ -2432,27 +2432,27 @@ class TestIsCancelledByUrl(unittest.TestCase):
     CANCELLED = [
         # Leading marker (NYC Parks, Carnegie Hall, Asia Society, Eventbrite…)
         'https://www.nycgovparks.org/events/2026/07/18/canceled-kids-in-motion-flynn-playground',
-        'https://www.carnegiehall.org/calendar/2026/03/27/cancelled-northeastern-native-arts-festival',
-        'https://asiasociety.org/new-york/events/postponed-aapi-poets-power-and-presence',
+        'https://www.concert-hall.example/calendar/2026/03/27/cancelled-northeastern-native-arts-festival',
+        'https://society.example/new-york/events/postponed-aapi-poets-power-and-presence',
         'https://www.eventbrite.com/e/cancelled-failure-a-work-in-progress-show-tickets-198797',
         # Relative URL (NYC Parks emits these on some listing pages)
         '/events/2026/07/03/canceled-low-impact-dance-fitness',
         # Trailing marker
-        'https://sfxavier.org/event/june-28-5pm-mass-canceled/',
-        'https://industrycity.com/event/a-taste-of-grand-bazaar-postponed/',
-        'https://madmuseum.org/events/between-us-dana-barnes-event-cancelled',
+        'https://parish-two.example/event/june-28-5pm-mass-canceled/',
+        'https://factory-campus.example/event/a-taste-of-grand-bazaar-postponed/',
+        'https://museum-three.example/events/between-us-dana-barnes-event-cancelled',
         # Marker mid-slug
-        'https://salmagundi.org/2026-monotype-party-postponed-summer/',
+        'https://art-club.example/2026-monotype-party-postponed-summer/',
     ]
 
     NOT_CANCELLED = [
         # A real panel ABOUT cancel culture — bare "cancel" must never match
-        'https://events.nyu.edu/event/382314-cancel-culture-context-gender-and-sexuality',
+        'https://events.college-two.example/event/382314-cancel-culture-context-gender-and-sexuality',
         # No delimiter after the word
-        'https://www.caveat.nyc/events/cancelledpitched-through-friends',
+        'https://www.basement.example/events/cancelledpitched-through-friends',
         'https://example.com/events/cancellation-policy-workshop',
         # Rescheduled events still happen, just on a new date
-        'https://www.ypl.org/event/rescheduled-sing-along-storytime-tati-sabrina-112171',
+        'https://www.lib-seven.example/event/rescheduled-sing-along-storytime-tati-sabrina-112171',
         'https://www.eventbrite.com/e/rescheduled-field-meridians-kimjang-party-tickets-197843',
         # Marker only in the query string / fragment
         'https://example.com/e/my-show?aff=canceled-promo',
@@ -2508,7 +2508,7 @@ class TestOpenEndedRunDates(unittest.TestCase):
 
     Real regression: MoMA's Marcel Duchamp (event 66269), extracted as
     ``{"start_date": null, "end_date": "2026-08-22"}`` on crawls 105286 and
-    106453 while moma.org/calendar/exhibitions/5820 was still serving
+    106453 while museum-four.example/calendar/exhibitions/5820 was still serving
     "Through Aug 22".
     """
 
@@ -2629,7 +2629,7 @@ class TestOpenEndedRunNoCloseDate(unittest.TestCase):
     on the wall.
 
     Real regression: "Figure/Ground: Landscapes from the Collection of the
-    Renee & Chaim Gross Foundation" (w2322, event 202080), extracted correctly
+    Renee & Chaim Gross Foundation" (event 202080), extracted correctly
     as {"start_date": "2026-05-28", "end_date": null} on crawls 109558, 112235,
     116068 and 118308 while rcgrossfoundation.org/exhibitions still said
     "Opened May 28, 2026" — six logged `end_in_past` rejections, zero events on
@@ -2827,7 +2827,7 @@ class TestDetailCrawlKeepsListingDatesWhenNothingSurvives(unittest.TestCase):
 
 
 class TestDatelessTwinDoesNotStarveExhibition(unittest.TestCase):
-    """w3183 (Art Students League) lists each exhibition TWICE — once as a
+    """Art Students League lists each exhibition TWICE — once as a
     dateless teaser on /events and once with its real run on /exhibitions — so
     every crawl produces a `occurrences: null` row and a dated row under the
     same name. group_event_occurrences merges them; the dateless row must not
@@ -2842,7 +2842,7 @@ class TestDatelessTwinDoesNotStarveExhibition(unittest.TestCase):
     """
 
     def _group(self, rows):
-        events = group_event_occurrences(rows, 'https://www.artstudentsleague.org/')
+        events = group_event_occurrences(rows, 'https://www.art-league.example/')
         return {e['name']: [o for o in e['occurrences'] if o[0]] for e in events}
 
     def test_dated_row_survives_its_dateless_twin(self):
@@ -3322,14 +3322,14 @@ class TestContainmentGroupingRespectsEventUrls(unittest.TestCase):
                          self.BASE + 'HO00021938')
 
     def test_same_name_with_per_date_urls_still_groups(self):
-        """The Boat Yard (w5207) links each week of a weekly series to its own
+        """The Boat Yard links each week of a weekly series to its own
         dated detail page. Names are identical, so containment never runs."""
         rows = [
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': 9050,
-             'url': 'https://theboatyardny.com/event/family-night-2026-08-04/',
+             'url': 'https://the-boatyard.example/event/family-night-2026-08-04/',
              'start_date': '2026-08-04', 'start_time': '4pm', 'end_date': '', 'end_time': ''},
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': 9050,
-             'url': 'https://theboatyardny.com/event/family-night-2026-08-11/',
+             'url': 'https://the-boatyard.example/event/family-night-2026-08-11/',
              'start_date': '2026-08-11', 'start_time': '4pm', 'end_date': '', 'end_time': ''},
         ]
         grouped = self._group(rows)
@@ -3739,7 +3739,7 @@ class TestSameNameGroupingRespectsUnresolvedVenues(unittest.TestCase):
     """A same-named event running at MANY venues must not lose the venues whose
     location string failed to resolve to a `location_id`.
 
-    Measured 2026-09-01 on DSNY (w594, cr119662): "Community Recycling" is
+    Measured 2026-09-01 on DSNY: "Community Recycling" is
     listed at nine sites on nine dates and "SAFE Disposal Events" at five. Five
     of the fourteen rows did not resolve to a location_id, and every one of
     those five was absorbed into the first same-named group that HAD resolved —
@@ -3761,7 +3761,7 @@ class TestSameNameGroupingRespectsUnresolvedVenues(unittest.TestCase):
     """
 
     SRC = 'https://www.nyc.gov/dsny'
-    CAL = 'https://www.lesecologycenter.org/calendar/'
+    CAL = 'https://www.ecology.example/calendar/'
 
     def _row(self, name, loc, loc_id, slug, date, start='10:00 AM', end='2:00 PM'):
         return {'name': name, 'location': loc, 'location_id': loc_id,
@@ -3806,15 +3806,15 @@ class TestSameNameGroupingRespectsUnresolvedVenues(unittest.TestCase):
         series, a distinct URL per date."""
         rows = [
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': 777,
-             'url': 'https://boatyard.com/event/family-night-2026-09-05/',
+             'url': 'https://boatyard.example/event/family-night-2026-09-05/',
              'start_date': '2026-09-05', 'start_time': '6:00 PM',
              'end_date': '', 'end_time': '9:00 PM'},
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': 777,
-             'url': 'https://boatyard.com/event/family-night-2026-09-12/',
+             'url': 'https://boatyard.example/event/family-night-2026-09-12/',
              'start_date': '2026-09-12', 'start_time': '6:00 PM',
              'end_date': '', 'end_time': '9:00 PM'},
         ]
-        events = group_event_occurrences(rows, 'https://boatyard.com/events')
+        events = group_event_occurrences(rows, 'https://boatyard.example/events')
         self.assertEqual(len(events), 1)
         self.assertEqual([o[0] for o in events[0]['occurrences']],
                          ['2026-09-05', '2026-09-12'])
@@ -3824,15 +3824,15 @@ class TestSameNameGroupingRespectsUnresolvedVenues(unittest.TestCase):
         name-vs-name comparison, so the URL gate never engages."""
         rows = [
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': None,
-             'url': 'https://boatyard.com/event/family-night-2026-09-05/',
+             'url': 'https://boatyard.example/event/family-night-2026-09-05/',
              'start_date': '2026-09-05', 'start_time': '6:00 PM',
              'end_date': '', 'end_time': '9:00 PM'},
             {'name': 'Family Night', 'location': 'The Boat Yard', 'location_id': None,
-             'url': 'https://boatyard.com/event/family-night-2026-09-12/',
+             'url': 'https://boatyard.example/event/family-night-2026-09-12/',
              'start_date': '2026-09-12', 'start_time': '6:00 PM',
              'end_date': '', 'end_time': '9:00 PM'},
         ]
-        events = group_event_occurrences(rows, 'https://boatyard.com/events')
+        events = group_event_occurrences(rows, 'https://boatyard.example/events')
         self.assertEqual(len(events), 1)
         self.assertEqual(len(events[0]['occurrences']), 2)
 
@@ -4034,9 +4034,9 @@ class TestMultiVenueHomeVenueFallback(unittest.TestCase):
     own venue (policy `virtual_events_map_to_organizer_location`), and to nothing
     at all for an aggregator. Before this, Step 7 required len(linked) == 1, so
     every such row got location_id NULL and - because export_events INNER JOINs
-    locations - silently never reached the map. Regression for w748 Harlem One
+    locations - silently never reached the map. Regression for Harlem One
     Stop ("Virtual Parlor Chat", five linked venues) and for the bare-brand
-    catch-all it must not become (w590 NYU Events -> "NYU Brooklyn").
+    catch-all it must not become (NYU Events -> "NYU Brooklyn").
     """
 
     _map = TestBrandFamilyKeyGuard._map

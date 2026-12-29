@@ -3,8 +3,8 @@
 An IG-sourced crawl_event whose caption carried no post permalink stores the
 account's profile URL. The 2026-12-04 picnob run fetched those grids as "detail
 pages" and queued empty packets twice each: Rough Draft "Holiday Fun with
-CLOTH" (instagram.com/roughdraftharlem/, ce 1803538 … 1864712) and ErF
-"Solvent" (instagram.com/erf.nyc/, ce 1695918, 1864729). Measured over 60 days:
+CLOTH" (instagram.com/roughdraftharlem/, four rows) and ErF
+"Solvent" (instagram.com/erf.nyc/, two rows). Measured over 60 days:
 38 profile-URL rows had been detail-attempted. Post permalinks stay eligible.
 """
 

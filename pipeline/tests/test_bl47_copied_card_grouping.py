@@ -1,6 +1,6 @@
 """In-crawl grouping keeps a "Copy of <title>" card apart from <title> (BL47, 2026-10-18).
 
-Gladys (w994) duplicated a calendar card without renaming it. The extractor
+Gladys duplicated a calendar card without renaming it. The extractor
 returned the copy as its own record, but group_event_occurrences folded it into
 the original by name containment (same venue, same listing URL), so the
 merger's copied-card guard never saw it and the copy's Oct 31 date landed on
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from event_name_guards import copied_card_mismatch
 from processor import group_event_occurrences
 
-URL = 'https://gladysbooksandwine.com/pages/events'
+URL = 'https://books-and-wine.example/pages/events'
 
 
 def _row(name, start_date, start_time, **extra):

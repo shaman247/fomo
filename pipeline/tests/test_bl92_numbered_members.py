@@ -1,6 +1,6 @@
 """BL102 symbol-graded levels in the merger, and the BL92 numbered-member finding.
 
-BL102: Everyone Yoga (w6454) grades "Rebuild Class (Mat Pilates 🔥)" by the
+BL102: Everyone Yoga grades "Rebuild Class (Mat Pilates 🔥)" by the
 number of flames; every name normalizer drops the emoji, so the merger read
 the three levels as one title (event 325590 holds all three).
 

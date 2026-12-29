@@ -1,9 +1,9 @@
 """BL25 / BL103 merger items of the 2026-11-24 backlog pass.
 
 1. "<program> (Family Concert)" and "<program>" on one day at two hours are two
-   ticketed performances, not two sessions of one program. mmc.band (w2263)
+   ticketed performances, not two sessions of one program. band.example
    listed PACS "Beethoven (Family Concert)" 2pm and "Beethoven" 5pm on
-   2027-02-06 as two records (cr 144999, ce 1802914 / 1802915); the merge put
+   2027-02-06 as two records of one capture; the merge put
    both on 333919 (split by hand into 333976 on 11-20). "family concert" is now
    a sub-event kind phrase, so the K path of `_sibling_listing_veto` keeps them
    apart unless they share a (date, clock) slot.
@@ -34,8 +34,8 @@ class TestFamilyConcertKind(unittest.TestCase):
     WEBSITE = 2263
     PROGRAM = 'Park Avenue Chamber Symphony: Beethoven'
     FAMILY = 'Park Avenue Chamber Symphony: Beethoven (Family Concert)'
-    PROGRAM_URL = 'mmc.band/calendar-details?recordid=recffuovy9csiygvi'
-    FAMILY_URL = 'mmc.band/calendar-details?recordid=recicjftmzsjnge1c'
+    PROGRAM_URL = 'band.example/calendar-details?recordid=recffuovy9csiygvi'
+    FAMILY_URL = 'band.example/calendar-details?recordid=recicjftmzsjnge1c'
 
     def _veto(self, name, url_key, slots, cand_name, cand_url, cand_slots):
         candidate = {'id': 333919, 'name': cand_name, 'website_id': self.WEBSITE,
@@ -43,7 +43,7 @@ class TestFamilyConcertKind(unittest.TestCase):
         return merger._sibling_listing_veto(
             name, url_key, self.WEBSITE, slots, 1802915, candidate, cand_slots,
             [(1802914, self.FAMILY), (1802915, self.PROGRAM)],
-            {(self.WEBSITE, 'mmc.band/calendar')},
+            {(self.WEBSITE, 'band.example/calendar')},
             {(self.WEBSITE, self.PROGRAM_URL): 1, (self.WEBSITE, self.FAMILY_URL): 1},
             {333919: {cand_url}})
 

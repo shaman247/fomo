@@ -1,12 +1,12 @@
 """BL25 (a) processor grouping changes (2026-10-24).
 
-A1 — w2439 "Animation Fundamentals" (cr 134373): the gcal feed lists the bare
+A1 — "Animation Fundamentals": the gcal feed lists the bare
 course name without a URL; the containment branch let it absorb every URL-less
 "…II" date and then the "…I" row's URL (14 rows -> 2 groups, II's dates on I).
 A trailing sequence marker (Roman I–X, a 1–2 digit number, Part / Level /
 Book / Session N) after the full shorter title now refuses containment.
 
-A2 — w536 Pratt "GCPE Graduate Admissions Information Session" (cr 134005):
+A2 — Pratt "GCPE Graduate Admissions Information Session":
 an in-person listing and an Online listing with different URLs fused in the
 exact-name branch. In the MIXED branch (one side unresolved) the pair now
 splits when the URLs differ and exactly one side is a delivery-only label.
@@ -25,7 +25,7 @@ from processor import (group_event_occurrences, _trailing_sequence_marker_only,
                        _delivery_only_location)
 
 DRAW = 5278
-CORS = 'https://draw.corsizio.com/event/'
+CORS = 'https://studio.corsizio.com/event/'
 
 
 def _row(name, loc, loc_id, url, date, start='6pm', end='9pm'):
@@ -48,7 +48,7 @@ class TestAnimationFundamentals(unittest.TestCase):
         return rows
 
     def test_w2439_shape_three_groups(self):
-        events = group_event_occurrences(self.rows(), 'https://www.thedrawstudio.org/')
+        events = group_event_occurrences(self.rows(), 'https://www.draw-studio.example/')
         by_name = {e['name']: e for e in events}
         self.assertEqual(sorted(by_name), ['Animation Fundamentals', 'Animation Fundamentals I',
                                            'Animation Fundamentals II'])
@@ -93,7 +93,7 @@ class TestAnimationFundamentals(unittest.TestCase):
 
 PRATT = 1786
 HIGGINS = 12185
-P = 'https://www.pratt.edu/events/'
+P = 'https://www.college-four.example/events/'
 
 
 class TestPrattGcpe(unittest.TestCase):
@@ -107,7 +107,7 @@ class TestPrattGcpe(unittest.TestCase):
         ]
 
     def check_split(self, rows):
-        events = group_event_occurrences(rows, 'https://www.pratt.edu/events/',
+        events = group_event_occurrences(rows, 'https://www.college-four.example/events/',
                                          location_refs={PRATT: ['Pratt Institute (Brooklyn campus)']})
         self.assertEqual(len(events), 2)
         by_loc = {e['location']: e for e in events}
@@ -119,10 +119,10 @@ class TestPrattGcpe(unittest.TestCase):
         self.check_split(self.rows(HIGGINS, PRATT))
 
     def test_same_id_shape_is_out_of_scope(self):
-        # cr 134005 as processed on 10-20: both rows fell back to loc 1786.
+        # As processed on 10-20: both rows fell back to loc 1786.
         # A same-id pair reads as one venue's per-date series (Riverside
         # Church alternates Online / in-person dates), so A2 leaves it.
-        events = group_event_occurrences(self.rows(PRATT, PRATT), 'https://www.pratt.edu/events/')
+        events = group_event_occurrences(self.rows(PRATT, PRATT), 'https://www.college-four.example/events/')
         self.assertEqual(len(events), 1)
 
     def test_mixed_shape(self):
@@ -132,7 +132,7 @@ class TestPrattGcpe(unittest.TestCase):
     def test_same_url_keeps_grouping(self):
         rows = self.rows(PRATT, PRATT)
         rows[1]['url'] = rows[0]['url']
-        events = group_event_occurrences(rows, 'https://www.pratt.edu/events/')
+        events = group_event_occurrences(rows, 'https://www.college-four.example/events/')
         self.assertEqual(len(events), 1)
 
     def test_room_label_mixed_still_groups(self):
@@ -153,7 +153,7 @@ class TestPrattGcpe(unittest.TestCase):
         self.assertEqual(len(group_event_occurrences(rows, 'https://x.org/')), 1)
 
     def test_two_delivery_labels_still_group(self):
-        # NYC Parks cr 132379: "Online" (unresolved) vs "Virtual/Online
+        # NYC Parks: "Online" (unresolved) vs "Virtual/Online
         # Events" (resolved loc 2211) on per-date URLs is one virtual class.
         rows = [_row('Virtual Zumba', 'Virtual/Online Events', 2211,
                      'https://www.nycgovparks.org/events/2026/10/15/virtual-zumba', '2026-10-15'),

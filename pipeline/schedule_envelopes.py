@@ -4,7 +4,7 @@ from occurrence_times import standardize_time
 from occurrence_provenance import entry_slots, sidecar_from_raw
 from source_rows import ORDER_COLUMNS, in_source_order, placeholders, source_ce_ids
 
-# These formats describe scheduled attendance. Browsable runs, festivals,
+# These formats describe scheduled attendance. Exhibitions, markets, festivals,
 # camps and unknown types can contain sessions without replacing their span.
 SESSION_TYPES = frozenset({'Talk', 'Reading', 'Storytime', 'Workshop', 'Class', 'Concert',
                           'Theater Show', 'Comedy Show', 'Screening', 'Service'})

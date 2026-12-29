@@ -26,7 +26,7 @@ early-closing notice's body says the venue "will close early", never "closed".
 
 **`closed(?!\\s*caption)` is required, not decoration** — BCCLS runs a real
 "Closed Captioning Film Club". The same false positive was hit and fixed on
-2026-08-05 in the w3530 admin-marker regex.
+2026-08-05 in the library admin-marker regex.
 
 The `^no <noun>` / `^[CANCELLED]` sibling arm ("No Public Sessions Today",
 "[CANCELLED] ESL Conversation Class") is NOT implemented here: it is much
@@ -169,7 +169,7 @@ class TestEarlyClosingHoursNoticesAreSpared(unittest.TestCase):
         self.assertFalse(_is_closure_notice('Storytime Chess (Registration Closed)', ''))
 
     def test_a_block_closed_for_a_block_party_survives(self):
-        """w5069 SAPO permits 973126 / 970950 — the street is closed FOR the event."""
+        """SAPO permits 973126 / 970950 — the street is closed FOR the event."""
         body = ('A community block party (outdoor street festival) on EAST 34 STREET '
                 'in Brooklyn, permitted by the NYC Street Activity Permit Office. '
                 'The street is closed to traffic for the event.')

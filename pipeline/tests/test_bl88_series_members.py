@@ -1,6 +1,6 @@
 """BL88 merger routing gaps behind the 2026-11-05 hand fixes.
 
-1. Series-subtitle members (`series_member_veto`): Sachem w6013 titles each
+1. Series-subtitle members (`series_member_veto`): Sachem titles each
    screening "EVENING MOVIE (In Person) - <film>" at its own permalink beside a
    bare "Evening Movie (in Person)" card. Every name tier fused the titled
    cards onto the series row (268376; split by hand into 314917-314919).
@@ -29,7 +29,7 @@ import merger
 RESULT = 139075
 VENUE = 10810
 WEBSITE = 6013
-SACHEM = 'https://sachem.librarycalendar.com/event/'
+SACHEM = 'https://lib-four.librarycalendar.com/event/'
 TODAY = date.today()
 
 
@@ -191,7 +191,7 @@ class SeriesSubtitlePartsTests(unittest.TestCase):
 class SeriesMemberMergeTests(unittest.TestCase):
 
     def test_titled_screening_leaves_the_series_row(self):
-        # cr 139075: the series row still holds day 3 from before the retitle;
+        # the series row still holds day 3 from before the retitle;
         # the bare card now lists other days only.
         links, out = run_merge(
             [(1, SERIES, SACHEM + 'evening-movie-person-150184', [10, 17], '6pm'),
@@ -234,7 +234,7 @@ class SeriesMemberMergeTests(unittest.TestCase):
         self.assertNotIn('Series-subtitle veto', out)
 
     def test_second_session_same_day_stays_on_the_titled_row(self):
-        # w6058: the bare card is the 11:45am session of the 10:30am titled
+        # The bare card is the 11:45am session of the 10:30am titled
         # program on the same days; the titled row holds both times.
         titled = 'Drama with your Mama: Broadway Babies'
         lib = 'https://library.example/event?id='
@@ -263,9 +263,9 @@ class SeriesMemberMergeTests(unittest.TestCase):
         self.assertEqual(links, {2: 268376})
 
     def test_ensemble_calendar_without_a_bare_card_keeps_the_ensemble_row(self):
-        # mmc.band w2263: every card is "<ensemble>: <program>"; the
+        # band.example: every card is "<ensemble>: <program>"; the
         # ensemble-named row is their reviewed home (decisions.md "PACS").
-        mmc = 'https://www.mmc.band/calendar-details?recordId='
+        mmc = 'https://www.band.example/calendar-details?recordId='
         links, out = run_merge(
             [(1, 'Park Avenue Chamber Symphony: Nutcracker', mmc + 'rec66W2mAcSYRU8yw',
               [10, 11], '2pm'),
@@ -294,7 +294,7 @@ class SeriesMemberMergeTests(unittest.TestCase):
         self.assertEqual(veto({(str(TODAY + timedelta(days=1)), '6pm')}), SERIES)
         self.assertIsNone(veto({(str(TODAY), '6pm')}))
         self.assertIsNone(veto({(str(TODAY), '')}))  # untimed same day: shared
-        # Same day, another hour: a second session of one program (w6058
+        # Same day, another hour: a second session of one program (one library
         # "Drama With Your Mama" 11:45am beside "...: Broadway Babies" 10:30am).
         self.assertIsNone(veto({(str(TODAY), '11:45am')}))
 
@@ -405,13 +405,13 @@ class TitleHolderTests(unittest.TestCase):
         self.assertEqual(route([later_sat]), ('split', [FRI, SAT]))
 
 
-# ── 3. Redirect program check (mmc.band PACS) ─────────────────────────────────
+# ── 3. Redirect program check (band.example PACS) ─────────────────────────────────
 PACS = 'Park Avenue Chamber Symphony'
 ROMEO = 'Romeo and Juliet (Family Concert)'
 
 
 class RedirectProgramTests(unittest.TestCase):
-    MMC = 'https://www.mmc.band/calendar-details?recordId='
+    MMC = 'https://www.band.example/calendar-details?recordId='
 
     def test_mismatch_unit(self):
         mismatch = merger.redirect_program_mismatch

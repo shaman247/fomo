@@ -16,7 +16,7 @@ or place phrase.
   that OPENS a name is now a place word for that veto.
 
 The corpus is a fixture (no DB), so the website-scoped aliases curated for
-w3530/w3504 on 2026-12-14 play no part: this tests the engine.
+The aliases of 2026-12-14 play no part: this tests the engine.
 """
 import os
 import sys

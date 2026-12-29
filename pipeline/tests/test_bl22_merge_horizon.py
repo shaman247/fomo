@@ -1,7 +1,7 @@
 """BL22: the merge candidate query honours the loop's FUTURE_WINDOW_DAYS horizon,
 horizon-only crawl results still get merged_at, and the stamp is by primary key.
 
-w336 NY Parks kept four 2027-05-01 crawl_events (past the 90-day horizon)
+NY Parks kept four 2027-05-01 crawl_events (past the 90-day horizon)
 eligible to every merge: the loop always skipped them, but fetching them forced
 the ~50k-event dedupe index load each time. The `merged_at` UPDATE used a
 dependent subquery that scanned (and locked) all of crawl_results.

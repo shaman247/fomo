@@ -1,8 +1,8 @@
 """BL47 (2026-10-16): a "Copy of <title>" card is its own listing.
 
-Gladys Books & Wine (w994) duplicated its Oct 30 podcast card for an Oct 31
+Gladys Books & Wine duplicated its Oct 30 podcast card for an Oct 31
 Halloween party and left the title "Copy of I DO the Bending Live Podcast
-Recording!". Both extractions (cr-130400, cr-131751, single-call path) folded
+Recording!". Both extractions (single-call path) folded
 Oct 31 into the podcast event. The rule must reach the single-call and chunked
 prompts, the two paths that carry ONE LISTING PER URL.
 """
@@ -32,7 +32,7 @@ class CopiedCardRuleTests(unittest.TestCase):
 
     def test_single_and_chunked_prompts_carry_the_rule_once(self):
         prompts = {
-            'single': extractor.get_prompt('https://gladysbooksandwine.com/pages/events', GLADYS,
+            'single': extractor.get_prompt('https://books-and-wine.example/pages/events', GLADYS,
                                            '2026-10-16', 'Gladys Books & Wine', ''),
             'chunk': extractor.get_chunk_instructions(''),
         }

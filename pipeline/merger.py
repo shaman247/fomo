@@ -45,6 +45,7 @@ from session_details import editions_conflict, refresh_source_session_details
 from symbol_levels import symbol_level_mismatch
 from source_metadata import refresh_source_metadata, tag_vote_survives
 from delivery import canonical_location_label, virtual_tags_for_location
+from link_checks import GOOGLE_CALENDAR_URL_RE
 from schedule_envelopes import SESSION_TYPES, envelope, occurrence, reconcile_envelopes
 import occurrence_provenance
 from reschedules import has_reschedule_notice, reconcile_reschedules
@@ -5807,6 +5808,8 @@ class ListingUrlSet(set):
     """A website's trimmed crawl URLs; membership also covers a resolved
     date-templated crawl URL (`listing_template_regex`)."""
 
+    home_page = None  # set for a site that is crawled from a Google calendar
+
     def __init__(self, urls=()):
         super().__init__()
         self.templates = []
@@ -5835,8 +5838,35 @@ def source_url_listing_set(cursor, cache, website_id):
         return ListingUrlSet()
     if website_id not in cache:
         cursor.execute("SELECT url FROM website_urls WHERE website_id = %s", (website_id,))
-        cache[website_id] = ListingUrlSet(row[0] for row in cursor.fetchall())
+        urls = [row[0] for row in cursor.fetchall()]
+        listing_urls = ListingUrlSet(urls)
+        if any(is_google_calendar_url(url) for url in urls):
+            cursor.execute("SELECT base_url FROM websites WHERE id = %s", (website_id,))
+            row = cursor.fetchone()
+            if row and row[0]:
+                listing_urls.home_page = row[0]
+                listing_urls.add(row[0].rstrip('/'))
+        cache[website_id] = listing_urls
     return cache[website_id]
+
+
+def is_google_calendar_url(url):
+    """True for a Google Calendar page, which is never an event's link (user
+    ruling 2026-12-26): for one date of a recurring entry Google sends visitors
+    to a product page, and no entry page sells a ticket."""
+    return bool(url and GOOGLE_CALENDAR_URL_RE.match(url))
+
+
+def visitor_link(url, raw_data, listing_urls):
+    """The link to store for a listing. For a listing read from a Google calendar
+    that is another page the listing names, else the page the site is crawled from,
+    else the site's homepage. The calendar link itself still tells listings apart
+    during matching."""
+    if not is_google_calendar_url(url):
+        return url
+    pages = _grouped_event_urls(raw_data)
+    return next((page for page in pages if page.rstrip('/') not in listing_urls),
+                pages[0] if pages else listing_urls.home_page)
 
 
 # Labels that say the venue is not known yet. A stored one is replaced by the
@@ -5942,6 +5972,11 @@ def resolve_stale_location_name(stored_name, current_location_id, location_names
 
 
 def _grouped_event_urls(raw_data):
+    """The links of a listing that visitors may get, see is_google_calendar_url."""
+    return [url for url in _raw_data_urls(raw_data) if not is_google_calendar_url(url)]
+
+
+def _raw_data_urls(raw_data):
     """Read processed series links without trusting malformed legacy raw data."""
     if isinstance(raw_data, str):
         try:
@@ -6492,6 +6527,26 @@ def _retire_full_day_placeholders(cursor, event_id, crawl_event_id=None):
     return bool(plan)
 
 
+def _renewed_by_dateless_listing(cursor, event_id, ed):
+    """True when ``ed`` is an end `extend_ongoing_open_run` wrote.
+
+    That renewal has no dated source: its end is the horizon from the day one
+    of the event's dateless listings was observed. Ask only about an end no
+    source carries (the same reading as ``dateless_seen`` in
+    `plan_ongoing_run_extension`).
+    """
+    observed = ed - timedelta(days=occurrence_provenance.OPEN_RUN_HORIZON_DAYS)
+    cursor.execute(
+        "SELECT 1 FROM event_sources es "
+        "JOIN crawl_events ce ON ce.id = es.crawl_event_id "
+        "JOIN crawl_results cr ON cr.id = ce.crawl_result_id "
+        "LEFT JOIN crawl_event_occurrences co ON co.crawl_event_id = ce.id "
+        "WHERE es.event_id = %s AND co.crawl_event_id IS NULL "
+        "  AND (DATE(cr.crawled_at) = %s OR DATE(cr.processed_at) = %s) LIMIT 1",
+        (event_id, observed, observed))
+    return cursor.fetchone() is not None
+
+
 def _span_horizon_sources(cursor, event_id, crawl_event_id, sd, ed):
     """Sources carrying untimed span (sd, ed) -> whether each synthesized ``ed``.
 
@@ -6992,7 +7047,11 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
         # An open run's synthesized horizon end slides forward with every
         # crawl. A newer horizon supersedes older horizon-only ends for the
         # same opening; a span already reaching past it makes it redundant.
-        # Published closing dates are never removed here.
+        # An end renewed from a dateless "Ongoing" listing is such a horizon
+        # too. Left beside the new one it made two rows, and the renewal needs
+        # exactly one, so a mural the site lists now with, now without its
+        # opening date lapsed (MoMA 66274, BL12). Published closing dates are
+        # never removed here.
         same_start = []
         if crawl_event_id is not None and not new_st and not new_et and ed and sd and sd < ed:
             same_start = [k for k, old_et in existing_by_key.items()
@@ -7002,7 +7061,8 @@ def _merge_occurrences_into_event(cursor, event_id, new_occurrences, *, crawl_ev
             for old_key in same_start:
                 owners = (_span_horizon_sources(cursor, event_id, None, sd, old_key[2])
                           if old_key[2] < ed else [])
-                if owners and all(owners):
+                if (all(owners) if owners else old_key[2] < ed
+                        and _renewed_by_dateless_listing(cursor, event_id, old_key[2])):
                     cursor.execute(
                         "DELETE FROM event_occurrences WHERE event_id = %s AND start_date = %s "
                         "AND end_date = %s AND COALESCE(start_time, '') = '' "
@@ -7963,6 +8023,7 @@ class MergeIndex:
         self._url_names, self.url_name_counts, self.url_count_free_counts = {}, {}, {}
         self.url_keys = {}
         self._gains = {}  # (crawl_result id, event id) -> (dates, ranges) its listings added
+        self._calendar_sites = set()  # see load_calendar_links
 
     def load(self, recent_cutoff):
         """Read every event with an occurrence on or after `recent_cutoff`."""
@@ -8128,6 +8189,27 @@ class MergeIndex:
             if not any(e['id'] == event_id for e in self.by_url.get((website_id, key), ())):
                 self._add_page_entry(event_id, key, name, website_id, location_id,
                                      event_id in self.suppressed)
+
+    def load_calendar_links(self, website_id):
+        """Let the site's listings match on the Google Calendar entries its events
+        were read from. Events do not store those links (visitor_link), but one
+        still finds its event after the entry was renamed or moved."""
+        if website_id in self._calendar_sites:
+            return
+        self._calendar_sites.add(website_id)
+        self._cursor.execute("""
+            SELECT es.event_id, ce.url, ce.raw_data
+            FROM crawl_results cr
+            JOIN crawl_events ce ON ce.crawl_result_id = cr.id
+            JOIN event_sources es ON es.crawl_event_id = ce.id
+            WHERE cr.website_id = %s AND ce.url LIKE '%%google.com/%%'
+        """, (website_id,))
+        for event_id, url, raw_data in self._cursor.fetchall():
+            if event_id not in self.in_window or not is_google_calendar_url(url):
+                continue
+            for link in (url, *_raw_data_urls(raw_data)):
+                if is_google_calendar_url(link):
+                    self.add_url(event_id, normalize_url_for_identity(link), self.location_of(event_id))
 
     def release_url(self, event_id, url_key):
         """Forget a link the event no longer has."""
@@ -9382,10 +9464,17 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
     recent_cutoff = (datetime.now() - timedelta(days=10)).date()
     listing_url_keys = set()  # (website_id, url key) of each website's own crawl pages
     cursor.execute("SELECT website_id, url FROM website_urls")
-    for row in cursor.fetchall():
+    crawl_pages = cursor.fetchall()
+    for row in crawl_pages:
         key = normalize_url_for_identity(row[1])
         if key:
             listing_url_keys.add((row[0], key))
+    # A site crawled from a Google calendar gives its homepage as every event's link.
+    calendar_sites = sorted({row[0] for row in crawl_pages if is_google_calendar_url(row[1])})
+    if calendar_sites:
+        cursor.execute("SELECT id, base_url FROM websites WHERE base_url IS NOT NULL AND id IN ("
+                       + ','.join(['%s'] * len(calendar_sites)) + ")", tuple(calendar_sites))
+        listing_url_keys |= {(row[0], normalize_url_for_identity(row[1])) for row in cursor.fetchall()}
     index = MergeIndex(cursor, current_date, future_limit_date)
     index.load(recent_cutoff)
 
@@ -9552,6 +9641,8 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
         url_venue_move = None  # (event, old location, new location, url key), BL72 (a)
         # Inputs to `_sibling_listing_veto` (see its block comment).
         ce_url_key = normalize_url_for_identity(url) if url else ''
+        if is_google_calendar_url(url):
+            index.load_calendar_links(website_id)
         crawl_result_roster = captures.rosters.get(crawl_result_id, ())
 
         series_member_verdicts = {}  # candidate id -> sibling name (or None), BL88
@@ -10889,8 +10980,10 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
             # except that a guide's page never displaces the page of the event's
             # own site or its venue's site (DATA-7).
             stored_url, removed_urls = False, []
-            if url and canonical_url_identity.canonical_url_allowed(
-                    cursor, matched_event_id, url[:2000], index=url_exclusions):
+            listing_urls = source_url_listing_set(cursor, source_url_lookup_cache, website_id)
+            link = visitor_link(url, captures.raw_data.get(ce_id), listing_urls)
+            if link and canonical_url_identity.canonical_url_allowed(
+                    cursor, matched_event_id, link[:2000], index=url_exclusions):
                 site_rank = _site_link_rank(
                     (website_id == index.website_ids.get(matched_event_id)
                      and website_id not in aggregator_ids),
@@ -10903,15 +10996,13 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
                     return rank > 0 and rank >= site_rank and website_id not in sites
 
                 stored_url, removed_urls = _store_event_url(
-                    cursor, matched_event_id, url[:2000],
-                    source_url_listing_set(cursor, source_url_lookup_cache, website_id),
+                    cursor, matched_event_id, link[:2000], listing_urls,
                     keeps_primary=_owners_link_stays)
 
             _merge_grouped_event_urls(
                 cursor, matched_event_id,
                 _without_url_keys(captures.raw_data.get(ce_id), withheld_url_keys),
-                source_url_listing_set(cursor, source_url_lookup_cache, website_id),
-                url_exclusions=url_exclusions)
+                listing_urls, url_exclusions=url_exclusions)
 
             # Update location_id if missing, if the new value is the website's
             # linked location (corrects stale fuzzy-match errors from earlier
@@ -10969,8 +11060,10 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
                 index.release_url(matched_event_id, normalize_url_for_identity(removed_url))
             if stored_url or not had_live_dates:
                 index.add_url(matched_event_id,
-                                 normalize_url_for_identity(url) if stored_url else '',
+                                 normalize_url_for_identity(link) if stored_url else '',
                                  effective_location_id)
+            if is_google_calendar_url(url):  # not stored, still a tell for later listings
+                index.add_url(matched_event_id, ce_url_key, effective_location_id)
             # A BL72 move carries its label along: a label that is exactly the
             # old venue's canonical name described the old venue, whoever
             # wrote it, so it follows the pin. Any other label is left to the
@@ -11197,17 +11290,18 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
                 ignore=True)
 
             # Add URL
-            if url and canonical_url_identity.canonical_url_allowed(
-                    cursor, new_event_id, url[:2000], index=url_exclusions):
+            listing_urls = source_url_listing_set(cursor, source_url_lookup_cache, website_id)
+            link = visitor_link(url, captures.raw_data.get(ce_id), listing_urls)
+            if link and canonical_url_identity.canonical_url_allowed(
+                    cursor, new_event_id, link[:2000], index=url_exclusions):
                 cursor.execute(
                     "INSERT INTO event_urls (event_id, url, sort_order) VALUES (%s, %s, 0)",
-                    (new_event_id, url[:2000])
+                    (new_event_id, link[:2000])
                 )
 
             _merge_grouped_event_urls(
                 cursor, new_event_id, captures.raw_data.get(ce_id),
-                source_url_listing_set(cursor, source_url_lookup_cache, website_id),
-                url_exclusions=url_exclusions)
+                listing_urls, url_exclusions=url_exclusions)
 
             # Add tags (an occasion only while a date is in its season)
             db.upsert_event_tags(cursor, new_event_id, occasion_tags.gate_event_tags(
@@ -11226,7 +11320,9 @@ def _merge_pass(cursor, connection, audit_context, website_ids, failed_listings,
             # raw crawl set, or a span the guard just dropped would still steer
             # overlap matching for the rest of the batch.
             index.add_event(new_event_id, name, location_id, lat, lng, location_name, website_id,
-                            created_occurrences, url)
+                            created_occurrences, link)
+            if is_google_calendar_url(url):
+                index.add_url(new_event_id, ce_url_key, location_id)
             if has_reschedule_notice((name or '') + ' ' + (description or '')):
                 rescheduled_event_ids.add(new_event_id)
 

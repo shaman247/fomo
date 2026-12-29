@@ -1,7 +1,7 @@
 """A source the matcher gives to a SUPPRESSED twin moves to the VISIBLE event
 holding the same event URL.
 
-Climate Cafe w489, 2026-10-03: Luma renamed e200908 "Fall of Freedom: Erasure
+Climate Cafe, 2026-10-03: Luma renamed e200908 "Fall of Freedom: Erasure
 Poetry Workshop" to "Excavating the Future: Erasure in the Past, Present, &
 Poetic". A merge-created row under the new title (e242112) had been hidden as
 the dedupe loser, but the venue tier still matched it by exact name, and the
@@ -131,7 +131,7 @@ class SuppressedUrlTwinMergeTests(unittest.TestCase):
         self.assertEqual(relocations, [])
 
     def test_templated_series_sibling_in_capture_does_not_block_handoff(self):
-        # Tri-State Bi+ w3709: the same pass lists the 2nd-Tuesday group, which
+        # Tri-State Bi+: the same pass lists the 2nd-Tuesday group, which
         # is fuzzy-similar to (but not) the visible 4th-Tuesday canonical.
         name = 'VIRTUAL Westchester 4th Tuesday Bisexual+ Discussion & Support Group'
         links, _ = self.run_merge(

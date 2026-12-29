@@ -1,9 +1,9 @@
 """BL96 follow-up: a titled lineup never joins a HIDDEN row titled with its bare head.
 
-The Stand (w118) has 110105 "The Stand Presents", the generic head of every
+The Stand has 110105 "The Stand Presents", the generic head of every
 lineup, suppressed + reviewed (archived 2026-11-20), but still in the merge's
 event index because it keeps future dates from an old grouped source. On
-2026-11-20 (cr 144856) all 21 of the week's main-club lineups ("The Stand
+2026-11-20 all 21 of the week's main-club lineups ("The Stand
 Presents: Oscar Aydin, TaTa Sherise, Luis Lopez, & More!" at its own show page)
 were name-similar to it and shared its dates; the BL96 veto read only visible
 rows, so every one landed on the hidden row and none reached the map.
@@ -30,8 +30,8 @@ import merger
 
 TODAY = date.today()
 WEBSITE, VENUE, OTHER_VENUE = 118, 892, 10548
-STAND = 'https://thestandnyc.com/shows/show/'
-LISTING_URL = 'https://thestandnyc.com/shows/'
+STAND = 'https://comedy-club.example/shows/show/'
+LISTING_URL = 'https://comedy-club.example/shows/'
 HEAD = 'The Stand Presents'
 LINEUP = 'The Stand Presents: Oscar Aydin, TaTa Sherise, Luis Lopez, & More!'
 LINEUP_B = 'The Stand Presents: Mike Vecchione, Sahib Singh, Aaron Berg, & More!'
@@ -181,7 +181,7 @@ class HiddenHeadUnitTests(unittest.TestCase):
 
     def test_veto_shapes(self):
         veto = merger.hidden_head_veto
-        page = 'thestandnyc.com/shows/show/14172/x'
+        page = 'comedy-club.example/shows/show/14172/x'
         self.assertEqual(veto(LINEUP, page, HEAD), 'hidden-head')
         # "The Stand Present" (the site's own typo) is the same head, stemmed.
         self.assertEqual(veto('The Stand Present: Max Manticof, Onika McLean, Lukas McCrary, '

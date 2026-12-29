@@ -42,7 +42,7 @@ class BranchAddressTests(unittest.TestCase):
     def test_explicit_branch_name_is_preserved(self):
         self.assertEqual(self.resolve('222 Grand St, Brooklyn, NY 11211',name='Running Co. (Park Slope)')['id'],2)
     def test_branch_address_beats_bare_brand_scoped_alias(self):
-        # BL87: w459's scoped "ShopRite" -> Greenway Plaza must not override a
+        # BL87: one site's scoped "ShopRite" -> Greenway Plaza must not override a
         # listing whose own address is the Tuckahoe Rd branch.
         result=processor.get_location_id('Running Co.','480 Bergen St, Brooklyn, NY 11217','','Workshop',self.mapping(scoped=True),website_id=77)
         self.assertEqual((result['id'],result['step']),(2,'branch_address'))

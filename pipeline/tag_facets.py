@@ -1,7 +1,8 @@
 """Facet semantics for event tags: topic ancestry versus authoritative Format.
 
-Format membership (the Format root, its six categories and the 30 exclusive
-type leaves) comes only from `events.event_type`. Topic ancestry and keyword
+Format membership (the Format root and the 30 exclusive type leaves) comes only
+from `events.event_type`. The names of the six former groups are Format's too, so
+that crawl history cannot bring them back, but no event_type implies them. Topic ancestry and keyword
 inference never reach those nodes. The ten shared names in
 `event_types.FORMAT_TOPIC_NAMES` are also topics. Concert, Sports, Conference and
 Storytime keep the union (BL23): `event_type` adds the leaf, and a leaf added only
@@ -17,13 +18,12 @@ import re
 import event_types as et
 
 FORMAT_ROOT = et.FORMAT_ROOT_TAG
-FORMAT_CATEGORIES = frozenset(name for name, _ in et.CATEGORY_TAG.values())
 SHARED_LEAVES = et.FORMAT_TOPIC_NAMES
 # Shared names whose topic chip keeps format-only members (same concept).
 UNION_LEAVES = frozenset({'Concert', 'Sports', 'Conference', 'Storytime'})
 # Shared names whose topic chip is content-only (BL23 decision 2).
 CONTENT_ONLY_LEAVES = SHARED_LEAVES - UNION_LEAVES
-FORMAT_EXCLUSIVE = frozenset({FORMAT_ROOT} | FORMAT_CATEGORIES
+FORMAT_EXCLUSIVE = frozenset({FORMAT_ROOT} | et.FORMER_CATEGORY_TAGS
                              | (set(et.EVENT_TYPES) - SHARED_LEAVES))
 # Names that may belong to the Format family at all (exclusive + shared leaves).
 FORMAT_FAMILY = FORMAT_EXCLUSIVE | SHARED_LEAVES
@@ -75,11 +75,10 @@ def format_membership(event_type):
     A content-only shared leaf (Workshop, Reading, ...) is not implied: the
     Format selector filters on event_type, and the topic chip needs evidence.
     """
-    category = et.category_for(event_type)
-    if not category:
+    if not et.category_for(event_type):
         return frozenset()
     leaf = set() if event_type in CONTENT_ONLY_LEAVES else {event_type}
-    return frozenset(leaf | {et.CATEGORY_TAG[category][0], FORMAT_ROOT})
+    return frozenset(leaf | {FORMAT_ROOT})
 
 
 def topic_edges(edges):

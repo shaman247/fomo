@@ -73,7 +73,7 @@ _LOCATIONS = [
     (9001, 'Pier 3 Central Lawn', None,
      '1 Marina Way, Yonkers, NY 10701, USA', 40.9312, -73.8988, '⚓'),
     # The `_child_of_parent` decoy, modelled on the real "The Paris Theater -
-    # Screen 1" -> Upstate Films (Rhinebeck) mis-pin: w162 curates the generic
+    # Screen 1" -> Upstate Films (Rhinebeck) mis-pin: the site curates the generic
     # room key "screen 1" for a venue that is NOT inside Brooklyn Bridge Park.
     (9002, 'The Paris Theater', None,
      '4 W 58th St, New York, NY 10019, USA', 40.7643, -73.9738, '🎬'),
@@ -89,7 +89,7 @@ _ALTERNATES = [
     (9003, 'Screen 1', 162),
 ]
 
-# website_id, location_id, name, lat, lng, emoji  (w162 is single-venue-linked
+# website_id, location_id, name, lat, lng, emoji  (the site is single-venue-linked
 # to the PARENT, which is what Step 3.5 answered with before the fix)
 _WEBSITE_LOCATIONS = [
     (162, 140, 'Brooklyn Bridge Park', 40.70224, -73.99586, '🌳'),
@@ -142,7 +142,7 @@ class ParentQualifiedFeatureTest(unittest.TestCase):
 
     def test_feature_must_sit_inside_the_parent(self):
         """The trailing half is "the other half", not automatically the more
-        specific one. w162 curates "screen 1" for Upstate Films in Rhinebeck;
+        specific one. The site curates "screen 1" for Upstate Films in Rhinebeck;
         "The Paris Theater - Screen 1" must not land 90 miles upstate."""
         self.assertNotEqual(9003, self.resolve('The Paris Theater — Screen 1'))
         # And the gate refuses rather than guessing: this is exactly the

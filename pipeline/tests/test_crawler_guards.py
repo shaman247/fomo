@@ -40,13 +40,13 @@ EMPTY_JSON_FEED_BODY = (
 # Verbatim body stored for website 88 (ShapeShifter Lab) on 2026-07-20 as a
 # "successful" 953-byte, 0-event crawl. 953 bytes > MIN_CRAWL_CONTENT_SIZE.
 CF_502_BODY = (
-    "https://www.shapeshifterplus.org/index.html\n"
+    "https://www.music-lab.example/index.html\n"
     "#  Bad gateway Error code 502\n"
     "Visit [cloudflare.com](https://www.cloudflare.com/5xx-error-landing?"
-    "utm_source=errorcode_502&utm_campaign=www.shapeshifterplus.org) for more information. \n"
+    "utm_source=errorcode_502&utm_campaign=www.music-lab.example) for more information. \n"
     "2026-07-20 12:04:27 UTC\nYou\n###  Browser \nWorking\n"
     "Newark\n###  [ Cloudflare ](https://www.cloudflare.com/5xx-error-landing"
-    "?utm_source=errorcode_502) \nWorking\nwww.shapeshifterplus.org\n"
+    "?utm_source=errorcode_502) \nWorking\nwww.music-lab.example\n"
     "###  Host \nError\n## What happened?\n"
     "The web server reported a bad gateway error.\n"
     "## What can I do?\nPlease try again in a few minutes.\n"
@@ -151,16 +151,16 @@ MEETUP_LIVE_GROUP_BODY = (
 )
 
 
-# --- bfany.org site-wide 404 ------------------------------------------------
+# --- filmmakers.example site-wide 404 ------------------------------------------------
 #
-# Verbatim shape of the body every dead bfany.org/theatre-row/*.php permalink
-# serves (fetched 2026-09-16; 890 chars of plain text). w195 Theater Row now
+# Verbatim shape of the body every dead filmmakers.example/theatre-row/*.php permalink
+# serves (fetched 2026-09-16; 890 chars of plain text). Theater Row now
 # renders its On Stage list through a ticketing widget whose relative
-# join_waitlist.php / show_page.php links resolve against bfany.org, so every
+# join_waitlist.php / show_page.php links resolve against filmmakers.example, so every
 # harvested detail URL lands here. Trimmed (the real body carries the full
 # nav and footer), but every line is copied from it.
 BFANY_SOFT_404_BODY = (
-    "https://bfany.org/theatre-row/join_waitlist.php?showtime_id=336838\n"
+    "https://filmmakers.example/theatre-row/join_waitlist.php?showtime_id=336838\n"
     "Page not found - Building for the Arts\n"
     "Skip Navigation\nBuilding for the Arts\nMENU\n"
     "What\nOur Programs\nTheatre Row\nMusic and the Brain\n"
@@ -229,10 +229,10 @@ class TestBotChallengeDetection(unittest.TestCase):
         self.assertTrue(_is_bot_challenge("Sorry, you have been blocked\nRay ID: abc\n"))
 
     def test_hcaptcha_unblock_wall_is_detected(self):
-        # w485 Brooklyn Army Terminal, 2026-10-28 (trimmed; language list cut).
+        # Brooklyn Army Terminal, 2026-10-28 (trimmed; language list cut).
         body = (
-            "https://brooklynarmyterminal.com/events\n"
-            "![Captcha Page](https://brooklynarmyterminal.com/7f7c01e221604f25/"
+            "https://terminal.example/events\n"
+            "![Captcha Page](https://terminal.example/7f7c01e221604f25/"
             "captcha-public/images/ss_captcha.png)\n"
             "# We apologize for the inconvenience...\n"
             "...but your activity and behavior on this site made us think that you are a bot.\n"
@@ -243,7 +243,7 @@ class TestBotChallengeDetection(unittest.TestCase):
         self.assertTrue(_is_bot_challenge(body))
 
     def test_queue_it_safetynet_waiting_room_is_detected(self):
-        # w383 The Shed detail fetch, 2026-11-05 (stored detail source).
+        # The Shed detail fetch, 2026-11-05 (stored detail source).
         body = (
             "You can close this page without losing your place in line.\n"
             "![The Shed Economy Production SafetyNet](https://assets-us-west-2.queue-it.net/"
@@ -259,9 +259,9 @@ class TestBotChallengeDetection(unittest.TestCase):
         self.assertTrue(_is_bot_challenge(body))
 
     def test_queue_it_join_queue_page_is_detected(self):
-        # w331 Carnegie Hall listing crawl, 2026-06-09 (trimmed).
+        # Carnegie Hall listing crawl, 2026-06-09 (trimmed).
         body = (
-            "https://www.carnegiehall.org/Events\n"
+            "https://www.concert-hall.example/Events\n"
             "# Carnegie Hall\n"
             "You can close this page without losing your place in line.\n"
             "#  Thank you for joining our queue.\n"
@@ -628,10 +628,10 @@ class TestMeetupSoft404Detection(unittest.TestCase):
         self.assertFalse(_is_soft_404(CF_502_BODY))
 
     def test_bfany_site_wide_404_body_is_detected(self):
-        """bfany.org answers every dead /theatre-row/*.php permalink with this.
+        """filmmakers.example answers every dead /theatre-row/*.php permalink with this.
 
         Copied from the live body (2026-09-16, 890 chars rendered). Before the
-        marker, all 25 detail URLs harvested from w195 Theater Row were handed to
+        marker, all 25 detail URLs harvested from Theater Row were handed to
         the enricher as if they were show pages.
         """
         self.assertTrue(_is_soft_404(BFANY_SOFT_404_BODY))
@@ -676,7 +676,7 @@ class TestDetailCrawlSoft404Guard(unittest.TestCase):
 # =============================================================================
 # A crawl where EVERY URL was blocked must not be stored as a healthy crawl.
 #
-# AMC Empire 25 (w4110), 2026-09-05: all 23 `showtimes?date=` URLs returned
+# AMC Empire 25, 2026-09-05: all 23 `showtimes?date=` URLs returned
 # HTTP 403. crawl4ai flagged each as `success=False, error_message="Blocked by
 # anti-bot protection: HTTP 403 with HTML content (919 bytes)"`, but the block
 # page rendered to only ~15 chars of markdown, matching no BOT_CHALLENGE_MARKERS
@@ -759,7 +759,7 @@ def _run_crawl_website(pages, n_urls):
 
 
 class TestAllUrlsBlockedCrawl(unittest.TestCase):
-    """The w4110 shape, end to end."""
+    """The shape, end to end."""
 
     def setUp(self):
         crawler.reset_host_circuits()
@@ -814,7 +814,7 @@ class TestAllUrlsBlockedCrawl(unittest.TestCase):
 
 
 # =============================================================================
-# crawl4ai's structural verdict over a JSON API response (w4615, 2026-09-21)
+# crawl4ai's structural verdict over a JSON API response (2026-09-21)
 #
 # api.lu.ma's calendar feed answered normally with an empty list of entries.
 # crawl4ai's own tier-3 structural check saw a small document carrying no
@@ -913,7 +913,7 @@ class _HtmlListCrawler:
 
 
 class TestEmptyJsonFeedIsStoredAsASuccessfulCrawl(unittest.TestCase):
-    """The w4615 shape, end to end: stored as crawled, never retried."""
+    """The shape, end to end: stored as crawled, never retried."""
 
     def setUp(self):
         crawler.reset_host_circuits()
@@ -1026,7 +1026,7 @@ class TestHostBlockCircuitBreaker(unittest.TestCase):
         # continues, with the queued URLs retried as before.
         website = {
             'id': 81, 'name': 'Center for Fiction',
-            'urls': [f'https://centerforfiction.org/calendar/?p={d}' for d in range(1, 6)],
+            'urls': [f'https://fiction.example/calendar/?p={d}' for d in range(1, 6)],
             'crawl_timeout': 600,
         }
         pages = [(BLOCK_PAGE_MARKDOWN, False, BLOCK_ERROR)] * 3 + [(self.GOOD, True, None)] * 2
@@ -1041,7 +1041,7 @@ class TestHostBlockCircuitBreaker(unittest.TestCase):
 
         self.assertEqual(returned, 999)
         self.assertEqual(fake_crawler.calls, 5, "no URL skipped once the probe cleared")
-        self.assertFalse(crawler._host_circuit_open('https://centerforfiction.org/'))
+        self.assertFalse(crawler._host_circuit_open('https://fiction.example/'))
         # 1 probe (URL 3) + 2 post-loop retries (URLs 1 and 2).
         self.assertEqual(refetch.await_count, 3)
         fake_db.update_crawl_result_failed.assert_not_called()
@@ -1143,26 +1143,15 @@ class TestDetailFetchUrlRewrite(unittest.TestCase):
             self.assertEqual(self._run(fake, self.EVENT_URL), AN_NOWRAPPER_BODY[:12000])
         self.assertEqual(refetch.await_args.args[0], self.EVENT_URL + "?nowrapper=true")
 
-    def test_action_network_profile_rewrites_only_event_pages(self):
-        import site_profiles
-        rewritten = site_profiles.detail_fetch_url(self.EVENT_URL)
-        if rewritten == self.EVENT_URL:
-            self.skipTest("action_network plugin not installed in this checkout (pipeline/sources is local)")
-        self.assertEqual(rewritten, self.EVENT_URL + "?nowrapper=true")
-        self.assertEqual(site_profiles.detail_fetch_url(rewritten), rewritten)
-        self.assertEqual(site_profiles.detail_fetch_url(self.EVENT_URL + "?source=direct_link"),
-                         self.EVENT_URL + "?source=direct_link&nowrapper=true")
-        self.assertEqual(site_profiles.detail_fetch_url("https://actionnetwork.org/forms/x"),
-                         "https://actionnetwork.org/forms/x")
+    def test_a_plain_event_body_is_not_taken_for_an_error_page(self):
         self.assertFalse(_is_bot_challenge(AN_NOWRAPPER_BODY))
         self.assertFalse(_is_soft_404(AN_NOWRAPPER_BODY))
-
 
 
 # A Jupiter X / Elementor detail page in miniature: a page-level banner holding
 # a mega-menu, the event body inside <main>, and a page-level footer. The real
 # chinainstitute.org page rendered 7.6K of banner ahead of a 3.2K event body, so
-# `content[:12000]` in crawl_event_url returned menu only (w211, 2026-09-16).
+# `content[:12000]` in crawl_event_url returned menu only (2026-09-16).
 NAV_HEAVY_DETAIL_HTML = """
 <html><body>
 <div class="site">
@@ -1315,7 +1304,7 @@ class TestDetailHiddenTabStripping(unittest.TestCase):
         self.assertIn('Bleecker Street classroom', after)
 
     def test_offscreen_injected_seo_spam_is_removed(self):
-        # New Plaza Cinema (w2255), 2026-10-07: a compromised theme appends an
+        # New Plaza Cinema, 2026-10-07: a compromised theme appends an
         # off-screen block of gambling links before </body> on every page.
         html = ('<html><body><main><h1>Make Me Famous</h1>'
                 '<p>Screening Friday, October 9, 2026 at 7:00pm.</p></main>'

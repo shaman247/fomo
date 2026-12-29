@@ -7,7 +7,7 @@ extracted_content, event_count and merged_at are all overwritten in place. The
 insert loop in `processor.process_events` was the one thing that did not follow,
 so the second pass's crawl_events stacked on top of the first's.
 
-w1981 Bronx Council on the Arts, cr-113663 — the row the 2026-08-17 undated pass
+A Bronx Council on the Arts crawl — the row the 2026-08-17 undated pass
 flagged as a "chunked-extraction double-emit":
 
     17 crawl_events created 2026-08-14 06:53:48   (first pass)
@@ -20,7 +20,7 @@ It was never a chunking bug: the stored `extracted_content` holds ONE clean
 ("ThriftJam" and "Sunset Wednesdays 2026" exist only in the second), i.e. they
 are two separate Gemini runs over the same page.
 
-`db.copy_crawl_events` then copied all 38 into cr-114811 on 2026-08-17 via the
+`db.copy_crawl_events` then copied all 38 into the next crawl on 2026-08-17 via the
 content-fingerprint short-circuit, which is how the doubling propagated.
 
 Scope measured before fixing: 237 crawl_results written since 2026-07-15 hold
@@ -88,13 +88,13 @@ def _run_process_events(existing_crawl_events):
         {'name': 'Public Gallery Tour',
          'description': 'A guided tour of the current exhibition.',
          'location': 'Bronx Council on the Arts',
-         'url': 'https://www.bronxarts.org/events/public-gallery-tour.html',
+         'url': 'https://www.arts-council.example/events/public-gallery-tour.html',
          'occurrences': [{'start_date': _D1, 'start_time': '6pm',
                           'end_date': '', 'end_time': '8pm'}]},
         {'name': 'ThriftJam',
          'description': 'A clothing swap and DJ set.',
          'location': 'Bronx Council on the Arts',
-         'url': 'https://www.bronxarts.org/events/thriftjam.html',
+         'url': 'https://www.arts-council.example/events/thriftjam.html',
          'occurrences': [{'start_date': _D2, 'start_time': '7pm',
                           'end_date': '', 'end_time': '10pm'}]},
     ]})
@@ -252,9 +252,9 @@ class _CopySourceCursor(_CapturingCursor):
 class CopyCrawlEventsReplacesTheDestination(unittest.TestCase):
     """Bounding the SOURCE to its latest pass does not protect the DESTINATION.
 
-    Found 2026-08-17, immediately after the process_events fix shipped: w1981
-    cr-114811 already held 21 rows from that morning's full run, and a targeted
-    `--ids 1981` re-crawl fingerprint-matched cr-113663 and copied 21 MORE in.
+    Found 2026-08-17, immediately after the process_events fix shipped: the
+    re-crawled row already held 21 rows from that morning's full run, and a targeted
+    `--ids` re-crawl fingerprint-matched the older crawl and copied 21 MORE in.
     42 rows for an event_count of 21 — the same doubling, arriving by the other
     door, because the fingerprint short-circuit returns from process_events
     before that function's own replace can run.
@@ -299,9 +299,9 @@ class CopyCrawlEventsReplacesTheDestination(unittest.TestCase):
 class PassWindowIsWiderThanAnyRealInsertLoop(unittest.TestCase):
     """The window separates passes; it must never split one.
 
-    Measured on the biggest real results: w3 cr-114466 wrote 1,033 rows inside a
-    single second, w388 cr-114119 wrote 833 in one. The re-crawl gaps that create
-    a second pass are minutes to hours (w1981: 2h31m).
+    Measured on the biggest real results: one crawl wrote 1,033 rows inside a
+    single second, another wrote 833 in one. The re-crawl gaps that create
+    a second pass are minutes to hours (2h31m).
     """
 
     def test_window_is_generous_but_finite(self):

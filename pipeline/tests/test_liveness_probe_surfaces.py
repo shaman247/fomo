@@ -1,6 +1,6 @@
 """BL24 residual: the liveness probe's "dropper" crawl is chosen per surface.
 
-A mixed website (w4545 Textile Arts Center: Instagram plus a class calendar) is
+A mixed website (Textile Arts Center: Instagram plus a class calendar) is
 crawled by a Picnob bundle (`picnob_<handle>_<ts>.md`) and by a site crawl, and
 neither surface sees the other's content. `_lp_latest` was keyed per website,
 so a bundle newer than the site crawl became the dropper for every calendar
@@ -13,7 +13,7 @@ from unittest.mock import patch
 from test_archival import ArchivalTestBase, _ShimCursor, _days_ago, _days_ahead, _translate, db
 import liveness_probe as probe
 
-SITE_URL = 'https://campscui.active.com/orgs/Venue'
+SITE_URL = 'https://camps.active.com/orgs/Venue'
 
 
 class _ProbeShimCursor(_ShimCursor):

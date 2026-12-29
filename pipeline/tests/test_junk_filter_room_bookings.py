@@ -3,7 +3,7 @@
 Some venues publish their internal room-reservation calendar on the same feed
 as their public programming, so staff meetings, third-party private bookings,
 maintenance blocks and hours notices reach the extractor looking like events.
-BCCLS Libraries (w3530, 77 member libraries on LibCal) produced 13 of the 14
+BCCLS Libraries (77 member libraries on LibCal) produced 13 of the 14
 rows the event-type classifier could only label UNKNOWN on 2026-08-08:
 213954 Summer Hours (2 PM Close), 213958 Summer Saturday Hours, 213967 No
 Storytime, 213986 [Outside Org] Imani, 213991 Repair Work, 213997 [Outside Org]
@@ -14,7 +14,7 @@ Opportunity Center, 214313 Soccer Private Meeting.
 Measured over all 188,480 events (.scratch/rb_precision2.py before shipping,
 .scratch/rb_verify.py after): 66 rows caught, 53 of them net-new, **53 true
 junk / 0 false positives**, and exactly one live — 186516 "Baby Shower" at Glow
-Cultural Center (w3009), itself a booking calendar.
+Cultural Center, itself a booking calendar.
 
 Deliberately NOT shipped, each with its own test class below:
   - the `[Outside Org]` bracket-prefix arm (TestBracketPrefixStaysUnfiltered),
@@ -83,7 +83,7 @@ class TestPrivateBookings(unittest.TestCase):
     def test_rezclick_private_party_bookings(self):
         """`party` arm, added 2026-08-17 for the class-booking calendars.
 
-        Painting Lounge (w1190) and w28 publish every reserved slot in the same
+        Painting Lounge and w28 publish every reserved slot in the same
         rezclick feed as the public classes, carrying the client's name and the
         painting they booked — so the merger used to fold them into the public
         class of that painting. Measured over all 191,070 events: 80 net-new
@@ -183,7 +183,7 @@ class TestBareprivateOccasions(unittest.TestCase):
     """(5c) The whole name is a private life occasion and the body says nothing."""
 
     def test_wedding_and_baby_shower(self):
-        # e214016 (w3530) and e186516 (w3009) — the one live row this removed.
+        # e214016 and e186516 — the one live row this removed.
         self.assertTrue(is_obvious_non_event('Wedding', 'No description available.'))
         self.assertTrue(is_obvious_non_event('Baby Shower', ''))
         self.assertTrue(is_obvious_non_event('Bridal Shower', None))
@@ -418,7 +418,7 @@ class TestBookedPrefixStaysUnfiltered(unittest.TestCase):
 class TestOrgNameRoomBookings(unittest.TestCase):
     """Block (5g) — the row is titled with the ORGANIZATION holding the room.
 
-    e222076 "Historical Society" (w3530 Oakland Public Library, no description,
+    e222076 "Historical Society" (Oakland Public Library, no description,
     single occurrence) reached the map and could only be caught downstream by
     the event-type classifier labelling it UNKNOWN on 2026-08-17. Same feed and
     same shape as e210304 (an earlier "Historical Society"), e214224 "Saddle
@@ -483,7 +483,7 @@ class TestOrgNameRoomBookings(unittest.TestCase):
         """Garden clubs, guilds, PTAs and boards are real public programming.
 
         "Our Garden Club" is a live BPL children's program (8 rows), "Kids
-        Garden Club" a w3530 one, and a bare "Scout"/"Troop N" would take
+        Garden Club" a library one, and a bare "Scout"/"Troop N" would take
         e193225 "The Scout" — a Film Forum SCREENING whose description is just
         its showtime.
         """

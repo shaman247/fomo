@@ -4,8 +4,7 @@ The same-capture veto judges whether two listings of one capture, at different
 permalinks, may share an event (`merger.same_capture_names_related`). Three
 affixes lifted unrelated titles past the ratio or hid related ones:
 
-* a shared leading "Head:" that is not the event's own name — OHNY Weekend
-  (w6020) sites "OHNY Weekend: BAT Clay Studio at Brooklyn Army Terminal",
+* a shared leading "Head:" that is not the event's own name — OHNY Weekend sites "OHNY Weekend: BAT Clay Studio at Brooklyn Army Terminal",
   "… BioBAT at …", "… THWACK at the …" fused onto 272123 (split by hand
   2026-10-17), Nitehawk "Nitehawk: The Others — …" / "Nitehawk: Little Shop of
   Horrors — …" (262806);
@@ -27,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merger
 from test_bl25_same_capture_partition import run_merge
 
-OHNY = 'https://ohny.org/place/'
+OHNY = 'https://open-house.example/place/'
 BAT_CLAY = ('OHNY Weekend: BAT Clay Studio at Brooklyn Army Terminal', OHNY + 'bat-clay-26')
 BIOBAT = ('OHNY Weekend: BioBAT at Brooklyn Army Terminal', OHNY + 'biobat-26')
 THWACK = ('OHNY Weekend: THWACK at the Brooklyn Army Terminal', OHNY + 'thwack-26')
@@ -87,7 +86,7 @@ class SharedLeadingHeadTests(unittest.TestCase):
                 self.assertTrue(related(b, a, a))
 
     def test_a_dash_head_matching_the_other_colon_head_is_shared(self):
-        # FUUB w843, 2026-10-15 merge: the Election Day camp fused onto the
+        # FUUB, 2026-10-15 merge: the Election Day camp fused onto the
         # Tuesday class 263713 because "Child's Play -" was not read as the
         # same head as "Child's Play:" (BL25 watch, 2026-10-23).
         camp = "Child's Play - Holiday Camp (Election Day)"
@@ -184,7 +183,7 @@ class ProgramAffixMergeTests(unittest.TestCase):
     def test_rescheduled_session_is_no_same_capture_conflict(self):
         # The name tiers decide whether the moved session joins; the veto
         # (and split_same_capture_fusions.py's replay of it) must not part them.
-        base = 'https://sachem.librarycalendar.com/event/'
+        base = 'https://lib-four.librarycalendar.com/event/'
         self.assertIsNone(merger._same_capture_conflict(
             'Nocturnal Critters - RESCHEDULED TO 10/29',
             merger.normalize_url_for_identity(base + 'nocturnal-critters-rescheduled-1029-206291'),

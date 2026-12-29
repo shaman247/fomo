@@ -1,7 +1,7 @@
 """Step 2 crawl: cancelled crawls must not strand 'pending' rows, and the stall
 watchdog must count per-fetch progress.
 
-2026-10-08: AMC (w4112-4118, 24 URLs x 6-15s each) never finished a SITE inside
+2026-10-08: AMC (24 URLs x 6-15s each) never finished a SITE inside
 the 300s STALL_TIMEOUT although every fetch returned, so the watchdog aborted
 the batch at "0/7 done". The abort cancels crawl_website; CancelledError is a
 BaseException, slipped past `except Exception`, and left each crawl_result
@@ -180,7 +180,7 @@ class _RetryBrowser:
 
 
 class TestWatchdogCountsChallengeRetryProgress(unittest.TestCase):
-    """2026-11-13: w363 CUNY spent ~6 min clearing 11 x 403 pages one retry at
+    """2026-11-13: CUNY spent ~6 min clearing 11 x 403 pages one retry at
     a time; no site finished and the shared browser was idle, so the watchdog
     killed the batch at 285/290 mid-retry."""
 

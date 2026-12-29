@@ -4,7 +4,7 @@ Canonical event-type taxonomy — single source of truth for the labels.
 The *prose* taxonomy (definitions + decision rules) lives in
 `.claude/commands/classify-event-types.md`. This module is the machine-readable
 counterpart: the exact set of valid storage strings, their grouping into the
-six experience categories, and helpers for validation. Anything that reads or
+eleven categories people browse by, and helpers for validation. Anything that reads or
 writes `events.event_type` (classifier, pipeline integration, exporter,
 audit/QA tooling) should import from here rather than hard-coding strings, so
 the taxonomy can never silently drift between consumers.
@@ -14,38 +14,42 @@ its decision rules and boundaries vs. neighbouring types) in the command doc.
 Keep the two in sync.
 """
 
-# The organizing question is "what is the attendee doing?" — orthogonal to the
-# content/venue/neighborhood tag axes. Ordered by category.
+# The groups of the site's event filter, in the order of its menu. User ruling
+# 2026-12-29 (decisions.md "Event categories"): each has one plain name a visitor
+# would look under, true of everything in it. A group that seems to need an
+# "A & B" name is two groups. Each has its own color, by the same name
+# (src/js/core/formatColors.js and --paper-* in src/css/variables.css).
+#
+# A type says what the attendee does, orthogonal to the content, venue and
+# neighborhood tags. Moving a type to another group changes nothing that is stored.
+# The order is the one of the menu; the groups with a single type come last (user, 2026-12-29).
 EVENT_TYPES_BY_CATEGORY = {
-    # Performance — audience watches a billed showing
-    "Performance": [
+    # You watch a billed showing
+    "Shows": [
         "Concert",
         "Theater Show",
         "Comedy Show",
         "Screening",
-        "Sports",
-        "Reading",
+    ],
+    # Somebody teaches or leads you
+    "Classes": [
+        "Class",
+        "Workshop",
+        "Fitness",
+        "Camp",
+    ],
+    # You come and take part
+    "Activities": [
+        "Open Practice",
+        "Game",
         # A leader reads aloud to children, usually with songs, rhymes or
         # movement: storytime, toddler time, baby lapsit, bilingual storytime,
         # Drag Story Hour, books-and-babies. An author event is `Reading`; adult
         # storytelling is `Reading` or `Theater Show`.
         "Storytime",
-    ],
-    # Participatory — attendee is the active subject
-    "Participatory": [
-        "Class",
-        "Workshop",
-        "Tasting",
-        "Camp",
-        "Fitness",
-        "Game",
-        "Open Practice",
         "Volunteer",
-        "Drop-In Service",
-        # A scheduled sitting where the attendee is formally assessed: SAT/PSAT/
-        # ACT practice exams, certification/licensing exam sessions. Instruction
-        # ABOUT a test ("Citizenship Exam Prep") is a Class, not an Exam.
-        "Exam",
+        "Tasting",
+        "Outing",
         # No gathering to attend: you participate on your own time across a
         # published window, with the venue supplying the prompt, log or
         # materials (reading challenges, film challenges, decorate-and-return
@@ -53,50 +57,84 @@ EVENT_TYPES_BY_CATEGORY = {
         # no venue-side participation is NOT this -- it is not an event at all
         # and `processor.is_obvious_non_event` filters it upstream.
         "Self-Paced Challenge",
+        "Drop-In Service",
+        # A scheduled sitting where the attendee is formally assessed: SAT/PSAT/
+        # ACT practice exams, certification/licensing exam sessions. Instruction
+        # ABOUT a test ("Citizenship Exam Prep") is a Class, not an Exam.
+        "Exam",
         # In-person voting at a designated poll site -- early-voting days and
         # Election Day poll hours. A genuine dated civic occurrence with posted
         # hours; distinct from `Civic Meeting` (no agenda, no convening) and
         # from `Drop-In Service` (a civic transaction, not a service you receive).
         "Voting",
     ],
-    # Browsable — self-paced consumption of a curated environment
-    "Browsable": [
+    # You look around at your own pace
+    "Exhibits": [
         "Exhibition",
+        "Immersive Experience",
         "Open House",
+    ],
+    # You go from table to table
+    "Markets": [
         "Market",
         "Fair",
         "Pop-Up",
-        "Immersive Experience",
     ],
-    # Social — open-ended gathering; being among others is the point
-    "Social": [
-        "Club Night",
-        "Party",
-        "Mixer",
-        "Benefit",
-        "Watch Party",
+    # You celebrate in public
+    "Festivals": [
         "Festival",
         "Community Celebration",
     ],
-    # Gathering — facilitated convening around topic/faith/function
-    "Gathering": [
+    # You go out to be among people
+    "Parties": [
+        "Party",
+        "Club Night",
+        "Mixer",
+        "Watch Party",
+        "Benefit",
+    ],
+    # You listen to a speaker
+    "Talks": [
         "Talk",
+        "Reading",
         # Multi-speaker professional/academic convening with a registered,
         # programmed agenda: conference, summit, symposium, convention. Usually
         # half-day or longer. A single lecture or panel stays `Talk`; an
         # exhibitor floor you browse is `Fair`.
         "Conference",
+    ],
+    # A group convenes
+    "Meetings": [
+        "Discussion Group",
+        "Civic Meeting",
         "Service",
         "Ceremony",
-        "Civic Meeting",
-        "Discussion Group",
     ],
-    # Outing — bounded group experience anchored to a place
-    "Outing": [
+    # You are shown a place
+    "Tours": [
         "Tour",
-        "Outing",
+    ],
+    # You watch a game
+    "Sports": [
+        "Sports",
     ],
 }
+
+# The six groups until 2026-12-29. Their names were tags as well, so they are still
+# in old links (?tags=Browsable) and in what crawls stored: tag_facets keeps them
+# off events. The exporter publishes them as `formats`, which app bundles from
+# before that day read; newer ones read `format_groups`.
+FORMER_CATEGORIES = {
+    "Performance": ["Concert", "Theater Show", "Comedy Show", "Screening", "Sports", "Reading", "Storytime"],
+    "Participatory": ["Class", "Workshop", "Tasting", "Camp", "Fitness", "Game", "Open Practice", "Volunteer",
+                      "Drop-In Service", "Exam", "Self-Paced Challenge", "Voting"],
+    "Browsable": ["Exhibition", "Open House", "Market", "Fair", "Pop-Up", "Immersive Experience"],
+    "Social": ["Club Night", "Party", "Mixer", "Benefit", "Watch Party", "Festival", "Community Celebration"],
+    "Gathering": ["Talk", "Conference", "Service", "Ceremony", "Civic Meeting", "Discussion Group"],
+    "Outing": ["Tour", "Outing"],
+}
+# "Outing" is a type too, so its group's tag was the plural.
+FORMER_CATEGORY_TAGS = frozenset(set(FORMER_CATEGORIES) - {"Outing"} | {"Outings"})
 
 # Genuine event but no taxonomy fit — flag for review. Not a category member.
 OTHER = "Other"
@@ -119,26 +157,13 @@ CATEGORY_BY_TYPE = {
 
 # --- Tag-system presentation ---------------------------------------------------
 # event_type is mirrored into the curated tag hierarchy as a "Format" root family
-# (Format -> category -> type) for pipeline compatibility. The public exporter
-# separates formats from topic browsing; the selector uses event_type directly.
-# These map the taxonomy onto legacy tag nodes. See scripts/sync_format_tags.py.
+# (Format -> type) for pipeline compatibility. The public exporter separates
+# formats from topic browsing; the selector uses event_type directly. The groups
+# are not tags: Sports is a topic, and the other names are search keywords.
+# See scripts/sync_format_tags.py.
 
 FORMAT_ROOT_TAG = "Format"
 FORMAT_ROOT_EMOJI = "🎫"
-
-# Category internal-name -> (tag node name, emoji). Tag names match the taxonomy
-# category names exactly (identity) so there is no naming drift to maintain. The
-# ONE unavoidable exception is "Outing": the category would collide with the leaf
-# type "Outing" (tags.name is UNIQUE), so the category tag is "Outings" (plural)
-# while the leaf stays "Outing".
-CATEGORY_TAG = {
-    "Performance":   ("Performance", "▶️"),
-    "Participatory": ("Participatory", "🙌"),
-    "Browsable":     ("Browsable", "👀"),
-    "Social":        ("Social", "🥂"),
-    "Gathering":     ("Gathering", "👥"),
-    "Outing":        ("Outings", "🧭"),
-}
 
 # Per-type emoji for the Format leaf tags (curated tags must carry an emoji).
 TYPE_EMOJI = {
@@ -173,7 +198,7 @@ def is_valid_event_type(value):
 
 
 def category_for(event_type):
-    """Return the experience category for a type, or None for Other/UNKNOWN."""
+    """Return the group a type is browsed in, or None for Other/UNKNOWN."""
     return CATEGORY_BY_TYPE.get(event_type)
 
 # Existing topic identities that also name an event format. Sports is a topic
@@ -190,8 +215,7 @@ FORMAT_TOPIC_NAMES = frozenset({
 
 def separate_format_topics(tags):
     """Return the topic browse graph and format-only names, leaving DB IDs intact."""
-    structural = {value[0] for value in CATEGORY_TAG.values()} | {FORMAT_ROOT_TAG}
-    format_only = structural | (set(EVENT_TYPES) - FORMAT_TOPIC_NAMES)
+    format_only = {FORMAT_ROOT_TAG} | FORMER_CATEGORY_TAGS | (set(EVENT_TYPES) - FORMAT_TOPIC_NAMES)
     topics = [{**tag, 'parents': [p for p in tag.get('parents', []) if p not in format_only]}
               for tag in tags if tag['name'] not in format_only]
     return topics, format_only

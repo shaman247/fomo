@@ -3,7 +3,7 @@
 `reviewed_event_identity` matches a location bridge only for the URL and
 date slots the dedupe decision reviewed. nyc.gov (w1) publishes a fresh
 `id=` URL for every occurrence, so its 2026-10-16 listing of "Bodyweight
-Circuit Training" (ce 1587376, East River Waterfront Esplanade 1419) missed
+Circuit Training" (East River Waterfront Esplanade 1419) missed
 the bridge, landed on the suppressed loser 206764, and redirect routing
 (BL14) refused the survivor 209115 because it sits at Pier 35 (3499).
 

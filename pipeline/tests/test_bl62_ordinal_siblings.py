@@ -3,13 +3,13 @@
 `merger.are_names_similar` fused sibling listings that differ by one cohort
 marker, and the processor's substring grouping did the same inside one crawl:
 
-* CMS w1539 "Beethoven Piano Sonatas II" is a raw substring of "... III", so
+* CMS "Beethoven Piano Sonatas II" is a raw substring of "... III", so
   the calendar's URL-less III rows were grouped into II's crawl_event and event
   246980 carried III's Dec 1-2 dates;
-* MCPL w6058 "English Class: Basic - Level II" vs "... Level I" (293587);
-* HPL w4080 "Musical Kids (Ages 1-2 years)" / "(Ages 2-4 years)" /
-  "(Ages Birth-1 year)", Bridgeport w5241 "Anime And Manga Club for ages 9-13"
-  / "13-17" (275599), Taste Buds w197 "Donut • Ages 4-8 • ..." / "Ages 9-13".
+* MCPL "English Class: Basic - Level II" vs "... Level I" (293587);
+* HPL "Musical Kids (Ages 1-2 years)" / "(Ages 2-4 years)" /
+  "(Ages Birth-1 year)", Bridgeport "Anime And Manga Club for ages 9-13"
+  / "13-17" (275599), Taste Buds "Donut • Ages 4-8 • ..." / "Ages 9-13".
 
 Run: ./venv/bin/python pipeline/tests/test_bl62_ordinal_siblings.py
 """

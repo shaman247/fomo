@@ -22,11 +22,23 @@ class FormatTaxonomyTests(unittest.TestCase):
         self.assertNotIn('Sports',hidden)
         self.assertEqual(rows[2]['parents'],['Performance'])
 
-    def test_storytime_is_a_performance_format_and_stays_a_family_topic(self):
-        performance=et.EVENT_TYPES_BY_CATEGORY['Performance']
-        self.assertEqual(performance[performance.index('Reading')+1],'Storytime')
+    def test_every_group_has_one_plain_name(self):
+        # User ruling 2026-12-29: a group that needs an "A & B" name is two groups.
+        self.assertEqual(list(et.EVENT_TYPES_BY_CATEGORY),['Shows','Classes','Activities','Exhibits','Markets','Festivals',
+                                                           'Parties','Talks','Meetings','Tours','Sports'])
+        for name in et.EVENT_TYPES_BY_CATEGORY:
+            self.assertRegex(name,r'^[A-Z][a-z]+s$')
+
+    def test_the_former_groups_hold_the_same_types(self):
+        types=[t for group in et.FORMER_CATEGORIES.values() for t in group]
+        self.assertEqual(sorted(types),sorted(et.EVENT_TYPES))
+        self.assertFalse(set(et.FORMER_CATEGORIES) & set(et.EVENT_TYPES_BY_CATEGORY))
+        self.assertFalse(et.FORMER_CATEGORY_TAGS & set(et.EVENT_TYPES))
+
+    def test_storytime_is_an_activity_and_stays_a_family_topic(self):
+        self.assertEqual(et.category_for('Storytime'),'Activities')
         self.assertEqual(list(et.TYPE_EMOJI.values()).count(et.TYPE_EMOJI['Storytime']),1)
-        rows=[{'name':'Family'},{'name':'Storytime','parents':['Family','Performance']},
+        rows=[{'name':'Family'},{'name':'Storytime','parents':['Family','Format']},
               {'name':'Baby Storytime','parents':['Storytime']}]
         topics,hidden=separate_format_topics(rows)
         self.assertEqual({t['name']:t.get('parents',[]) for t in topics},
@@ -54,8 +66,11 @@ class FormatTaxonomyTests(unittest.TestCase):
         output=files['tag_hierarchy.json']
         self.assertEqual(files['retired_tags.json'],{})
         self.assertEqual(output['format_labels'],et.TYPE_LABELS)
-        self.assertIn('Service',output['formats']['Gathering'])
+        self.assertIn('Service',output['format_groups']['Meetings'])
+        # Apps from before the regrouping color and sort by these.
         self.assertIn('Storytime',output['formats']['Performance'])
+        self.assertEqual(list(output['formats']),['Performance','Participatory','Browsable','Social','Gathering','Outing'])
+        self.assertIn('Outings',output['format_only_tags'])
         self.assertNotIn('Storytime',output['format_only_tags'])
 
 

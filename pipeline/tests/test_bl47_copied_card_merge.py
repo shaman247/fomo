@@ -1,6 +1,6 @@
 """BL47 (merger side): a "Copy of <title>" card on another date is another event.
 
-Gladys Books & Wine (w994) duplicated its Oct 30 podcast card for an Oct 31
+Gladys Books & Wine duplicated its Oct 30 podcast card for an Oct 31
 Halloween party and kept the title "Copy of I DO the Bending Live Podcast
 Recording!". The extractor now emits the copy as its own listing (COPIED CARDS
 rule, `test_bl47_copy_cards.py`), but `are_names_similar` still pairs the two
@@ -21,7 +21,7 @@ from test_bl25_same_capture_partition import run_merge
 
 ORIGINAL = 'I DO the Bending Live Podcast Recording!'
 COPY = 'Copy of I DO the Bending Live Podcast Recording!'
-GLADYS = 'https://gladysbooksandwine.com/pages/events'
+GLADYS = 'https://books-and-wine.example/pages/events'
 PODCAST_DATES = {'2026-10-30'}
 PARTY_DATES = {'2026-10-31'}
 

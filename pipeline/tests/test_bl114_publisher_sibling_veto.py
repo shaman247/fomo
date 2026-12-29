@@ -7,7 +7,7 @@
    not the candidate's owner (18002 is a GrowNYC row holding Prospect Park's
    greenmarket pages).
 2. The sub-event kind is also read past a presenter head ("Park Avenue Chamber
-   Symphony: Beethoven (Family Concert)" vs w2175's bare "Beethoven").
+   Symphony: Beethoven (Family Concert)" vs the orchestra's bare "Beethoven").
 3. `same_capture_venue_conflict`: one capture lists one title at two pages,
    two venues and different dates (Trivia AD, Gilmore Girls Trivia).
 4. `_match_by_page_in_area`: same page + exact title + shared slot across a
@@ -24,10 +24,10 @@ from location_containment import LocationContainment
 PP = 171      # Prospect Park Alliance, publisher of the incoming listings
 GROWNYC = 386
 MENORAH = 'Grand Army Plaza Menorah Lighting'
-MENORAH_URL = 'prospectpark.org/event/grand-army-plaza-menorah-lighting-3/2026-12-04'
+MENORAH_URL = 'park.example/event/grand-army-plaza-menorah-lighting-3/2026-12-04'
 GREENMARKET = 'Grand Army Plaza Greenmarket'
 GM_SIBLING = 'Greenmarket at Grand Army Plaza'
-GM_URLS = {f'prospectpark.org/event/greenmarket-at-grand-army-plaza-2/2026-11-{d}' for d in (14, 28)}
+GM_URLS = {f'park.example/event/greenmarket-at-grand-army-plaza-2/2026-11-{d}' for d in (14, 28)}
 GROWNYC_URL = 'grownyc.org/locations/grand-army-plaza-greenmarket'
 
 
@@ -68,7 +68,7 @@ class TestPlainSimilarShape(unittest.TestCase):
 
     def test_owner_rule_alone_would_not_have_fired(self):
         # Without the publisher's permalinks the candidate (a GrowNYC row) has
-        # nothing of w171's to compare: U fails, as it did on 12-03.
+        # nothing of the other site's to compare: U fails, as it did on 12-03.
         self.assertFalse(self._greenmarket(publisher_keys=lambda event_id: set()))
 
     def test_shared_slot_keeps_the_match(self):
@@ -92,7 +92,7 @@ class TestPlainSimilarShape(unittest.TestCase):
             publisher_keys=lambda event_id: GM_URLS | {MENORAH_URL}))
 
     def test_capture_claims_count_as_publisher_permalinks(self):
-        claims = [(2, GM_SIBLING, 'prospectpark.org/event/greenmarket-at-grand-army-plaza-2/2026-12-05')]
+        claims = [(2, GM_SIBLING, 'park.example/event/greenmarket-at-grand-army-plaza-2/2026-12-05')]
         self.assertTrue(self._greenmarket(publisher_keys=lambda event_id: set(),
                                           capture_claims=claims))
 
@@ -119,7 +119,7 @@ class TestPlainSimilarShape(unittest.TestCase):
         self.assertFalse(self._telenovela(incoming_run=False))
 
     def test_timed_tour_reaching_a_row_with_a_span_stays(self):
-        # Whitney cr 150082: the tour row once absorbed a span; the incoming
+        # Whitney: the tour row once absorbed a span; the incoming
         # tour is timed, so the run/occasion gate does not open P.
         tour = 'Exhibition Tour: “Untitled” (America)'
         self.assertFalse(veto(
@@ -131,7 +131,7 @@ class TestPlainSimilarShape(unittest.TestCase):
             incoming_run=False, candidate_run=True))
 
     def test_second_session_under_the_bare_head_stays(self):
-        # BL88 w6058: the bare card is the 11:45am session of the titled program.
+        # BL88: the bare card is the 11:45am session of the titled program.
         titled = 'Drama with your Mama: Broadway Babies'
         self.assertFalse(veto(
             'Drama With Your Mama', 'library.example/event?id=372152', 6058,
@@ -167,7 +167,7 @@ class TestPlainSimilarShape(unittest.TestCase):
 
 
 class TestKindPastPresenterHead(unittest.TestCase):
-    """BL25 (a): w2175's bare "Beethoven" vs w2263's family-concert row."""
+    """BL25 (a): one site's bare "Beethoven" vs another's family-concert row."""
 
     FAMILY = 'Park Avenue Chamber Symphony: Beethoven (Family Concert)'
     FAMILY_KEY = 'chambersymphony.com/events-calendar/2027/2/6/beethoven-family-concert'
@@ -180,7 +180,7 @@ class TestKindPastPresenterHead(unittest.TestCase):
             candidate={'id': 333919, 'name': self.FAMILY, 'website_id': 2263},
             cand_slots={('2027-02-06', '2pm')},
             roster=[(1, 'Beethoven'), (2, 'Beethoven (Family Concert)')],
-            event_url_keys={333919: {'mmc.band/calendar-details?recordid=recicjftmzsjnge1c'}},
+            event_url_keys={333919: {'band.example/calendar-details?recordid=recicjftmzsjnge1c'}},
             capture_claims=[(2, 'Beethoven (Family Concert)', self.FAMILY_KEY)],
             publisher_keys=lambda event_id: set())
         kwargs.update(overrides)
@@ -212,7 +212,7 @@ class TestKindPastPresenterHead(unittest.TestCase):
 
 
 class TestSameCaptureVenueConflict(unittest.TestCase):
-    """BL25 (f): Trivia AD w6526, cr 147900."""
+    """BL25 (f): Trivia AD."""
 
     E1 = 'eventbrite.com/e/gilmore-girls-trivia-tickets-2002979290978'
     E2 = 'eventbrite.com/e/gilmore-girls-trivia-tickets-2004712438870'
@@ -257,7 +257,7 @@ class TestSameCaptureVenueConflict(unittest.TestCase):
 
 
 class TestPaintingMedium(unittest.TestCase):
-    """BL25 (e): w6356's oil / watercolor / acrylic beginner classes."""
+    """BL25 (e): one site's oil / watercolor / acrylic beginner classes."""
 
     OIL = 'Beginners Oil Painting Class (in-Person/ W. 72 Nyc Art Studio)'
     WATER = 'Beginners Watercolor Painting Class (in-Person/ W. 72 Nyc Art Studio)'
@@ -325,7 +325,7 @@ class TestAreaPageTier(unittest.TestCase):
     """BL122 (a): NYRR Manhattan 10K roles, 2026-12-04."""
 
     NAME = 'NYRR Manhattan 10K - Volunteers: Ambassador'
-    URL = 'https://www.nyrr.org/races-and-events/2027/nyrr-manhattan-10k-volunteers'
+    URL = 'https://www.runners.example/races-and-events/2027/nyrr-manhattan-10k-volunteers'
     SLOT = ('2027-01-24', '7am')
 
     def _index(self, loc=1536, name=None, slots=None, suppressed=False, event_id=321599):
@@ -385,7 +385,7 @@ class TestPublisherHeldUrl(unittest.TestCase):
     menorah listing although NYC Tourism's 273578 held its page and slots."""
 
     NAME = 'Grand Army Plaza Menorah Lighting'
-    URL = 'https://www.prospectpark.org/event/grand-army-plaza-menorah-lighting-3/2026-12-04/'
+    URL = 'https://www.park.example/event/grand-army-plaza-menorah-lighting-3/2026-12-04/'
     SLOTS = {('2026-12-04', '3:30pm'), ('2026-12-05', '7:15pm')}
     COORDS = {357: (40.6741, -73.9701), 683: (40.6730, -73.9700), 5400: (40.8713, -73.4257)}
 

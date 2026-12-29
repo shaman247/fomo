@@ -1,6 +1,6 @@
 """Dismissed-pair veto for listings a posting board retitles on every repeat.
 
-Park Slope Parents (w941) posted the same dads' meetup as "Dads Trivia Night",
+Park Slope Parents posted the same dads' meetup as "Dads Trivia Night",
 "Dads Trivia Night at Sound & Fury" and "Dads Trivia Night 10/21 @ Sound & Fury
 @ 6:30pm". The veto's exact listing identity never matched, so whenever no
 Dads Trivia row was live each posting fused onto the venue's own Sound + Fury
@@ -26,8 +26,8 @@ PSP = 941
 VENUE = 1424
 VENUE_NAME = 'Sound + Fury Brewery and Kitchen'
 POSTING = 'Dads Trivia Night 10/21 @ Sound & Fury @ 6:30pm'
-POSTING_URL = 'https://parkslopeparents.clubexpress.com/content.aspx?page_id=4091&item_id=3088729'
-OLD_URL = 'https://parkslopeparents.clubexpress.com/content.aspx?page_id=4091&item_id=3043572'
+POSTING_URL = 'https://parents.clubexpress.com/content.aspx?page_id=4091&item_id=3088729'
+OLD_URL = 'https://parents.clubexpress.com/content.aspx?page_id=4091&item_id=3043572'
 VENUE_SERIES = (510, 'Sound + Fury Trivia Nights')
 DADS = (253403, 'Dads Trivia Night')
 

@@ -130,19 +130,3 @@ class ExpandedScheduleSQLTests(unittest.TestCase):
         self.q.execute('INSERT INTO event_sources VALUES(180336,3)')
         self.q.execute('INSERT INTO crawl_event_occurrences VALUES(3,%s,%s,%s,%s)',f.OLD)
         self.merge(2,[f.NEW]);self.assertIn(f.OLD,[row[:4] for row in self.rows()])
-
-class ActualSourceReplayTests(unittest.TestCase):
-    def test_captured_real_notice_provenance_and_second_stale_replay(self):
-        import json
-        cases=json.loads((Path(__file__).parent/'fixtures/reschedule_source_cases.json').read_text())
-        for case in cases:
-            with self.subTest(event=case['event']['id']):
-                expected={tuple([date.fromisoformat(r[0]),r[1],date.fromisoformat(r[2]),r[3]]) for r in case['expected_removed']}
-                rows=case['canonical'];sources=case['sources']
-                self.assertEqual(superseded_slots(case['event'],rows,sources),expected)
-                for ordered in (sources,list(reversed(sources))):
-                    # The original source history remains intact after canonical
-                    # retirement and is presented twice as a stale merge input.
-                    stale=[r for s in ordered for r in s['occurrences']]
-                    for _ in range(2):
-                        self.assertEqual(superseded_slots(case['event'],rows+stale,ordered),expected)

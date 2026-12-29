@@ -1,6 +1,6 @@
 """websites.fresh_extraction_after invalidates a cached extraction (BL28, 2026-10-12).
 
-Prospect Park w171 cr-130506 missed "Haunted Carousel" (e263259); the 10-09
+One Prospect Park crawl missed "Haunted Carousel" (e263259); the 10-09
 re-crawl was byte-identical, copied that extraction, and the merge re-archived
 the event triage had un-archived. The variance guard only catches LOW counts.
 """

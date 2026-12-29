@@ -1,7 +1,7 @@
 """BL24: a website crawled by BOTH the Picnob IG ingest and a site crawl.
 
-w6019 No Booze Babes (IG base_url + Luma API row), w4545 Textile Arts Center
-(IG + class calendar), w4682 Lit Society and w4982 Hudson River Maritime Museum
+No Booze Babes (IG base_url + Luma API row), Textile Arts Center
+(IG + class calendar), Lit Society and Hudson River Maritime Museum
 each get two kinds of crawl_results row: `picnob_<handle>_<ts>.md` from the
 Instagram mirror and `<safe name>.md` from the site crawl. Neither surface can
 see the other's content (instagram.com URLs are CrawlMode.SKIP), so an event
@@ -133,7 +133,7 @@ class MixedSurfaceArchivalTests(ArchivalTestBase):
         self.assertEqual(self.archive(), 0)
 
     def test_failed_site_crawl_is_not_hidden_by_a_newer_bundle(self):
-        """w6019 shape: the newest site attempt failed; a bundle succeeded after it."""
+        """the newest site attempt failed; a bundle succeeded after it."""
         self.mixed_site()
         self.add_event(100, 1, future_days=20)
         self.site_crawl(10, 60, [100])

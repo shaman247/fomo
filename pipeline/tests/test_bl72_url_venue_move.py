@@ -1,6 +1,6 @@
 """BL72 (a): a publisher's record id moves its event between the publisher's own venues.
 
-Middle Country PL w6058 is linked to Centereach (12082) and Selden (12083),
+Middle Country PL is linked to Centereach (12082) and Selden (12083),
 about 4 km apart. Programs past the per-building RSS window are pinned to
 Centereach, and when they enter the window the RSS names Selden with the same
 BookIt `event?id=`. The URL tiers stop at URL_IDENTITY_MAX_KM, so each move
@@ -30,11 +30,11 @@ NAMES = {CENTEREACH: 'Middle Country Public Library Centereach',
          SELDEN: 'Middle Country Public Library Selden', PICKLR: 'The Picklr'}
 COORDS = {CENTEREACH: (40.864762, -73.080003), SELDEN: (40.867521, -73.032663),
           PICKLR: (40.8655, -73.0790)}
-URL = 'https://mcplibrary.events.mylibrary.digital/event?id=370337'
+URL = 'https://lib-six.events.mylibrary.digital/event?id=370337'
 KEY = merger.normalize_url_for_identity(URL)
 NAME = 'SNAP Enrollment'
 DATES = {'2026-11-18', '2026-12-09'}
-LISTING = 'https://bookit.mcplibrary.org/iii/viewCalendar.php'
+LISTING = 'https://bookit.lib-six.example/iii/viewCalendar.php'
 
 
 def holder(event_id=294274, location_id=CENTEREACH, name=NAME, suppressed=False,
@@ -74,7 +74,7 @@ class RecordIdTests(unittest.TestCase):
                     'smallslive.com/events/34018-frank-lacy-quartet',
                     'farmingdale.librarycalendar.com/event/soccer-shots-25560',
                     'yonkersny.gov/calendar.aspx?caltype=0&day=3&eid=1228&month=9&year=2026',
-                    'anthologyfilmarchives.org/film_screenings/calendar?month=11#showing-58210'):
+                    'archive-cinema.example/film_screenings/calendar?month=11#showing-58210'):
             with self.subTest(key=key):
                 self.assertTrue(merger.url_key_has_record_id(key))
 
@@ -84,7 +84,7 @@ class RecordIdTests(unittest.TestCase):
                     'zencare.org/events/beginners-mind-sesshin-2027',
                     'dorotusa.org/event/navigating-retirement-decisions-20260908',
                     'grislypearstandup.com/events/8pm-comedy-show-2026-11-01200000',
-                    'pratt.edu/events/building-with-writing-stan-allen'):
+                    'college-four.example/events/building-with-writing-stan-allen'):
             with self.subTest(key=key):
                 self.assertFalse(merger.url_key_has_record_id(key))
 

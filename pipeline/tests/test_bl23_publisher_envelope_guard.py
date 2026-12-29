@@ -1,7 +1,7 @@
 """BL23 follow-up: a publisher's run span yields to the dated performances that tile it.
 
 The 2026-11-02 run re-added an untimed run span ("Oct 15 – Nov 8") on top of
-existing dated performances for ~15 events (The Tank w94, Irish Rep w287, ...):
+existing dated performances for ~15 events (The Tank w94, Irish Rep, ...):
 the R2 guard `_drop_covered_season_envelopes` only acts when the covering
 sessions come from a DIFFERENT website and the span is >= 31 days. The sibling
 `_drop_tiled_publisher_envelopes` refuses (incoming) or deletes (stored) a span
@@ -196,7 +196,7 @@ class PublisherEnvelopeGuardTests(unittest.TestCase):
         self.assertEqual(len(self.spans()), 1)
 
     def test_another_publishers_dates_do_not_tile_a_short_span(self):
-        # Learning to Speak shape: the span is w4766's, the dated nights only
+        # Learning to Speak shape: the span is one site's, the dated nights only
         # w78's. Under 31 days this is neither rule's business.
         self.source(1, 78, PERFORMANCES)
         self.store(PERFORMANCES)

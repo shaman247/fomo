@@ -428,7 +428,7 @@ After classification, mirror `event_type` into the **Format** tag family so the 
 ./venv/bin/python scripts/sync_format_tags.py
 ```
 
-> `event_type` is surfaced to the frontend via the `Format` curated-tag family (`Format › category › type`), driven by `pipeline/event_types.py`. The sync above keeps `event_tags` in step with `event_type`; the tag hierarchy + event_tags then export normally in Step 6. (See `.claude/rules/tag-system.md` → Format family.)
+> `event_type` is surfaced to the frontend via the `Format` curated-tag family (`Format › type`), driven by `pipeline/event_types.py`. The sync above keeps `event_tags` in step with `event_type`; the tag hierarchy + event_tags then export normally in Step 6. (See `.claude/rules/tag-system.md` → Format family.)
 
 ## Step 5: Assign Custom Event Icons (Agent Review)
 

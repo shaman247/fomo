@@ -2008,8 +2008,8 @@ tag_hierarchy:
       Adventure: [Film]
       Scavenger Hunt: [Games]
       # 2026-12-26 (decisions.md "Loose topic links"): a festival is an occasion,
-      # not community programming; Social is its Format category.
-      Festival: [Occasion, Social]
+      # not community programming; Format because it is an event type too.
+      Festival: [Occasion, Format]
       Podcasting: [Education]
       Game Day: [Sports]
       Q&A: [Film]

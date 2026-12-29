@@ -2,7 +2,7 @@
 
 A listing whose venue is "TBD" / "TBA" / "Online" is pinned by the processor
 to the publisher's linked office (`is_organizer_fallback_location`). Only the
-URL-relaxed path consulted that, so a later NYC-DSA w591 listing dragged
+URL-relaxed path consulted that, so a later NYC-DSA listing dragged
 canvasses already at the Financial District (306734), North Brooklyn (317476,
 312064) and Flatbush (317491) onto the Midtown office 11582.
 """

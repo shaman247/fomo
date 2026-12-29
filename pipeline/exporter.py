@@ -14,15 +14,18 @@ import city_config
 import db
 import occurrence_provenance
 from publishability import PUBLISHABLE_WEBSITE_GATE as _PUBLISHABLE_WEBSITE_GATE
-from event_types import EVENT_TYPES_BY_CATEGORY, EVENT_TYPES, TYPE_LABELS, separate_format_topics
+from event_types import EVENT_TYPES_BY_CATEGORY, EVENT_TYPES, FORMER_CATEGORIES, TYPE_LABELS, separate_format_topics
 from tag_canonicalization import stored_tag_mapping
 from export_chunks import remove_unlisted_chunks, write_json, write_remainder_chunks, write_text
 from event_icon_assignments import load_assignments, export_icon, export_contexts
 from icon_catalog import resolve_icon
+from link_checks import load_broken_links, visitor_links
+from link_sessions import load_link_sessions, page_key
 from constants import get_active_date_window
 from overnight_occurrences import _clock_minutes
 from delivery import canonical_location_label
 from processor import sublocation_redundant_with_address
+from short_titles import series_heads, short_titles
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -211,42 +214,99 @@ def _load_source_sites(cursor):
     return source_sites_by_event
 
 
-def order_event_urls(urls, current_date):
-    """Return `urls` with a usable click-through link first.
+# `/event/chair-yoga/2026-08-11/` (or `…/2026-08-11/2/`) is the page of that one
+# occurrence, whatever other dates its listing gave. A date in the middle of the path
+# is not: nypl.org's `/2027/01/03/crafty-sundays` serves every Sunday of the month.
+_OCCURRENCE_PAGE_RE = re.compile(r'/20\d{2}-\d{2}-\d{2}(?:/\d{1,2})?/?$')
 
-    The frontend links `urls[0]`, and `event_urls.sort_order` alone does not
-    identify it: ties are common (116 live events held more than one
-    `sort_order = 0` row on 2026-08-17) and, worse, the primary goes stale on
-    its own — a dated occurrence permalink that was the next occurrence when it
-    was merged is in the past a week later. Measured 2026-08-17: 16 live
-    exported events published a past-dated primary while holding a future-dated
-    sibling (e.g. Brooklyn Museum's `…/08-15-2026` ahead of `…/09-19-2026`).
 
-    Only a *demonstrably* expired head is moved: if the first URL carries a
-    day-precision date before today and another URL **on the same host** carries
-    one on or after today, the earliest such upcoming URL leads instead.
-    Everything else keeps the incoming order, so undated links and single-URL
-    events are untouched, and no URL is ever dropped.
+def _link_dates(url, sessions):
+    """((first day, last day) spans, exact) of the dates a page is about.
 
-    The same-host condition is the over-merge guard. Two of the 16 measured
-    events were cross-site merges wearing a URL-ranking costume — e139847 held
-    an expired `nypl.org` Chair Yoga link beside an upcoming *NYC Parks* one,
-    a different program at a different organization — and promoting across
-    hosts would hand those events a link to somebody else's event.
+    The page of one occurrence says so itself. Otherwise the crawl's page-to-date
+    record is the best evidence, then a date in the address, then the dates of the
+    listing that linked the page.
     """
-    if len(urls) < 2:
-        return list(urls)
-    head_date = url_embedded_date(urls[0])
-    if head_date is None or head_date >= current_date:
-        return list(urls)
-    head_host = _url_host(urls[0])
-    upcoming = [(url_embedded_date(u), i, u) for i, u in enumerate(urls[1:], 1)
-                if _url_host(u) == head_host]
-    upcoming = [t for t in upcoming if t[0] is not None and t[0] >= current_date]
-    if not upcoming:
-        return list(urls)
-    _, winner_index, winner = min(upcoming)
-    return [winner] + [u for i, u in enumerate(urls) if i != winner_index]
+    if _OCCURRENCE_PAGE_RE.search(url) and url_embedded_date(url):
+        return {(url_embedded_date(url),) * 2}, True
+    if sessions and sessions.exact:
+        return sessions.spans, True
+    named = url_embedded_date(url)
+    if named:
+        return {(named, named)}, False
+    return (sessions.spans if sessions else set()), False
+
+
+def _next_link_day(spans, current_date):
+    """The next day of `spans`, or None when all of them are over."""
+    return min((max(first, current_date) for first, last in spans if last >= current_date),
+               default=None)
+
+
+def order_event_urls(urls, current_date, page_sessions=None, broken=frozenset()):
+    """Return `urls` with, for each site, the page of the next coming date first.
+
+    A visitor gets one link per site, the first of that site's links here, and the
+    very first one as the main link. `event_urls.sort_order` alone does not pick it:
+    ties are common (116 live events held more than one `sort_order = 0` row on
+    2026-08-17) and the primary goes stale on its own, since the page of the next
+    occurrence is the page of a finished one a week later. On 2026-12-27, two weeks
+    after the last crawl, 1,700 of 22,898 live events led with the page of a
+    finished session ("This class has already passed") while a page of a coming one
+    was stored behind it.
+
+    `page_sessions` is this event's `link_sessions.load_link_sessions` entry. A
+    site's first link moves only when it is demonstrably over, or when the crawl
+    itself gave it a later date than another page; the page of the earliest coming
+    date then takes its place, pages of the site's newest crawl before ones it no
+    longer lists. Everything else keeps the incoming order.
+
+    Links that lead a visitor nowhere (`link_checks`; `broken` holds the pages found
+    not to open) are left out first, unless the event has nothing else. Where a site's
+    page was found not to open, its pages of finished dates go too: sites that remove
+    or close the page of a past session do so for all of them.
+
+    Only pages of the same host trade places. That is the over-merge guard: e139847
+    held an expired `nypl.org` Chair Yoga link beside an upcoming *NYC Parks* one,
+    a different program at a different organization.
+    """
+    page_sessions = page_sessions or {}
+
+    def is_over(url):
+        spans, _exact = _link_dates(url, page_sessions.get(page_key(url)))
+        return bool(spans) and _next_link_day(spans, current_date) is None
+
+    urls = list(urls)
+    usable, failed = visitor_links(urls, broken)
+    if failed:
+        closed = set(map(_url_host, failed))
+        usable = [u for u in usable if _url_host(u) not in closed or not is_over(u)]
+    urls = usable or urls
+    for host in dict.fromkeys(map(_url_host, urls)):
+        places = [i for i, url in enumerate(urls) if _url_host(url) == host]
+        if len(places) < 2:
+            continue
+        found = {i: page_sessions.get(page_key(urls[i])) for i in places}
+        spans, head_exact = _link_dates(urls[places[0]], found[places[0]])
+        if not spans:
+            continue
+        head_day = _next_link_day(spans, current_date)
+        coming = []
+        for i in places[1:]:
+            spans, exact = _link_dates(urls[i], found[i])
+            day = _next_link_day(spans, current_date)
+            if day and (head_day is None or (head_exact and exact and day < head_day)):
+                coming.append((not (found[i] and found[i].listed), day, i))
+        if coming:
+            urls.insert(places[0], urls.pop(min(coming)[2]))
+    return urls
+
+
+def _load_link_sessions(cursor, urls_by_id):
+    """`load_link_sessions` for the events where a site gives a choice of pages."""
+    return load_link_sessions(cursor, [
+        event_id for event_id, urls in urls_by_id.items()
+        if len(urls) > len({_url_host(url) for url in urls})])
 
 
 def drop_start_only_twins(occurrences):
@@ -435,6 +495,18 @@ def _resolve_root(website_id, parent_map):
     return current
 
 
+def _load_series_heads(cursor):
+    """{website_id: words the site puts before many titles}, from all its events, past ones too."""
+    cursor.execute("SELECT DISTINCT website_id, name FROM events")
+    return series_heads((website_id, display_name(name)) for website_id, name in cursor.fetchall())
+
+
+def _short_titles(name, website_id, series, location_name, address, *venue_names):
+    """Shorter versions of an event's title at its venue, for map labels and search results."""
+    venue = ' '.join(filter(None, (*venue_names, location_name)))
+    return short_titles(display_name(name), venue, address or '', series.get(website_id, frozenset()))
+
+
 def _load_single_venues(cursor, parent_map):
     """{organizer root: location_id} for organizers whose sites link exactly one venue."""
     cursor.execute("SELECT website_id, location_id FROM website_locations")
@@ -535,6 +607,7 @@ def export_events(cursor):
     # root). All organizer attribution below works on resolved roots.
     parent_map = _load_parent_map(cursor)
     single_venues = _load_single_venues(cursor, parent_map)
+    series = _load_series_heads(cursor)
 
     # Get all events with their occurrences (exclude archived and suppressed events)
     # Events must have a location with coordinates to be exported.
@@ -542,7 +615,7 @@ def export_events(cursor):
     # Aggregator trust gate: enabled aggregators (RA, Eventbrite, Partiful, …) are
     # trusted discovery feeds — keep their events.
     cursor.execute(f"""
-        SELECT e.id, e.name, e.short_name, e.description, e.emoji,
+        SELECT e.id, e.name, l.short_name, e.description, e.emoji,
                e.location_name, e.sublocation,
                l.name as matched_location_name,
                l.lat, l.lng, e.section, e.website_id, e.location_id,
@@ -603,6 +676,8 @@ def export_events(cursor):
             urls_by_id.setdefault(eid, []).append(url)
 
     endpoint_precision = load_endpoint_precision(cursor, current_date, future_limit_date)
+    link_sessions = _load_link_sessions(cursor, urls_by_id)
+    broken_links = load_broken_links(cursor)
 
     all_events = []
     descriptions_by_id = {}  # event_id -> description; shipped as desc companions
@@ -633,9 +708,10 @@ def export_events(cursor):
             continue
 
         # Get URLs (prefetched above, ordered by sort_order then id) — events
-        # without any URL are not shown on fomo.nyc. `order_event_urls` moves an
-        # expired dated permalink off the front.
-        urls = order_event_urls(urls_by_id.get(event_id, []), current_date)
+        # without any URL are not shown on fomo.nyc. `order_event_urls` puts the
+        # page of the next coming date first.
+        urls = order_event_urls(urls_by_id.get(event_id, []), current_date,
+                                link_sessions.get(event_id), broken_links)
         if not urls:
             continue
 
@@ -676,8 +752,9 @@ def export_events(cursor):
         # hierarchy the frontend already loads, so neither is emitted inline.
         if row[3]:
             descriptions_by_id[event_id] = row[3]
-        if row[2]:  # short_name
-            event['short_name'] = display_name(row[2])
+        shorter = _short_titles(row[1], row[11], series, row[5], row[13], row[7], row[2])
+        if shorter:
+            event['short_titles'] = shorter
 
         sublocation = row[6]
         if sublocation and not sublocation_redundant_with_address(sublocation, row[13]):
@@ -955,7 +1032,8 @@ def export_tag_hierarchy(cursor):
                       if t.get('scope') == 'venue' and t['display_name'] not in curated_keys})
     output = {'tags': topics, 'icon_ids': tag_icons,
               'tag_ids': published_tag_ids(identity_rows),
-              'formats': EVENT_TYPES_BY_CATEGORY, 'format_labels': TYPE_LABELS,
+              'format_groups': EVENT_TYPES_BY_CATEGORY, 'format_labels': TYPE_LABELS,
+              'formats': FORMER_CATEGORIES,  # for apps from before 2026-12-29 and old links
               'format_only_tags': sorted(format_only),
               'tag_redirects': redirects}
 
@@ -1059,6 +1137,8 @@ PUBLIC_EXPORT_RETENTION = 8
 PUBLIC_EXPORT_INTERVAL_DAYS = 7
 # The past dataset covers occurrences that ended within this many days.
 PUBLIC_EXPORT_PAST_DAYS = 28
+# A longer name comes with a short_name of at most this many characters, when it has one.
+PUBLIC_SHORT_NAME_LENGTH = 40
 
 _DATED_EXPORT_RE = re.compile(r'^events-upcoming-(\d{4}-\d{2}-\d{2})\.ndjson$')
 
@@ -1192,9 +1272,10 @@ def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DI
     current_date, future_limit_date = get_active_date_window()
     past_earliest = current_date - timedelta(days=PUBLIC_EXPORT_PAST_DAYS)
     parent_map = _load_parent_map(cursor)
+    series = _load_series_heads(cursor)
 
     cursor.execute(f"""
-        SELECT e.id, e.name, e.short_name, e.description, e.emoji,
+        SELECT e.id, e.name, l.short_name, e.description, e.emoji,
                e.event_type, e.location_name, e.sublocation, e.website_id,
                l.id, l.name, l.address, l.lat, l.lng, e.archived
         FROM events e
@@ -1246,13 +1327,15 @@ def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DI
     # attribution — same resolution as the frontend export.
     source_sites_by_event = _load_source_sites(cursor)
     endpoint_precision = load_endpoint_precision(cursor, current_date, future_limit_date)
+    link_sessions = _load_link_sessions(cursor, urls_by_id)
+    broken_links = load_broken_links(cursor)
 
     upcoming_records = []
     past_records = []
     referenced_roots = set()
     organizer_ids_by_event = {}
     for row in event_rows:
-        (event_id, name, short_name, description, emoji, event_type,
+        (event_id, name, loc_short_name, description, emoji, event_type,
          location_name, sublocation, website_id,
          loc_id, loc_name, loc_address, lat, lng, archived) = row
 
@@ -1270,7 +1353,8 @@ def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DI
         if not upcoming_occ and not past_occ:
             continue
 
-        urls = order_event_urls(urls_by_id.get(event_id, []), current_date)
+        urls = order_event_urls(urls_by_id.get(event_id, []), current_date,
+                                link_sessions.get(event_id), broken_links)
         if not urls:
             continue  # events without any URL are not shown on the site
 
@@ -1292,8 +1376,11 @@ def export_public_datasets(cursor, export_date=None, export_dir=PUBLIC_EXPORT_DI
             'urls': urls,
             'tags': tags_by_id.get(event_id, []),
         }
-        if short_name and short_name != name:
-            base['short_name'] = short_name
+        if len(name) > PUBLIC_SHORT_NAME_LENGTH:
+            shorter = _short_titles(name, website_id, series, location_name, loc_address, loc_name, loc_short_name)
+            short_name = next((title for title in shorter if len(title) <= PUBLIC_SHORT_NAME_LENGTH), None)
+            if short_name:
+                base['short_name'] = short_name
         if event_type:
             base['event_type'] = event_type
         if emoji:

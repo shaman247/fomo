@@ -1,9 +1,9 @@
 """BL25 (2026-11-17): an address-only venue string resolved to a generic campus.
 
-NYU Events (w590) printed the venue "105 East 17th Street". Two things sent it
+NYU Events printed the venue "105 East 17th Street". Two things sent it
 to the generic NYU row (70 Washington Sq S) instead of NYU Wagner, whose own
 address is "105 E 17th St":
-* w590-scoped aliases "105 East 17th Street" / "105 East 17th St" on the NYU
+* Site-scoped aliases "105 East 17th Street" / "105 East 17th St" on the NYU
   row won Step 1 before the address tier was consulted;
 * the address key is owned by three rows (Wagner plus two of its event rooms),
   so the strict address tier declined as AMBIGUOUS.
@@ -86,8 +86,8 @@ class AddressAliasYieldsToAddressOwner(unittest.TestCase):
 
 
     def test_alias_stays_when_the_address_tier_cannot_pick_one_owner(self):
-        # Brooklyn CB3 (w412) meets at 1368 Fulton St, which three rows own and
-        # none of which w412 links: the curated alias is better than unmapped.
+        # Brooklyn CB3 meets at 1368 Fulton St, which three rows own and
+        # none of which the site links: the curated alias is better than unmapped.
         cb3, site = 2135, 412
         m = build([
             loc(cb3, 'Brooklyn Community Board 3', '1360 Fulton St, Brooklyn, NY 11216, USA',

@@ -249,7 +249,7 @@ class CoverageDropFormatTest(unittest.TestCase):
 
 class SurfaceAwareBaselineTest(CoverageDropReportTest):
     """A website crawled by two surfaces (site crawl + picnob Instagram ingest)
-    must only be compared against its own surface's previous row. The w4545
+    must only be compared against its own surface's previous row. The mixed-site
     Textile Arts Center shape (2026-09-09): 40-event class calendar, then a
     6-post IG bundle, reported as "40 -> 6 (-85%)" with nothing wrong."""
 

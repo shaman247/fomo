@@ -1,8 +1,8 @@
 """BL126 (d): far-future chunks the beyond-window pruner kept in run1211.
 
 Each shape is trimmed from a run1211 packet: a TicketWeb record's `onsaleDate`
-(Brownstone Jazz cr-152017), a Posh plugin card dated only by a plain-text ISO
-datetime (cr-152056), and MoMA tour cards (cr-152171) whose photo alt text
+(Brownstone Jazz), a Posh plugin card dated only by a plain-text ISO
+datetime, and MoMA tour cards whose photo alt text
 carries a "36 1/2" canvas size and a past photo-credit date.
 """
 from datetime import date
@@ -36,8 +36,8 @@ def moma(day, credit='July 5, 2026', size='27 × 36 1/2&#34;'):
     return ('  * ##  %s \n    * [ Before-Hours Tours  \nwith an Art Historian 9:30–10:30 a.m. '
             'MoMA, Floor 5 Gallery experience ![A MoMA gallery tour. Photo: A. Photographer. '
             'Still Life with Apples. Oil on canvas, %s \\(68.6 × 92.7 cm\\). The Museum of '
-            'Modern Art, New York, %s](https://www.moma.org/d/assets/W1s/tour.jpg?sha=45d5) ]'
-            '(https://www.moma.org/calendar/events/10165)\n' % (day, size, credit))
+            'Modern Art, New York, %s](https://www.museum-four.example/d/assets/W1s/tour.jpg?sha=45d5) ]'
+            '(https://www.museum-four.example/calendar/events/10165)\n' % (day, size, credit))
 
 
 class OnsaleStampTests(unittest.TestCase):

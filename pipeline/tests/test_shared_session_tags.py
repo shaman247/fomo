@@ -2,7 +2,7 @@
 
 `group_event_occurrences` seeds a group from its first row. With sessions whose
 content differs, the series wore the first session's tags (and emoji) under
-another session's description: ce1642182 "20s & 30s Book Club" carried
+another session's description: "20s & 30s Book Club" carried
 Halloween + Horror (October's The Amityville Horror) beside November's text.
 
 Run: ./venv/bin/python pipeline/tests/test_shared_session_tags.py

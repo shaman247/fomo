@@ -58,6 +58,7 @@ class PostponedNoticeTests(unittest.TestCase):
             '[Postponed Due to Rain - Make Up Date Tba] Taste the Rainbow Artist Showcase',
             'POSTPONED: NEW DATE TBD Recycled Papermaking for Teens',
             'Postponed: Belinda Carlisle',
+            'Picnic (rain date 9/27) - POSTPONED',
         ]:
             with self.subTest(name=name):
                 self.assertEqual(which_junk_rule(name), 'postponed_notice')
@@ -75,6 +76,7 @@ class PostponedNoticeTests(unittest.TestCase):
             'Puppy Pals Live! The Action-Packed Comedic Stunt Dog Show Postponed to October 25',
             'The East Village in Music, Art, & Words [POSTPONED UNTIL TUES. OCT. 27]',
             'Hispanic Heritage Month; Latin American Film- Postponed to October 15th',
+            'Postponed until the 25th of July: Jazz',
             'Sunday June 14 | May Be Postponed',
             'Spring Gala (postponed from March 3)',
             'LIVE MUSIC: Mojo & The Mayhem | No cover charge postpone for rsvps',
@@ -82,6 +84,42 @@ class PostponedNoticeTests(unittest.TestCase):
         ]:
             with self.subTest(name=name):
                 self.assertIsNone(which_junk_rule(name))
+
+    def test_a_row_on_the_new_day_its_description_gives_survives(self):
+        for day, description in [
+            ('2026-11-28', 'Due to a storm, the parade has been postponed to Saturday, November 28th.'),  # ce 1841237
+            ('2026-09-16', 'This program has been rescheduled for September 16. In this lecture, ...'),   # ce 1418273
+            ('2026-09-23', 'UPDATE: this event has moved to the rain date of September 23, 2026, due to weather.'),
+            ('2026-10-16', 'If you purchased a ticket, it will be valid for our new date: Friday, October 16th.'),
+            ('2026-11-07', 'POSTPONED: Rain date: Saturday, November 7, 2026 (Originally September 26).'),
+            ('2026-10-03', 'POSTPONED: New date: Saturday, October 3, 2026. Spend the day with your family.'),
+            ('2026-11-12', 'Has been postponed and will now be held on Thursday, November 12th @ 4:30pm.'),
+            ('2026-10-04', 'Moved from Saturday, Sept. 26 to Sunday, Oct. 4.'),
+            ('2026-07-25', 'Postponed until Saturday the 25th of July.'),
+            ('2027-01-09', 'The make-up date is 1/9/27.'),
+        ]:
+            with self.subTest(description=description):
+                self.assertIsNone(which_junk_rule('Fall Walk - Postponed', description, start_date=day))
+                for other in ('2026-10-08', '', None):  # still on the old day, or undated
+                    self.assertEqual(which_junk_rule('Fall Walk - Postponed', description, start_date=other), 'postponed_notice')
+        self.assertEqual(which_junk_rule('Fall Walk - Postponed', 'New date: October 3, 2026.', start_date='2027-10-03'),
+                         'postponed_notice')
+
+    def test_a_description_without_a_new_day_does_not_save_the_notice(self):
+        day = '2026-10-08'
+        for description in [
+            None,
+            'No description available.',
+            'This event has been postponed.',
+            'Originally scheduled for October 8, 7pm. A new date will be announced.',
+            'This workshop is postponed to a new date to be announced and will not take place on October 8.',
+            'The talk on October 8 has been postponed until 2027.',
+            'Postponed from October 8 to Thursday, October 15.',
+            'The walk was postponed on October 8 because of rain.',
+            'New date: October 80.',
+        ]:
+            with self.subTest(description=description):
+                self.assertEqual(which_junk_rule('POSTPONED: Fall Walk', description, start_date=day), 'postponed_notice')
 
 
 class PrerecordedVideoTests(unittest.TestCase):
@@ -287,6 +325,14 @@ class ProcessEventsWiringTests(unittest.TestCase):
         self.assertIn('library_room_reservation', details)
         self.assertIn('prerecorded_video', details)
         self.assertIn('postponed_notice', details)
+
+    def test_a_postponed_event_keeps_only_its_new_day(self):
+        days = [dict(start_date=day, start_time='8:30am', end_date=None, end_time='') for day in ('2026-12-17', '2026-12-19')]
+        count, details = self.run_process([
+            dict(name='Holiday Parade - Postponed', location='Example Library', url='https://www.example-library.org/parade',
+                 description='Due to a storm, the parade has been postponed to Saturday, December 19th.', occurrences=days),
+        ], '')
+        self.assertEqual((count, details), (1, ['postponed_notice']))
 
 
 if __name__ == '__main__':

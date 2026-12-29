@@ -1,13 +1,13 @@
 """Step 6 (source-site fallback) must not let a BRANCH name stand for the brand.
 
-BL12 delivery follow-up (2026-10-23): Commonpoint w3027 rows with an empty
+BL12 delivery follow-up (2026-10-23): Commonpoint rows with an empty
 location reached Step 6, where the global alias "Commonpoint Bronx" on l2897
 normalizes to the bare brand "commonpoint" and squashes equal to the site name
 "Commonpoint". Every venue-less Commonpoint row (Queens camps, a casino trip)
 landed on the Bronx center. The key's area qualifier now travels with it, and
 the collapsed bare key is declined by the brand-family guard, so the row falls
 to Step 7/7b (organizer home venue on name evidence, else unmapped). Virtual
-strings keep resolving through the reviewed w3027 → l6046 aliases.
+strings keep resolving through the reviewed site → venue aliases.
 
 Run: ./venv/bin/python pipeline/tests/test_source_site_bare_brand.py
 """
@@ -81,10 +81,10 @@ class TestCommonpointBareBrand(unittest.TestCase):
 
 
 class TestCommonpointReviewedHomeVenue(unittest.TestCase):
-    """User ruling 2026-10-23 (BL12): a w3027 row with an EMPTY or placeholder
+    """User ruling 2026-10-23 (BL12): a row with an EMPTY or placeholder
     location, or naming only the organizer, maps to the reviewed home l6046.
-    Data only, no code: `website_locations.is_primary` on the w3027 → l6046
-    link (Step 7b arm 4, 6 links ≤ HOME_VENUE_MAX_LINKED) and a w3027-scoped
+    Data only, no code: `website_locations.is_primary` on the site → venue
+    link (Step 7b arm 4, 6 links ≤ HOME_VENUE_MAX_LINKED) and a site-scoped
     `portable=0` alias "Commonpoint" on l6046 (Step 1, ahead of the fuzzy tier
     that sent the bare brand to the Bronx alias)."""
 
@@ -130,7 +130,7 @@ class TestCommonpointReviewedHomeVenue(unittest.TestCase):
 class TestSourceSiteStillMatchesItsOwnVenue(unittest.TestCase):
 
     def test_site_naming_the_same_area(self):
-        # w3479 "Kadampa Meditation Center NYC": the site and its venue carry
+        # "Kadampa Meditation Center NYC": the site and its venue carry
         # the same qualifier, so the branch family does not stop Step 6.
         m = _map([
             (4727, 'Kadampa Meditation Center NYC', None, [], {}),
@@ -149,7 +149,7 @@ class TestSourceSiteStillMatchesItsOwnVenue(unittest.TestCase):
         self.assertEqual((res or {}).get('id'), 10)
 
     def test_shared_short_name_does_not_outrank_the_one_link(self):
-        # w685: both St. Joseph's campuses carry the short_name; the site's
+        # Both St. Joseph's campuses carry the short_name; the site's
         # one linked campus (Step 7) must win, not the last-written claimant.
         m = _map([
             (2180, "St. Joseph's University (Brooklyn)", "St. Joseph's University", [], {}),

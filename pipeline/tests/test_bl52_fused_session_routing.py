@@ -6,7 +6,7 @@ each with its own eventId page; the extraction gave all six the bare title, the
 processor grouped them (right for a per-date series), and the fused source
 landed on the generic e282191, which took the Oct 14/21/28 dates and pages of
 the themed flows e275028/275033/275035 — even though each pair was dismissed.
-Syosset w5494 (two book discussions) and QPL w172 (topic sessions) fused the
+Syosset (two book discussions) and QPL (topic sessions) fused the
 same way. The merge tests drive `merge_crawl_events` over a fake cursor, as in
 test_dismissed_pair_home_20261005.
 """
@@ -23,8 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import merger
 import processor
 
-SS = 'https://www.shapeshifterplus.org/eventDetails.html?eventId='
-SS_LISTING = 'https://www.shapeshifterplus.org/index.html'
+SS = 'https://www.music-lab.example/eventDetails.html?eventId='
+SS_LISTING = 'https://www.music-lab.example/index.html'
 SS_WEB, SS_LOC = 88, 740
 CE_ID = 1574826
 TODAY = date.today()

@@ -43,7 +43,7 @@ class TestDiscountOfferListings(unittest.TestCase):
 
     def test_other_offer_rows(self):
         for name, desc in (
-            # e15569 w1166
+            # e15569
             ('2 for 1 Tickets | NYC Must See Week',
              'Take advantage of a special 2-for-1 adult ticket offer for the '
              'SUBMERGE: Beyond the Render exhibition during NYC Must See Week. '
@@ -65,7 +65,7 @@ class TestDiscountOfferListings(unittest.TestCase):
     def test_real_events_with_offer_prefix_survive(self):
         """The prefix alone is refuted: these are real, programmed events."""
         for name, desc in (
-            # Murray's Cheese w221: a real tasting with a price promo in the title.
+            # Murray's Cheese: a real tasting with a price promo in the title.
             ('$20 OFF Spanish Cheese & Wine Tasting',
              "Take a journey across Spain as you sample an array of Spanish "
              "wines expertly selected to pair with Murray's favorite Spanish "

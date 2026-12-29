@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """BL105: a website-scoped alias that equals the SUBLOCATION routes the listing.
 
-Park Avenue Synagogue (w6202) writes location_name "Park Avenue Synagogue"
+Park Avenue Synagogue writes location_name "Park Avenue Synagogue"
 with sublocation "89th Street" for programs in its Eli M. Black Lifelong
-Learning Center (13050, 11 E 89th St). w6202 curates the alias "89th Street" ->
+Learning Center (13050, 11 E 89th St). The site curates the alias "89th Street" ->
 13050, but no search key was the bare sublocation, so every such listing landed
 on the sanctuary row 12595 (events 332982 / 332990 needed venue overrides).
 

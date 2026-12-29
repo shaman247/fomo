@@ -1,6 +1,6 @@
 """BL117: a 404 on a `{{next_month}}` template row means "not published yet".
 
-Puzzled Pint (w2604) is crawled as `/events/{{month}}-{{year}}/` plus
+Puzzled Pint is crawled as `/events/{{month}}-{{year}}/` plus
 `/events/{{next_month}}-{{next_month_year}}/`. On 2026-12-01 the January page
 did not exist yet, the row 404'd and the whole crawl was stored failed although
 December fetched fine. Only a clear not-found on a look-ahead row is excused.

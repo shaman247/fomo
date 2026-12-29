@@ -1,13 +1,13 @@
 """Graded skill sessions stay apart (run 2026-11-08, `merger._skill_tiers_differ`).
 
-A court calendar (w5278) lists concurrent sessions per skill tier, rating floor,
+A court calendar lists concurrent sessions per skill tier, rating floor,
 format and slot. `are_names_similar` and `same_capture_names_related` read them
 as one event: "3.25+" normalizes to "3 25" and both halves drop as short tokens,
 a SUBSET of level words passed `_level_variant_mismatch`, and only "Level N" was
 a numbered level. Eight series fused; the 11-08 repair split them. Price tiers
 of one session ("$5 / $15 / $20 …") carry none of the marks and still fold.
 
-The pairs are the 11-08 w5278 capture's own titles (replayed in
+The pairs are the 11-08 capture's own titles (replayed in
 `.scratch/run-20261108/fix-routing/velto_replay.py`).
 """
 import sys

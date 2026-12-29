@@ -1,8 +1,8 @@
 """The unmapped/MISMATCHED queue judges a pin by its NEWEST source (fix1204).
 
-342566 "Day with(Out) Art 2026" (Allied Productions, w2057) was re-pinned by
+342566 "Day with(Out) Art 2026" (Allied Productions) was re-pinned by
 hand to #8380 Allied Storefront (368 E 8th St). Its stored `location_name` still
-said "Le Petit Versailles", its only source (ce 1847193) said "Allied
+said "Le Petit Versailles", its only source said "Allied
 Productions" / "368 East 8th St. Storefront West", and the run1203 pass, reading
 the stored label, re-routed it back to #4890 Le Petit Versailles.
 """

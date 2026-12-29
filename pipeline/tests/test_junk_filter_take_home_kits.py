@@ -3,7 +3,7 @@
 Libraries publish "Grab & Go" / "Take-Home" kit rows (patrons pick up a craft
 kit and do it at home) and "<program> Ends!" submit-your-logs reminders as
 calendar events. Nobody attends either. Three kit rows (219397, 219412,
-219497) and one deadline row (219452) reached `events` from w3530 (BCCLS) on
+219497) and one deadline row (219452) reached `events` from BCCLS on
 2026-08-14 and were only caught downstream by the event-type classifier.
 
 Verified over all 188,480 events: the kit rule fires 105 times, every one a
@@ -299,7 +299,7 @@ class TestProgramDeadlineNotices(unittest.TestCase):
         READING ENDS!" as an accepted miss, on the grounds that an echoed body
         carries no deadline signal. The room-booking work re-measured the name
         gate over all 188,480 events and found only 2 rows where it matches and
-        the body adds nothing — e214118 and e211149, both w3530, both junk — so
+        the body adds nothing — e214118 and e211149, both BCCLS, both junk — so
         `_description_adds_nothing` was added as a second corroboration path
         alongside the deadline-language gate.
         """
@@ -312,7 +312,7 @@ class TestProgramDeadlineNotices(unittest.TestCase):
 class TestRoomSuffixStaysUnfiltered(unittest.TestCase):
     """Room-booking rows named after the room were considered and REJECTED.
 
-    e219431 "Historical Society Room II" (a w3530 room booking) motivated a
+    e219431 "Historical Society Room II" (a BCCLS room booking) motivated a
     "name ends in Room <n>" pattern. Audited over all 188,480 events: 248 name
     matches, overwhelmingly REAL events — "... in the Listening Room"
     performances, "Rosa Perreo at The Onyx Room" (blank description, would
@@ -348,7 +348,7 @@ class TestRoomSuffixStaysUnfiltered(unittest.TestCase):
 class TestUnqualifiedIdiomNeedsNoCorroboration(unittest.TestCase):
     """2026-11-27: grab-&-go / take-&-make names fire on any real body.
 
-    NENPL (w6015) LibraryCalendar cards carry only an eligibility line as the
+    NENPL LibraryCalendar cards carry only an eligibility line as the
     body, and two Queens rows only restate the craft; none says kit or pickup.
     """
 

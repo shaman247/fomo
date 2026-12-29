@@ -6,7 +6,7 @@ this guard the first qualifying candidate won, so a suppressed twin could
 capture fresh crawl_events — and because an exact name beat a partial one, it
 did so *deterministically* when the hidden row's name was the exact string
 ("Ballet Storytime" vs the visible "Ballet Storytime with West Jersey Youth
-Ballet", Hunterdon w5240). The visible canonical then lost all its sources and
+Ballet", Hunterdon). The visible canonical then lost all its sources and
 was archived, and the series rendered nowhere.
 
 `find_best_match` / `_safe_website_match` are closures inside
@@ -152,7 +152,7 @@ class TestFindBestMatchPrefersVisible(unittest.TestCase):
                 self.assertEqual(harness.find_best_match(candidates), 200)
 
     def test_unsuppressed_partial_beats_suppressed_exact(self):
-        """The Hunterdon w5240 shape: exact-beats-partial must not reach a
+        """The Hunterdon shape: exact-beats-partial must not reach a
         hidden row. The visible longer title is the canonical series."""
         hidden = _candidate(301, 'Ballet Storytime', suppressed=True)
         visible = _candidate(300, 'Ballet Storytime with West Jersey Youth Ballet',

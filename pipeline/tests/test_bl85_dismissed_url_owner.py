@@ -1,6 +1,6 @@
 """A dismissed pair binds the listing whose permalink one member holds (BL25/BL85).
 
-Pratt w536 lists the 11/17 online GCPE session twice: as "Grad Center for
+Pratt lists the 11/17 online GCPE session twice: as "Grad Center for
 Planning and the Environment Virtual Information Session" and as "GCPE Graduate
 Admissions Information Session" (`…-session/`, Online). The user un-merged the
 virtual 278442 from the in-person 277086 on 2026-10-18 (dismissed pair 51277)
@@ -40,7 +40,7 @@ HIDDEN, IN_PERSON, VIRTUAL = 278408, 277086, 278442
 HIDDEN_NAME = 'GCPE Graduate Admissions Information Session'
 IN_PERSON_NAME = 'Grad Center for Planning and the Environment Information Session'
 VIRTUAL_NAME = 'Grad Center for Planning and the Environment Virtual Information Session'
-BASE = 'https://www.pratt.edu/events/'
+BASE = 'https://www.college-four.example/events/'
 ONLINE_URL = BASE + 'gcpe-graduate-admissions-information-session/'
 IN_PERSON_URL = BASE + 'gcpe-graduate-admissions-information-session-2/'
 VIRTUAL_URL = BASE + 'grad-center-for-planning-and-the-environment-virtual-information-session-2/'

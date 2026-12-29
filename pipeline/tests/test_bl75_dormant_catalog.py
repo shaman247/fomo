@@ -1,18 +1,16 @@
 """BL75: a dormant catalog row must not take a section's own listing by bare name.
 
-Clay Space w5293 publishes each course twice: the studio's semester catalog
-(clayspacebk.com, undated after its semester span lapsed: 240669-240674) and
-one Sawyer activity-set page per weekly section (274511-274526, each holding
-its own `/schedules/activity-set/<id>` URL). A human ruled every catalog row
-and its section rows distinct (dedupe_dismissed_pairs 54440-54455).
+A studio can publish each course twice: its semester catalog, undated once the
+semester span lapses, and one booking page per weekly section, each holding its
+own URL. A human ruled every catalog row and its section rows distinct
+(dedupe_dismissed_pairs).
 
-Twice (10-25, 11-02) an extraction titled a section with the bare course name
+An extraction can title a section with the bare course name
 ("Handbuilding Tableware" instead of "Handbuilding Tableware (Tuesdays
 6:30pm-9:30pm)"). The dismissed-pair veto then read the catalog row's two
-September sources ("Handbuilding Tableware" at the studio) as the listing's
+older sources ("Handbuilding Tableware" at the studio) as the listing's
 home, skipped the section row that holds the listing's own page, and the
-dormant handoff un-archived the catalog row with the section's dates and URL
-(11-02: 240669, 240671, 240673; fixed by hand both times).
+dormant handoff un-archived the catalog row with the section's dates and URL.
 
 `_dismissed_home_veto` now keeps a candidate that holds the dated listing's
 event-specific page when every home it would hand the listing to is dormant
@@ -32,15 +30,15 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import merger
 
-CLAY = 5293
-STUDIO = 10495
-CATALOG, SECTION, OTHER_SECTION = 240673, 274518, 274517
-SAWYER = 'https://www.hisawyer.com/clay-space-llc/schedules/activity-set/'
-SECTION_URL = SAWYER + '1974654'
-OTHER_URL = SAWYER + '1974643'
+SITE = 7
+STUDIO = 70
+CATALOG, SECTION, OTHER_SECTION = 101, 201, 202
+BOOKING = 'https://booking.example/studio/schedules/activity-set/'
+SECTION_URL = BOOKING + '1006'
+OTHER_URL = BOOKING + '1004'
 SECTION_KEY = merger.normalize_url_for_identity(SECTION_URL)
-CATALOG_PAGE = 'https://www.clayspacebk.com/semester-classes'
-REGISTER_PAGE = 'https://www.clayspacebk.com/adult-class-register'
+CATALOG_PAGE = 'https://www.studio.example/semester-classes'
+REGISTER_PAGE = 'https://www.studio.example/adult-class-register'
 COURSE = 'Handbuilding Tableware'
 SECTION_NAME = 'Handbuilding Tableware (Tuesdays 6:30pm-9:30pm)'
 NORM = merger.normalize_name_for_dedup(COURSE)
@@ -86,7 +84,7 @@ class PermalinkHolderTests(unittest.TestCase):
         self.assertFalse(keeps(url_key=''))
 
     def test_one_live_home_among_dormant_ones_keeps_the_veto(self):
-        self.assertFalse(keeps(homes=(CATALOG, 240669), dormant=(CATALOG,)))
+        self.assertFalse(keeps(homes=(CATALOG, 102), dormant=(CATALOG,)))
 
 
 class DismissedHomeVetoTests(unittest.TestCase):
@@ -102,48 +100,48 @@ class DismissedHomeVetoTests(unittest.TestCase):
 
 def run_merge(*, ce_name=COURSE, ce_url=SECTION_URL, catalog_dormant=True,
               section_urls=((SECTION, SECTION_URL),), raw_data=None):
-    """One Clay Space capture listing a Tuesday section under its bare course name."""
+    """One studio capture listing a Tuesday section under its bare course name."""
     today = date.today()
     tuesdays = [today + timedelta(days=7 * k + ((1 - today.weekday()) % 7 or 7))
                 for k in range(3)]
-    ce = 1704998
+    ce = 901
     cursor = MagicMock(lastrowid=900001)
     events = {SECTION: SECTION_NAME, CATALOG: COURSE}
 
     def execute(query, params=None):
         rows, one = [], None
         if 'SELECT ce.id, ce.name' in query:
-            rows = [(ce, ce_name, COURSE, 'A 12-week class.', '🏺', 'Clay Space Ceramic Center',
-                     None, STUDIO, ce_url, CLAY, 40.68, -73.98, 138342)]
+            rows = [(ce, ce_name, COURSE, 'A 12-week class.', '🏺', 'The Studio',
+                     None, STUDIO, ce_url, SITE, 40.68, -73.98, 33)]
         elif 'SELECT DISTINCT e.id, e.name, e.location_id' in query:
             rows = [(SECTION, SECTION_NAME, STUDIO, 40.68, -73.98,
-                     'Clay Space Ceramic Center', CLAY, 0)]
+                     'The Studio', SITE, 0)]
             if not catalog_dormant:
                 rows.append((CATALOG, COURSE, STUDIO, 40.68, -73.98,
-                             'Clay Space Ceramic Center', CLAY, 0))
+                             'The Studio', SITE, 0))
         elif 'SELECT event_id, start_date, start_time, end_date' in query:
             rows = [(SECTION, d, '6:30pm', None) for d in tuesdays]
             if not catalog_dormant:
                 rows += [(CATALOG, d, '6:30pm', None) for d in tuesdays]
         elif 'SELECT eu.event_id, eu.url, e.name' in query:
-            rows = [(eid, url, events[eid], CLAY, STUDIO, 0) for eid, url in section_urls]
+            rows = [(eid, url, events[eid], SITE, STUDIO, 0) for eid, url in section_urls]
         elif 'SELECT event_id_a, event_id_b FROM dedupe_dismissed_pairs' in query:
             rows = [(CATALOG, SECTION)]
         elif 'SELECT es.event_id, ce.url, ce.name, ce.location_id FROM event_sources' in query:
             rows = [(CATALOG, CATALOG_PAGE, COURSE, STUDIO), (CATALOG, REGISTER_PAGE, COURSE, STUDIO),
                     (SECTION, SECTION_URL, SECTION_NAME, STUDIO)]
         elif 'SELECT crawl_result_id, id, name FROM crawl_events' in query:
-            rows = [(138342, ce, ce_name)]
+            rows = [(33, ce, ce_name)]
         elif 'SELECT ce.crawl_result_id, ce.id, ce.name, ce.url, es.event_id' in query:
-            rows = [(138342, ce, ce_name, ce_url, None)]
+            rows = [(33, ce, ce_name, ce_url, None)]
         elif 'SELECT website_id, location_id FROM website_locations' in query:
-            rows = [(CLAY, STUDIO)]
+            rows = [(SITE, STUDIO)]
         elif 'SELECT website_id, url FROM website_urls' in query:
-            rows = [(CLAY, CATALOG_PAGE), (CLAY, REGISTER_PAGE)]
+            rows = [(SITE, CATALOG_PAGE), (SITE, REGISTER_PAGE)]
         elif 'SELECT id, name FROM websites' in query:
-            rows = [(CLAY, 'Clay Space')]
+            rows = [(SITE, 'Studio')]
         elif 'SELECT id, name, emoji, lat, lng FROM locations' in query:
-            rows = [(STUDIO, 'Clay Space Ceramic Center', '🏺', 40.68, -73.98)]
+            rows = [(STUDIO, 'The Studio', '🏺', 40.68, -73.98)]
         elif 'FROM crawl_event_occurrences' in query:
             rows = [(ce, d, '6:30pm', None, '9:30pm', 0) for d in tuesdays]
         elif 'raw_data' in query and 'crawl_events' in query:
@@ -157,7 +155,7 @@ def run_merge(*, ce_name=COURSE, ce_url=SECTION_URL, catalog_dormant=True,
         elif 'SELECT location_id FROM events WHERE id' in query:
             one = (STUDIO,)
         elif 'SELECT location_name, location_id FROM events WHERE id' in query:
-            one = ('Clay Space Ceramic Center', STUDIO)
+            one = ('The Studio', STUDIO)
         elif 'SELECT name FROM events WHERE id' in query:
             one = (events.get(params[0], ''),)
         elif 'SELECT description, emoji, name, short_name, event_type' in query:
@@ -183,7 +181,7 @@ def run_merge(*, ce_name=COURSE, ce_url=SECTION_URL, catalog_dormant=True,
         for helper in ('_merge_occurrences_into_event', '_merge_grouped_event_urls',
                        'refresh_source_metadata', 'refresh_source_session_details'):
             stack.enter_context(patch.object(merger, helper))
-        merger.merge_crawl_events(cursor, MagicMock(), website_ids=[CLAY])
+        merger.merge_crawl_events(cursor, MagicMock(), website_ids=[SITE])
     calls = cursor.execute.call_args_list
     return dict(
         links=[c.args[1] for c in calls if 'INSERT IGNORE INTO event_sources' in c.args[0]],
@@ -193,57 +191,57 @@ def run_merge(*, ce_name=COURSE, ce_url=SECTION_URL, catalog_dormant=True,
         log=out.getvalue())
 
 
-class ClaySpaceMergeTests(unittest.TestCase):
+class DormantCatalogMergeTests(unittest.TestCase):
 
     def test_bare_named_section_listing_stays_on_its_section_row(self):
         result = run_merge()
-        self.assertEqual(result['links'], [(SECTION, 1704998)], result['log'])
+        self.assertEqual(result['links'], [(SECTION, 901)], result['log'])
         self.assertFalse(result['created'])
-        self.assertNotIn(f'Dismissed-pair handoff: source 1704998 ({COURSE}) -> {CATALOG}',
+        self.assertNotIn(f'Dismissed-pair handoff: source 901 ({COURSE}) -> {CATALOG}',
                          result['log'])
-        self.assertIn(f'BL75 permalink holder: source 1704998 ({COURSE}) stays on {SECTION}',
+        self.assertIn(f'BL75 permalink holder: source 901 ({COURSE}) stays on {SECTION}',
                       result['log'])
 
     def test_listing_without_the_sections_page_still_goes_to_the_catalog_row(self):
         # The catalog's own page (a listing URL): the name identity rules as before.
         result = run_merge(ce_url=CATALOG_PAGE)
         self.assertNotIn('BL75 permalink holder', result['log'])
-        self.assertNotIn((SECTION, 1704998), result['links'])
+        self.assertNotIn((SECTION, 901), result['links'])
 
     def test_live_catalog_row_is_out_of_scope(self):
         # A catalog row in the dedup window with these dates is an exact-name
         # match the name tiers make before any veto; BL75 does not change it.
         result = run_merge(catalog_dormant=False)
         self.assertNotIn('BL75 permalink holder', result['log'])
-        self.assertEqual(result['links'], [(CATALOG, 1704998)])
+        self.assertEqual(result['links'], [(CATALOG, 901)])
 
     def test_section_row_without_its_page_is_vetoed_as_before(self):
         # The section row holds no event URL: the dormant catalog row takes it.
         result = run_merge(section_urls=())
         self.assertNotIn('BL75 permalink holder', result['log'])
-        self.assertIn(f'Dismissed-pair handoff: source 1704998 ({COURSE}) -> {CATALOG}',
+        self.assertIn(f'Dismissed-pair handoff: source 901 ({COURSE}) -> {CATALOG}',
                       result['log'])
 
 
-# ── Fused-sections harness (cr 138342 / ce 1704995) ──
-FUSED_CATALOG = 240669
-SAW = SAWYER
+# ── Fused-sections harness ──
+FUSED_CATALOG = 102
+BOOK = BOOKING
 _today = date.today()
 def wk(wd):  # next 4 dates on weekday wd
     first = _today + timedelta(days=(wd - _today.weekday()) % 7 or 7)
     return [first + timedelta(days=7 * k) for k in range(4)]
 SECTIONS = {  # id: (name, page, weekday, time)
-    274511: ('Center & Throw (Sundays 10am-1pm)', '1974642', 6, '10am'),
-    274515: ('Center & Throw (Mondays 6:30pm-9:30pm)', '1974641', 0, '6:30pm'),
-    274517: ('Center & Throw (Tuesdays 6:30pm-9:30pm)', '1974643', 1, '6:30pm'),
-    274522: ('Center & Throw (Thursdays 6:30pm-9:30pm)', '1974640', 3, '6:30pm'),
-    274525: ('Center & Throw (Saturdays 10am-1pm)', '1974655', 5, '10am'),
-    274526: ('Center & Throw (Saturdays 2pm-5pm)', '1974651', 5, '2pm'),
+    203: ('Center & Throw (Sundays 10am-1pm)', '1003', 6, '10am'),
+    204: ('Center & Throw (Mondays 6:30pm-9:30pm)', '1002', 0, '6:30pm'),
+    202: ('Center & Throw (Tuesdays 6:30pm-9:30pm)', '1004', 1, '6:30pm'),
+    205: ('Center & Throw (Thursdays 6:30pm-9:30pm)', '1001', 3, '6:30pm'),
+    206: ('Center & Throw (Saturdays 10am-1pm)', '1007', 5, '10am'),
+    207: ('Center & Throw (Saturdays 2pm-5pm)', '1005', 5, '2pm'),
 }
-FUSED_CE, CR = 1704995, 138342
-ce_url = SAW + '1974642'
+FUSED_CE, CR = 902, 33
+ce_url = BOOK + '1003'
 occs = [(d, t) for _n, _p, wd, t in SECTIONS.values() for d in wk(wd)]
-raw = {'url_sessions': {SAW + p: [[str(d), t] for d in wk(wd)] for _n, p, wd, t in SECTIONS.values()}}
+raw = {'url_sessions': {BOOK + p: [[str(d), t] for d in wk(wd)] for _n, p, wd, t in SECTIONS.values()}}
 
 def run_fused_merge(guard=True):
     cursor = MagicMock(lastrowid=900001)
@@ -251,39 +249,39 @@ def run_fused_merge(guard=True):
     def execute(q, params=None):
         rows, one = [], None
         if 'SELECT ce.id, ce.name' in q:
-            rows = [(FUSED_CE, 'Center & Throw', 'Center & Throw', 'x', '🏺', 'Clay Space Ceramic Center',
-                     None, STUDIO, ce_url, CLAY, 40.68, -73.98, CR)]
+            rows = [(FUSED_CE, 'Center & Throw', 'Center & Throw', 'x', '🏺', 'The Studio',
+                     None, STUDIO, ce_url, SITE, 40.68, -73.98, CR)]
         elif 'SELECT DISTINCT e.id, e.name, e.location_id' in q:
-            rows = [(eid, v[0], STUDIO, 40.68, -73.98, 'Clay Space Ceramic Center', CLAY, 0)
+            rows = [(eid, v[0], STUDIO, 40.68, -73.98, 'The Studio', SITE, 0)
                     for eid, v in SECTIONS.items()]
         elif 'SELECT event_id, start_date, start_time, end_date' in q:
             rows = [(eid, d, v[3], None) for eid, v in SECTIONS.items() for d in wk(v[2])]
         elif 'SELECT eu.event_id, eu.url, e.name' in q:
-            rows = [(eid, SAW + v[1], v[0], CLAY, STUDIO, 0) for eid, v in SECTIONS.items()]
+            rows = [(eid, BOOK + v[1], v[0], SITE, STUDIO, 0) for eid, v in SECTIONS.items()]
         elif 'FROM event_urls eu JOIN events e' in q:   # DISMISSED_SESSION_OWNERS_SQL
-            rows = [(eid, SAW + v[1]) for eid, v in SECTIONS.items() if eid in params]
+            rows = [(eid, BOOK + v[1]) for eid, v in SECTIONS.items() if eid in params]
         elif 'SELECT DISTINCT event_id, start_date FROM event_occurrences' in q:
             rows = [(eid, d) for eid, v in SECTIONS.items() if eid in params for d in wk(v[2])]
         elif 'FROM dedupe_dismissed_pairs' in q:
             rows = [(FUSED_CATALOG, eid) for eid in SECTIONS]
         elif 'SELECT es.event_id, ce.url, ce.name, ce.location_id FROM event_sources' in q:
-            rows = [(FUSED_CATALOG, 'https://www.clayspacebk.com/semester-classes', 'Center & Throw', STUDIO),
-                    (FUSED_CATALOG, 'https://www.clayspacebk.com/adult-class-register', 'Center & Throw', STUDIO)]
-            rows += [(eid, SAW + v[1], v[0], STUDIO) for eid, v in SECTIONS.items()]
+            rows = [(FUSED_CATALOG, 'https://www.studio.example/semester-classes', 'Center & Throw', STUDIO),
+                    (FUSED_CATALOG, 'https://www.studio.example/adult-class-register', 'Center & Throw', STUDIO)]
+            rows += [(eid, BOOK + v[1], v[0], STUDIO) for eid, v in SECTIONS.items()]
             rows = [r for r in rows if r[0] in params[1:]]
         elif 'SELECT crawl_result_id, id, name FROM crawl_events' in q:
             rows = [(CR, FUSED_CE, 'Center & Throw')]
         elif 'SELECT ce.crawl_result_id, ce.id, ce.name, ce.url, es.event_id' in q:
             rows = [(CR, FUSED_CE, 'Center & Throw', ce_url, None)]
         elif 'SELECT website_id, location_id FROM website_locations' in q:
-            rows = [(CLAY, STUDIO)]
+            rows = [(SITE, STUDIO)]
         elif 'SELECT website_id, url FROM website_urls' in q:
-            rows = [(CLAY, 'https://www.clayspacebk.com/semester-classes'),
-                    (CLAY, 'https://www.clayspacebk.com/adult-class-register')]
+            rows = [(SITE, 'https://www.studio.example/semester-classes'),
+                    (SITE, 'https://www.studio.example/adult-class-register')]
         elif 'SELECT id, name FROM websites' in q:
-            rows = [(CLAY, 'Clay Space')]
+            rows = [(SITE, 'Studio')]
         elif 'SELECT id, name, emoji, lat, lng FROM locations' in q:
-            rows = [(STUDIO, 'Clay Space Ceramic Center', '🏺', 40.68, -73.98)]
+            rows = [(STUDIO, 'The Studio', '🏺', 40.68, -73.98)]
         elif 'FROM crawl_event_occurrences' in q:
             rows = [(FUSED_CE, d, t, None, None, i) for i, (d, t) in enumerate(occs)]
         elif 'SELECT id, raw_data FROM crawl_events' in q:
@@ -295,7 +293,7 @@ def run_fused_merge(guard=True):
         elif 'SELECT location_id FROM events WHERE id' in q:
             one = (STUDIO,)
         elif 'SELECT location_name, location_id FROM events WHERE id' in q:
-            one = ('Clay Space Ceramic Center', STUDIO)
+            one = ('The Studio', STUDIO)
         elif 'SELECT name FROM events WHERE id' in q:
             one = (names.get(params[0], ''),)
         elif 'SELECT description, emoji, name, short_name, event_type' in q:
@@ -324,15 +322,15 @@ def run_fused_merge(guard=True):
             st.enter_context(patch.object(merger, h))
         if not guard:
             st.enter_context(patch.object(merger, 'permalink_holder_keeps_listing', return_value=False))
-        merger.merge_crawl_events(cursor, MagicMock(), website_ids=[CLAY])
+        merger.merge_crawl_events(cursor, MagicMock(), website_ids=[SITE])
     links = [c.args[1] for c in cursor.execute.call_args_list if 'INSERT IGNORE INTO event_sources' in c.args[0]]
     return links, {e: sorted(v) for e, v in merged.items()}, out.getvalue()
 
 
 class FusedSectionsMergeTests(unittest.TestCase):
-    """cr 138342's fused 'Center & Throw': one activity-set URL (the Sunday
+    """A fused 'Center & Throw': one activity-set URL (the Sunday
     section's), six sections' dates, `url_sessions` per page. Before BL75 the
-    veto skipped every section for the dormant catalog row 240669, which kept
+    veto skipped every section for the dormant catalog row, which kept
     the two Saturday sections' dates (same day, 10am and 2pm)."""
 
     def test_each_section_gets_its_own_dates_and_the_catalog_row_none(self):
@@ -354,15 +352,15 @@ class FusedSectionsMergeTests(unittest.TestCase):
 class SlotRoutingTests(unittest.TestCase):
 
     def test_same_day_sections_split_by_start_time(self):
-        a, b = SAWYER + '1974655', SAWYER + '1974651'
+        a, b = BOOKING + '1007', BOOKING + '1005'
         ka, kb = (merger.normalize_url_for_identity(u) for u in (a, b))
         slots = merger.source_url_slots(
             {'url_sessions': {a: [['2026-11-07', '10am']], b: [['2026-11-07', '2pm']]}},
             lambda key: False)
         self.assertEqual(slots, {ka: {('2026-11-07', '10am')}, kb: {('2026-11-07', '2pm')}})
-        routed = merger.route_sessions_by_slot(274511, slots, {ka: {274525}, kb: {274526}})
-        self.assertEqual(routed, {('2026-11-07', '10am'): 274525,
-                                  ('2026-11-07', '2pm'): 274526})
+        routed = merger.route_sessions_by_slot(203, slots, {ka: {206}, kb: {207}})
+        self.assertEqual(routed, {('2026-11-07', '10am'): 206,
+                                  ('2026-11-07', '2pm'): 207})
 
     def test_slot_listed_by_two_pages_or_owned_by_the_target_stays(self):
         ka, kb = 'x.com/a/1', 'x.com/a/2'

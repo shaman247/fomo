@@ -1,28 +1,19 @@
 """BL96: an untitled per-slot group must not absorb the slots that later get titles.
 
-The Stand (w118) lists its "The Stand Presents" slots before their lineups are
-posted. The extractor groups them into one crawl_event (one primary page, every
-per-slot show page in `raw_data.urls` / `url_sessions`), which became event
-308989 holding every slot and every slot page. When a lineup was posted, the
-titled listing ("The Stand Presents: Erica Nicole Clark, …") at its own slot
-page was name-similar to 308989 and shared its slot, so every name tier put it
-on the catch-all, and no veto fired (a lineup subtitle is not a BL88 series
-member). Six lineups were absorbed by 2026-11-12, and dedupe then merged two
-correct per-lineup rows into it (repair: .scratch/run1112/fix-events/catchall/).
+A venue can list its slots before their lineups are posted. The extractor groups
+them into one crawl_event (one primary page, every per-slot page in
+`raw_data.urls` / `url_sessions`), so one event holds every slot. When a lineup is
+posted, its titled listing is name-similar to that event and shares its slot.
 
 `grouped_slot_veto` keeps a lineup listing (`<group title>: <lineup>`) off a
 row whose grouped sources list its page as one slot of several, and keeps two
-lineups of one night at two pages and hours apart (14169 9pm / 14170 10pm were
-fused into 322108). `release_grouped_slot` then takes the titled slot and its
-page off the group row, so the map does not show the slot twice. Wider shapes
-(taglines, branch labels, an untitled group onto a titled row) are left alone:
-see the block comment in merger.py.
+lineups of one night at two pages and hours apart. `release_grouped_slot` then
+takes the titled slot and its page off the group row, so the map does not show
+the slot twice. Wider shapes (taglines, branch labels, an untitled group onto a
+titled row) are left alone: see the block comment in merger.py.
 
-The replay drives `merge_crawl_events` over a fake cursor (the
-`test_bl88_series_members` pattern) seeded from the stored rows: 308989's three
-sources before crawl_result 141295 (2026-11-11) merged, and that capture's six
-titled lineups, its 37-slot TBA group and its single TBA card
-(fixtures/bl96_stand_tba_lineups.json, dates shifted to today).
+The merges drive `merge_crawl_events` over a fake cursor (the
+`test_bl88_series_members` pattern), with dates shifted to today.
 """
 import io
 import json
@@ -36,14 +27,10 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import merger
 
-FIXTURE = json.loads((Path(__file__).parent / 'fixtures' / 'bl96_stand_tba_lineups.json')
-                     .read_text())
 TODAY = date.today()
-SHIFT = TODAY - date.fromisoformat(FIXTURE['anchor_date'])
-WEBSITE = FIXTURE['website_id']
-VENUE = FIXTURE['location_id']
-GROUP_ID = FIXTURE['event']['id']
-STAND = 'https://thestandnyc.com/shows/show/'
+SHIFT = TODAY - date(2026, 11, 11)
+WEBSITE, VENUE = 7, 70
+SHOWS = 'https://club.example/shows/show/'
 
 
 def shifted(day):
@@ -63,7 +50,10 @@ def shift_raw(raw):
 class Replay:
     """Fake-cursor merge of `listings` against `events` at one venue."""
 
-    def __init__(self, listings, events, *, result=FIXTURE['capture']['crawl_result_id']):
+    venue_name = 'The Club'
+    listing_urls = ('https://club.example/shows',)
+
+    def __init__(self, listings, events, *, result=1):
         # listings: [{'id', 'name', 'url', 'occurrences': [[date, clock]], 'raw_data'}]
         # events: [{'id', 'name', 'slots': [[date, clock]], 'urls': [...], 'sources': [raw]}]
         self.listings, self.events, self.result = listings, events, result
@@ -86,11 +76,11 @@ class Replay:
         def execute(query, params=None):
             rows, one = [], None
             if 'SELECT ce.id, ce.name' in query:
-                rows = [(l['id'], l['name'], None, 'Desc.', '🎤', 'The Stand',
+                rows = [(l['id'], l['name'], None, 'Desc.', '🎤', self.venue_name,
                          l.get('sublocation'), VENUE, l['url'], WEBSITE, None, None,
                          self.result) for l in listings]
             elif 'SELECT DISTINCT e.id, e.name, e.location_id' in query:
-                rows = [(e['id'], e['name'], VENUE, None, None, 'The Stand', WEBSITE, 0)
+                rows = [(e['id'], e['name'], VENUE, None, None, self.venue_name, WEBSITE, 0)
                         for e in events]
             elif 'SELECT event_id, start_date, start_time, end_date' in query:
                 rows = [(eid, sd, t, ed) for eid, occ in self.occ.items()
@@ -102,7 +92,7 @@ class Replay:
             elif 'SELECT id, raw_data FROM crawl_events WHERE id IN' in query:
                 rows = [(l['id'], json.dumps(shift_raw(l['raw_data']))) for l in listings]
             elif 'SELECT website_id, url FROM website_urls' in query:
-                rows = [(WEBSITE, u) for u in FIXTURE['listing_urls']]
+                rows = [(WEBSITE, u) for u in self.listing_urls]
             elif 'SELECT eu.event_id, eu.url, e.name, e.website_id' in query:
                 rows = [(eid, u, self.names[eid], WEBSITE, VENUE, 0)
                         for eid, urls in self.urls.items() for _i, u in urls]
@@ -127,7 +117,7 @@ class Replay:
                     self.deleted_urls += [(eid, u[1]) for u in gone]
                     self.urls[eid] = [u for u in self.urls[eid] if u[0] not in params]
             elif 'SELECT id, name, emoji, lat, lng FROM locations' in query:
-                rows = [(VENUE, 'The Stand', '🎤', None, None)]
+                rows = [(VENUE, self.venue_name, '🎤', None, None)]
             elif 'FROM crawl_event_occurrences' in query:
                 rows = [(l['id'], shifted(d), t, None, None, 0)
                         for l in listings for d, t in l['occurrences']]
@@ -144,7 +134,7 @@ class Replay:
             elif 'SELECT location_id FROM events WHERE id' in query:
                 one = (VENUE,)
             elif 'SELECT location_name, location_id FROM events WHERE id' in query:
-                one = ('The Stand', VENUE)
+                one = (self.venue_name, VENUE)
             elif 'SELECT description, emoji, name, short_name, event_type' in query:
                 one = ('Existing.', '🎤', self.names.get(params[0]), None, None)
             cursor.fetchall.return_value = rows
@@ -185,44 +175,6 @@ class Replay:
         return links, out.getvalue()
 
 
-def stand_replay():
-    return Replay(FIXTURE['capture']['listings'], [FIXTURE['event']])
-
-
-TITLED = {l['id']: l for l in FIXTURE['capture']['listings'] if ':' in l['name']}
-TBA_GROUP, TBA_SINGLE = 1751974, 1751980
-
-
-class StandReplayTests(unittest.TestCase):
-    """Stored crawl rows of w118 / event 308989, merged as on 2026-11-11."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.replay = stand_replay()
-        cls.links, cls.out = cls.replay.run()
-
-    def test_titled_lineups_get_their_own_events(self):
-        self.assertEqual(len(TITLED), 6)
-        for ce_id, listing in TITLED.items():
-            with self.subTest(ce=ce_id):
-                self.assertEqual(self.links[ce_id], f"NEW:{listing['name']}")
-        self.assertIn('Grouped-slot veto', self.out)
-
-    def test_tba_listings_stay_on_the_group_row(self):
-        self.assertEqual(self.links[TBA_GROUP], GROUP_ID)
-        self.assertEqual(self.links[TBA_SINGLE], GROUP_ID)
-
-    def test_group_row_releases_each_titled_slot_and_page(self):
-        released = {(d, t) for eid, d, t in self.replay.deleted_occurrences if eid == GROUP_ID}
-        expected = {(str(shifted(d)), t) for l in TITLED.values() for d, t in l['occurrences']}
-        self.assertEqual(released, expected)
-        released_pages = {merger.normalize_url_for_identity(u)
-                          for eid, u in self.replay.deleted_urls if eid == GROUP_ID}
-        self.assertEqual(released_pages,
-                         {merger.normalize_url_for_identity(l['url']) for l in TITLED.values()})
-        # Nothing else left the group row, and nothing left any other row.
-        self.assertEqual({eid for eid, *_ in self.replay.deleted_occurrences}, {GROUP_ID})
-        self.assertTrue(self.replay.occ[GROUP_ID])
 
 
 LINEUP_A = 'Comedy Night: Ana Diaz, Bo Lee, & More!'
@@ -233,20 +185,20 @@ class GroupedSlotUnitTests(unittest.TestCase):
 
     def test_subtitle(self):
         sub = merger.grouped_slot_subtitle
-        self.assertEqual(sub('The Stand Presents: Erica Nicole Clark, Max Manticof, & More!',
-                             'The Stand Present'),
-                         'Erica Nicole Clark, Max Manticof, & More!')
+        self.assertEqual(sub('The Club Presents: Ana Maria Diaz, Bo Lee, & More!',
+                             'The Club Present'),
+                         'Ana Maria Diaz, Bo Lee, & More!')
         self.assertEqual(sub('Signature (Mat/Tower/Reformer): Piper O.',
                              'Signature (Mat/Tower/Reformer)'), 'Piper O.')
         self.assertEqual(sub('Jazz Night - The Joe Doe Trio', 'Jazz Night'), 'The Joe Doe Trio')
         for name, generic in [
-            ('The Stand Presents', 'The Stand Presents'),          # same title
+            ('The Club Presents', 'The Club Presents'),          # same title
             ('Jazz Jam Session - 10:00pm', 'Jazz Jam Session'),     # clock label
             ('Storytime: Afternoon Session', 'Storytime'),          # session label
             ('Other Bodies - Opening Night', 'Other Bodies'),       # performance label
             ('Member Mornings: Art of Manga', 'Manga Mornings'),    # another head
             ('Free Member Mornings: Art of Manga', 'Member Mornings: Art of Manga'),
-            ('The Stand Presents: Erica Clark', 'The Stand Presents: Max Manticof'),
+            ('The Club Presents: Ana Diaz', 'The Club Presents: Bo Lee'),
         ]:
             with self.subTest(name=name):
                 self.assertIsNone(sub(name, generic))
@@ -262,28 +214,28 @@ class GroupedSlotUnitTests(unittest.TestCase):
         self.assertIsNone(veto(titled, 'x.com/show/1', 'Comedy Night', {}, ()))
         # Only a lineup: a host, tagline, branch, topic or placeholder subtitle
         # is one program under two titles (2026-11-12 impact scan).
-        for name in ('Comedy Night - Hosted by Robert Punchur', 'Comedy Night: Williamsburg',
+        for name in ('Comedy Night - Hosted by Lou Marsh', 'Comedy Night: Williamsburg',
                      'Comedy Night: TBD', 'Comedy Night: a weekly writing meet up',
-                     'Comedy Night: Create, Explore, Express!',  # Saturday Arts Lab w2439
+                     'Comedy Night: Create, Explore, Express!',
                      'Comedy Night: Bastard out of Carolina by Dorothy Allison'):
             with self.subTest(name=name):
                 self.assertIsNone(veto(name, 'x.com/show/1', 'Comedy Night', pages, ()))
 
     def test_veto_lineup_sibling(self):
         veto = merger.grouped_slot_veto
-        a = 'The Stand Present: Jourdain Fisher, Olivia Carter, Josh Ocean Thomas, & More!'
-        b = 'The Stand Presents: Josh Ocean Thomas, Olivia Carter, Sherrod Small, & More!'
+        a = 'The Club Present: Cy Young, Di Fox, Ed Van Dyk, & More!'
+        b = 'The Club Presents: Ed Van Dyk, Di Fox, Flo Gray, & More!'
         night = {('2026-11-14', '9pm')}
-        # 14170 Main room 10pm vs 14169 Upstairs 9pm (the room is read lazily).
+        # Main room 10pm vs Upstairs 9pm (the room is read lazily).
         self.assertEqual(veto(b, 'x.com/show/14170', a, {}, {'x.com/show/14169'},
                               incoming_slots={('2026-11-14', '10pm')}, candidate_slots=night,
                               incoming_room='Main room', candidate_room=lambda: 'Upstairs'),
                          'lineup-sibling')
         # Without two different known rooms the two lineups may be one bill's
-        # early and late show (Stand West 314214: the 7pm and 9pm titles name
+        # early and late show (the 7pm and 9pm titles name
         # different top three comics, both pages list the same four).
-        early = 'The Stand West Presents: Jamie Wolf, Jourdain Fisher, Adrienne Iapalucci, & More!'
-        late = 'The Stand West Presents: Jourdain Fisher, Adrienne Iapalucci, Nataly Aukar, & More!'
+        early = 'The Club West Presents: Gil Hart, Cy Young, Ida Jones, & More!'
+        late = 'The Club West Presents: Cy Young, Ida Jones, Kim Lane, & More!'
         for rooms in [(None, None), ('Main room', None), ('Upstairs', 'Upstairs'),
                       ('Upstairs', 'Upstairs / Main room')]:
             with self.subTest(rooms=rooms):
@@ -304,20 +256,20 @@ class GroupedSlotUnitTests(unittest.TestCase):
             with self.subTest(url_key=url_key, held=held, slots=slots):
                 self.assertIsNone(veto(b, url_key, a, {}, held, incoming_slots=slots,
                                        candidate_slots=night))
-        # The same bill re-ordered (Stand West 314204: an early and a late show
+        # The same bill re-ordered (an early and a late show
         # of one lineup) or extended ("98dots" / "Jek b2b 98dots") stays one row.
-        for other in ('The Stand Presents: Olivia Carter, Josh Ocean Thomas, Jourdain Fisher, '
+        for other in ('The Club Presents: Di Fox, Ed Van Dyk, Cy Young, '
                       '& More!',
-                      'The Stand Presents: Jourdain Fisher, Olivia Carter, Jek b2b Josh Ocean '
-                      'Thomas, & More!'):
+                      'The Club Presents: Cy Young, Di Fox, Jek b2b Ed Van '
+                      'Dyk, & More!'):
             with self.subTest(other=other):
                 self.assertIsNone(veto(other, 'x.com/show/14170', a, {}, {'x.com/show/14169'},
                                        incoming_slots={('2026-11-14', '10pm')},
                                        candidate_slots=night))
         # A weekly page's tagline that reads like a list is not a lineup sibling
-        # on another date (Glizzy Sundays, w4462).
-        self.assertIsNone(veto('Glizzy Sundays NYC Bar - Hotdogs & Happy Hour & DJ',
-                               'x.com/e/2', 'Glizzy Sundays NYC Bar - Free Hotdogs & Happy Hour & DJ',
+        # on another date.
+        self.assertIsNone(veto('Sausage Sundays Bar - Hotdogs & Happy Hour & DJ',
+                               'x.com/e/2', 'Sausage Sundays Bar - Free Hotdogs & Happy Hour & DJ',
                                {}, {'x.com/e/1'}, incoming_slots={('2026-11-22', '4pm')},
                                candidate_slots={('2026-11-15', '4pm')}))
 
@@ -339,21 +291,21 @@ class GroupedSlotMergeShapes(unittest.TestCase):
     """Small synthetic shapes around the replay."""
 
     def group(self, pages, eid=500, name='Comedy Night', extra_sources=()):
-        sessions = {STAND + p: [[d, t, '', '']] for p, d, t in pages}
+        sessions = {SHOWS + p: [[d, t, '', '']] for p, d, t in pages}
         return {'id': eid, 'name': name, 'slots': [[d, t] for _p, d, t in pages],
-                'urls': [STAND + p for p, *_ in pages],
+                'urls': [SHOWS + p for p, *_ in pages],
                 'sources': [{'raw_data': {'urls': list(sessions), 'url_sessions': sessions}},
                             *extra_sources]}
 
     def listing(self, ce_id, name, page, day, clock, raw=None):
-        return {'id': ce_id, 'name': name, 'url': STAND + page,
+        return {'id': ce_id, 'name': name, 'url': SHOWS + page,
                 'occurrences': [[day, clock]],
-                'raw_data': raw or {'urls': [STAND + page]}}
+                'raw_data': raw or {'urls': [SHOWS + page]}}
 
     def test_single_slot_retitle_still_merges(self):
         # A one-show row retitled with its lineup is the same record.
         row = {'id': 600, 'name': 'Comedy Night', 'slots': [['2026-11-13', '7pm']],
-               'urls': [STAND + '1'], 'sources': [{'raw_data': {'urls': [STAND + '1']}}]}
+               'urls': [SHOWS + '1'], 'sources': [{'raw_data': {'urls': [SHOWS + '1']}}]}
         links, _ = Replay([self.listing(1, LINEUP_A, '1',
                                         '2026-11-13', '7pm')],
                           [row]).run()
@@ -380,7 +332,7 @@ class GroupedSlotMergeShapes(unittest.TestCase):
     def test_existing_titled_row_takes_the_listing(self):
         group = self.group([('1', '2026-11-13', '7pm'), ('2', '2026-11-13', '9pm')])
         titled = {'id': 700, 'name': LINEUP_A,
-                  'slots': [['2026-11-13', '7pm']], 'urls': [STAND + '1'], 'sources': []}
+                  'slots': [['2026-11-13', '7pm']], 'urls': [SHOWS + '1'], 'sources': []}
         replay = Replay([self.listing(1, LINEUP_A, '1',
                                       '2026-11-13', '7pm')],
                         [group, titled])
@@ -402,7 +354,7 @@ class GroupedSlotMergeShapes(unittest.TestCase):
     def test_host_subtitle_stays_on_the_group(self):
         # "The Gong Show - Hosted by …" on a per-date group is the same show.
         group = self.group([('1', '2026-11-13', '7pm'), ('2', '2026-11-20', '7pm')])
-        replay = Replay([self.listing(1, 'Comedy Night - Hosted by Robert Punchur', '1',
+        replay = Replay([self.listing(1, 'Comedy Night - Hosted by Lou Marsh', '1',
                                       '2026-11-13', '7pm')], [group])
         links, _ = replay.run()
         self.assertEqual(links, {1: 500})

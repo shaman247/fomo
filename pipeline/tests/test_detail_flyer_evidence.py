@@ -16,7 +16,7 @@ import extractor
 from merger import compute_voted_tags
 
 
-PAGE = 'https://www.parksidelounge.nyc/calendar/somethingtogether'
+PAGE = 'https://www.lounge.example/calendar/somethingtogether'
 SQS = ('https://images.squarespace-cdn.com/content/v1/624d/80f9/'
        'something+together+launch+flier.jpg')
 
@@ -37,12 +37,12 @@ class SelectDetailImagesTests(unittest.TestCase):
         self.assertEqual(extractor.select_detail_images(content, PAGE), [SQS])
 
     def test_wordpress_and_wix_renditions_are_one_image(self):
-        content = ('![](https://copo.org/wp-content/uploads/2025/03/Movie-Morning.jpg)\n'
-                   '![](https://copo.org/wp-content/uploads/2025/03/Movie-Morning-232x300.jpg)\n'
+        content = ('![](https://community-org.example/wp-content/uploads/2025/03/Movie-Morning.jpg)\n'
+                   '![](https://community-org.example/wp-content/uploads/2025/03/Movie-Morning-232x300.jpg)\n'
                    '![](https://static.wixstatic.com/media/a~mv2.jpg/v1/fill/w_675,h_844/a.jpg)\n'
                    '![](https://static.wixstatic.com/media/a~mv2.jpg/v1/fill/w_147,h_184/a.jpg)')
-        self.assertEqual(extractor.select_detail_images(content, 'https://copo.org/event/x/'), [
-            'https://copo.org/wp-content/uploads/2025/03/Movie-Morning.jpg',
+        self.assertEqual(extractor.select_detail_images(content, 'https://community-org.example/event/x/'), [
+            'https://community-org.example/wp-content/uploads/2025/03/Movie-Morning.jpg',
             'https://static.wixstatic.com/media/a~mv2.jpg/v1/fill/w_675,h_844/a.jpg'])
 
     def test_cloudinary_renditions_and_map_spacers(self):
@@ -52,7 +52,7 @@ class SelectDetailImagesTests(unittest.TestCase):
             '![](' + art.format('c_limit,w_384/fl_lossy/f_auto/q_5') + ')',
             '![](' + art.format('c_limit,ar_16:9,w_3840/fl_lossy/f_auto/q_auto/v1785516046') + ')',
         ])
-        self.assertEqual(extractor.select_detail_images(content, 'https://nublu.net/e/1'),
+        self.assertEqual(extractor.select_detail_images(content, 'https://jazz-club.example/e/1'),
                          [art.format('c_limit,ar_16:9,w_3840/fl_lossy/f_auto/q_auto/v1785516046')])
 
     def test_capped_in_page_order(self):

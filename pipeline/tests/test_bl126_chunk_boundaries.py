@@ -1,8 +1,8 @@
 """BL126 (f): chunk cuts that separated a card from its date or its URL (run1211).
 
-Count Basie (cr-151758) prints each card's date ABOVE its title with bullet
+Count Basie prints each card's date ABOVE its title with bullet
 separators (`SUN • FEB 28 • 2PM`); the line read as no date, so the page learned
-no card shape and the lead-in was never carried. GrowNYC (cr-152057) prints its
+no card shape and the lead-in was never carried. GrowNYC prints its
 `EVENT DETAIL URL:` marker as the LAST line of each record; the size chunker
 read it as a record start and carried it alone into the next chunk, so the 82nd
 Street Greenmarket lost its URL.
@@ -68,7 +68,7 @@ class MarkerLastRecordTests(unittest.TestCase):
 
     def test_cut_after_the_last_closing_marker_carries_only_the_partial_record(self):
         # A learned card shape of another level (the page's events section)
-        # leaves markers as the only record starts (cr-148974).
+        # leaves markers as the only record starts.
         text = '\n'.join(market(i) for i in range(3)) + '\n### Market 9 Greenmarket\nHours: 8:00 am'
         kept, carried = ex._split_trailing_record(text, 10000, card=('h', 2, False))
         self.assertTrue(kept.rstrip().endswith('/market-2/'))

@@ -2,7 +2,7 @@
 
 The merge refreshed `events.location_name` only when it was NULL, '' or exactly
 'Not specified', so Council 262775 (pinned to NYC City Hall) kept the label
-"Location not specified" that an old w415 source wrote, while later sources said
+"Location not specified" that an old source wrote, while later sources said
 "NYC City Hall". "TBA", "TBD", "Location to be announced" … are the same kind of
 label. Online / virtual / Zoom labels are never placeholders: `location_name` is
 the delivery ground truth (tag-system.md, Virtual). An incoming placeholder never

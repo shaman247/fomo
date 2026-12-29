@@ -1,6 +1,6 @@
 """BL56: "TBA"/"TBA - <area>" venue strings must never land on a specific venue.
 
-2026-10-18: RA (w388, a roving organizer linked to ARTSPACE) listed three
+2026-10-18: RA (a roving organizer linked to ARTSPACE) listed three
 parties at "TBA - Brooklyn". The extraction shortened that to "Brooklyn", which
 normalizes to nothing, so Step 7 (website-linked fallback) read it as
 venue-less and pinned all three to ARTSPACE. Separately, "TBA - <hint>" strings
@@ -96,7 +96,7 @@ class BareTba(unittest.TestCase):
         cls.m = build()
 
     def test_curated_site_alias_still_answers(self):
-        # w388's curated "TBA Brooklyn" alias collapses onto the bare key.
+        # one site's curated "TBA Brooklyn" alias collapses onto the bare key.
         self.assertEqual(resolve(self.m, 'TBA', website=RA), 2208)
 
     def test_no_alias_no_link_stays_unmapped(self):

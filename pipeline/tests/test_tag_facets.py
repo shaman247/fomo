@@ -12,11 +12,10 @@ import tag_facets as tf
 from tag_canonicalization import TagResolutionError
 
 EDGES = [
-    ('Format', 'Performance'), ('Format', 'Participatory'), ('Format', 'Gathering'),
-    ('Performance', 'Sports'), ('Sports', 'Running'), ('Performance', 'Concert'),
-    ('Music', 'Concert'), ('Participatory', 'Workshop'), ('Education', 'Workshop'),
-    ('Participatory', 'Tasting'), ('Tasting', 'Wine Tasting'), ('Food', 'Wine Tasting'),
-    ('Gathering', 'Talk'), ('Family', 'Kids'),
+    ('Format', 'Sports'), ('Sports', 'Running'), ('Format', 'Concert'),
+    ('Music', 'Concert'), ('Format', 'Workshop'), ('Education', 'Workshop'),
+    ('Format', 'Tasting'), ('Tasting', 'Wine Tasting'), ('Food', 'Wine Tasting'),
+    ('Format', 'Talk'), ('Family', 'Kids'),
 ]
 ROOTS = {'Music', 'Education', 'Food', 'Sports', 'Family'}
 
@@ -28,17 +27,19 @@ def topic_parents():
 class FacetDefinitionTests(unittest.TestCase):
     def test_shared_topics_are_not_format_exclusive(self):
         self.assertIn('Talk', tf.FORMAT_EXCLUSIVE)
+        # A former group: in old crawls, never on an event.
         self.assertIn('Performance', tf.FORMAT_EXCLUSIVE)
+        self.assertIn('Outings', tf.FORMAT_EXCLUSIVE)
         self.assertIn('Format', tf.FORMAT_EXCLUSIVE)
         for shared in ('Sports', 'Workshop', 'Concert', 'Party'):
             self.assertNotIn(shared, tf.FORMAT_EXCLUSIVE)
             self.assertIn(shared, tf.FORMAT_FAMILY)
-        self.assertEqual(tf.format_membership('Talk'), {'Talk', 'Gathering', 'Format'})
-        self.assertEqual(tf.format_membership('Tour'), {'Tour', 'Outings', 'Format'})
+        self.assertEqual(tf.format_membership('Talk'), {'Talk', 'Format'})
+        self.assertEqual(tf.format_membership('Tour'), {'Tour', 'Format'})
         # BL23: Concert/Sports keep the union; the other shared chips are content-only.
-        self.assertEqual(tf.format_membership('Concert'), {'Concert', 'Performance', 'Format'})
-        self.assertEqual(tf.format_membership('Workshop'), {'Participatory', 'Format'})
-        self.assertEqual(tf.format_membership('Storytime'), {'Storytime', 'Performance', 'Format'})
+        self.assertEqual(tf.format_membership('Concert'), {'Concert', 'Format'})
+        self.assertEqual(tf.format_membership('Workshop'), {'Format'})
+        self.assertEqual(tf.format_membership('Storytime'), {'Storytime', 'Format'})
         self.assertNotIn('Storytime', tf.FORMAT_EXCLUSIVE)
         self.assertEqual(tf.UNION_LEAVES | tf.CONTENT_ONLY_LEAVES, tf.SHARED_LEAVES)
         self.assertEqual(tf.format_membership('Other'), set())
@@ -69,7 +70,7 @@ class FacetDefinitionTests(unittest.TestCase):
         cases = [
             ({'Running', 'Performance', 'Format'}, 'Fitness', ()),
             ({'Workshop', 'Kids'}, 'Workshop', ()),
-            ({'Wine Tasting', 'Participatory'}, 'Tasting', ('Participatory',)),
+            ({'Wine Tasting', 'Participatory'}, 'Tasting', ('Format',)),
             ({'Talk'}, 'Concert', ()),
             ({'Some Keyword'}, None, ()),
         ]
@@ -81,7 +82,7 @@ class FacetDefinitionTests(unittest.TestCase):
             self.assertEqual(once & tf.FORMAT_EXCLUSIVE,
                              (tf.format_membership(event_type) - set(blocked)) & tf.FORMAT_EXCLUSIVE)
         running = tf.derive_event_tags({'Running', 'Performance', 'Format'}, 'Fitness', parents, ROOTS)
-        self.assertEqual(running, {'Running', 'Sports', 'Participatory', 'Format'})
+        self.assertEqual(running, {'Running', 'Sports', 'Format'})
         self.assertIn('Other', tf.derive_event_tags({'Talk'}, 'Talk', parents, ROOTS))
 
     def test_type_supplies_a_topic_only_when_the_event_has_none(self):
@@ -100,7 +101,7 @@ class FacetDefinitionTests(unittest.TestCase):
     def test_derivation_fills_the_topic_and_drops_other(self):
         parents = topic_parents()
         filled = tf.derive_event_tags({'Other'}, 'Concert', parents, ROOTS)
-        self.assertEqual(filled, {'Concert', 'Performance', 'Format', 'Music'})
+        self.assertEqual(filled, {'Concert', 'Format', 'Music'})
         self.assertIn('Other', tf.derive_event_tags({'Other'}, 'Concert', parents, ROOTS, {'Music'}))
         self.assertNotIn('Other', tf.derive_event_tags({'Kids', 'Other'}, 'Talk', parents, ROOTS))
 
@@ -111,8 +112,8 @@ class FacetDefinitionTests(unittest.TestCase):
         self.assertEqual(tf.missing_topic_ancestors({'Running'}, 'Fitness', parents), {'Sports'})
         extra, missing = tf.format_drift({'Performance', 'Format', 'Running'}, 'Fitness')
         self.assertEqual(extra, {'Performance'})
-        self.assertEqual(missing, {'Participatory'})
-        self.assertEqual(tf.format_drift({'Sports', 'Running'}, 'Sports')[1], {'Performance', 'Format'})
+        self.assertEqual(missing, set())
+        self.assertEqual(tf.format_drift({'Sports', 'Running'}, 'Sports')[1], {'Format'})
         found = tf.shadowing_aliases([('musical theater', 'Theater Show'), ('Game', 'Games'),
                                       ('gig', 'Concert')], {'Musical Theater', 'Game', 'Games'})
         self.assertEqual(found, [('Game', 'Games', 'Game', False),
@@ -275,26 +276,26 @@ class WriterTests(unittest.TestCase):
         # Historical crawl tags still carry topic-derived Performance/Format.
         db.upsert_event_tags(cur, 1, ['Running', 'Sports', 'Performance', 'Format'], replace=True)
         # Fitness is a content-only chip: the event_type alone no longer re-adds it.
-        self.assertEqual(cur.tags(), {'Running', 'Sports', 'Participatory', 'Format'})
+        self.assertEqual(cur.tags(), {'Running', 'Sports', 'Format'})
         db.upsert_event_tags(cur, 1, ['Running', 'Sports', 'Fitness'], replace=True)
-        self.assertEqual(cur.tags(), {'Running', 'Sports', 'Fitness', 'Participatory', 'Format'})
+        self.assertEqual(cur.tags(), {'Running', 'Sports', 'Fitness', 'Format'})
         cur = FakeTagCursor('Concert')
         db.upsert_event_tags(cur, 1, ['Music'], replace=True)
-        self.assertEqual(cur.tags(), {'Music', 'Concert', 'Performance', 'Format'})
+        self.assertEqual(cur.tags(), {'Music', 'Concert', 'Format'})
 
     def test_unchanged_tags_are_not_written(self):
         cur = FakeTagCursor('Concert')
         for tags in (['Music', 'Performance'], ['Music'], ['Music', 'Concert']):
             db.upsert_event_tags(cur, 1, tags, replace=True)
-            self.assertEqual(cur.tags(), {'Music', 'Concert', 'Performance', 'Format'})
-        self.assertEqual(cur.writes, 4)
+            self.assertEqual(cur.tags(), {'Music', 'Concert', 'Format'})
+        self.assertEqual(cur.writes, 3)
         db.sync_event_format_tags(cur, 1)
-        self.assertEqual(cur.writes, 4)
+        self.assertEqual(cur.writes, 3)
 
     def test_a_show_without_a_topic_takes_the_one_its_type_names(self):
         cur = FakeTagCursor('Concert')
         db.upsert_event_tags(cur, 1, ['Free', 'Other'], replace=True)
-        self.assertEqual(cur.tags(), {'Free', 'Music', 'Concert', 'Performance', 'Format'})
+        self.assertEqual(cur.tags(), {'Free', 'Music', 'Concert', 'Format'})
         # The next merge votes from history, which still says Other: no change.
         writes = cur.writes
         db.upsert_event_tags(cur, 1, ['Free', 'Other'], replace=True)
@@ -302,12 +303,12 @@ class WriterTests(unittest.TestCase):
         # A topic from the source replaces the fallback.
         cur = FakeTagCursor('Theater Show', rows={'Theater', 'Theater Show', 'Performance', 'Format'})
         db.upsert_event_tags(cur, 1, ['Dance'], replace=True)
-        self.assertEqual(cur.tags(), {'Dance', 'Theater Show', 'Performance', 'Format'})
+        self.assertEqual(cur.tags(), {'Dance', 'Theater Show', 'Format'})
 
     def test_type_topic_respects_blocks_and_untyped_events(self):
         cur = FakeTagCursor('Concert', blocks={'Music'})
         db.upsert_event_tags(cur, 1, ['Other'], replace=True)
-        self.assertEqual(cur.tags(), {'Other', 'Concert', 'Performance', 'Format'})
+        self.assertEqual(cur.tags(), {'Other', 'Concert', 'Format'})
         cur = FakeTagCursor(None)
         db.upsert_event_tags(cur, 1, ['Other'], replace=True)
         self.assertEqual(cur.tags(), {'Other'})
@@ -315,20 +316,20 @@ class WriterTests(unittest.TestCase):
     def test_other_stands_only_without_a_topic(self):
         cur = FakeTagCursor('Talk')
         db.upsert_event_tags(cur, 1, ['Other', 'Music'])
-        self.assertEqual(cur.tags(), {'Music', 'Talk', 'Gathering', 'Format'})
+        self.assertEqual(cur.tags(), {'Music', 'Talk', 'Format'})
 
     def test_unclassified_event_has_no_format_and_blocks_bind(self):
         cur = FakeTagCursor(None)
         db.upsert_event_tags(cur, 1, ['Concert', 'Performance', 'Music'])
         self.assertEqual(cur.tags(), {'Concert', 'Music'})  # shared leaf from content stays
-        cur = FakeTagCursor('Talk', blocks={'Gathering'})
+        cur = FakeTagCursor('Talk', blocks={'Talk'})
         db.upsert_event_tags(cur, 1, ['Music'])
-        self.assertEqual(cur.tags(), {'Music', 'Talk', 'Format'})
+        self.assertEqual(cur.tags(), {'Music', 'Format'})
 
     def test_shared_leaf_from_content_survives_other_event_type(self):
         cur = FakeTagCursor('Talk')
         db.upsert_event_tags(cur, 1, ['Sports', 'Running'])
-        self.assertEqual(cur.tags(), {'Sports', 'Running', 'Talk', 'Gathering', 'Format'})
+        self.assertEqual(cur.tags(), {'Sports', 'Running', 'Talk', 'Format'})
 
 
 class AliasGuardTests(unittest.TestCase):

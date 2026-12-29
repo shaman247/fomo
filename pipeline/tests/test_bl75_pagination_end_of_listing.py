@@ -1,6 +1,6 @@
 """BL75: a 404 on a trailing `/page/N/` row is the end of a shrunk listing.
 
-Live at the Barbershop (w6044) is crawled as `/events/` + `/page/2/`..`/page/6/`.
+Live at the Barbershop is crawled as `/events/` + `/page/2/`..`/page/6/`.
 When the listing shrank to five pages, `/page/6/` 404'd and the whole crawl was
 stored failed ("Incomplete crawl: fetched 5 of 6 URLs"), so nothing merged.
 Every other failure shape must still fail the crawl as incomplete (BL01/BL29).

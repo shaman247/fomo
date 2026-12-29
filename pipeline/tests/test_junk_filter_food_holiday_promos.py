@@ -1,7 +1,7 @@
 """Tests for the "National <food/drink> Day" promo rule in is_obvious_non_event.
 
 e221838 "National Fajita Day - Come grab some sizzling goodness for National
-Fajita Day!" (w868 Hudson Blue Bar & View) reached the map and could only be
+Fajita Day!" (Hudson Blue Bar & View) reached the map and could only be
 caught downstream, by the event-type classifier labelling it UNKNOWN on
 2026-08-17. A bar or restaurant hangs a hashtag food holiday on its normal
 service: nothing is programmed, nothing starts, you just eat there that day.
@@ -27,7 +27,7 @@ were SUPPRESSED by hand (e17988, e116045, e134431, e187192, e191335, e191337,
 e191340, e200728, e218856), and none was kept.
 
 Measured over all 190,989 events: 30 name matches, all 30 bar/restaurant promos
-from five venues (w868, w1348, w1349, w1199, w5057), ZERO real events, ZERO
+from five venues, ZERO real events, ZERO
 reviewed-and-kept; 23 also clear the description gate and are what the rule
 drops. The one still live (e191338 "National Drink Beer Day") is a correct kill
 the suppression pass has not reached.

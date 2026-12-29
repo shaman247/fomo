@@ -1,6 +1,6 @@
 """BL43b: two RA parties that share only "+ Special Guests TBA" are two events.
 
-Jupiter Disco (w388, loc 448) lists "Youngins: Special Guests TBA" (10/24 10pm,
+Jupiter Disco (loc 448) lists "Youngins: Special Guests TBA" (10/24 10pm,
 ra.co/events/2542555) and "señoritajuicy + Special Guests TBA" (10/25 7pm,
 ra.co/events/2542552). The placeholder tail gave them three of four significant
 words, so `are_names_similar` matched them through the asymmetric containment

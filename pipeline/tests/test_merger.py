@@ -268,7 +268,7 @@ SIMILARITY_TEST_CASES = [
     ("Manhattan Theatre Club Presents The Monsters", "The Monsters", True),
     ("BAM Productions: Dance Performance", "Dance Performance", True),
 
-    # A private booking must never merge into the public class it names. w1190
+    # A private booking must never merge into the public class it names. One studio
     # Painting Lounge publishes both in one feed, and the public title is a
     # literal substring of the private one, so every containment tier fused
     # them — crawl_event 1227898 landed on the public class 67670 and put a
@@ -363,7 +363,7 @@ FALSE_POSITIVE_TEST_CASES = [
     # A level word on only ONE side is a fuller title, not a disagreement
     ("Excel Class", "Excel Class: Advanced", False),
 
-    # Private booking vs the public class it names (w1190, 2026-08-17)
+    # Private booking vs the public class it names (2026-08-17)
     ("Starry Night Over Empire State Building",
      "Private Party - Ryan W. / NYU - Starry Night Over Empire State Building", True),
     ("Private Party - Jennifer L. / Group Outting - Starry Night Over Manhattan",
@@ -1189,11 +1189,11 @@ class TestNormalizeUrlForIdentity(unittest.TestCase):
         rows — one holding the August dates, one the September/November ones —
         purely because these variants never met on a key.
         """
-        base = "industrycity.com/event/guided-brewery-tour-and-sake-tasting"
+        base = "factory-campus.example/event/guided-brewery-tour-and-sake-tasting"
         for url in (
-            "https://industrycity.com/event/guided-brewery-tour-and-sake-tasting/2026-08-23/",
-            "https://industrycity.com/event/guided-brewery-tour-and-sake-tasting/2026-11-01/",
-            "https://industrycity.com/event/guided-brewery-tour-and-sake-tasting/",
+            "https://factory-campus.example/event/guided-brewery-tour-and-sake-tasting/2026-08-23/",
+            "https://factory-campus.example/event/guided-brewery-tour-and-sake-tasting/2026-11-01/",
+            "https://factory-campus.example/event/guided-brewery-tour-and-sake-tasting/",
         ):
             self.assertEqual(merger.normalize_url_for_identity(url), base, url)
 
@@ -1242,7 +1242,7 @@ class TestNormalizeUrlForIdentity(unittest.TestCase):
         # Regression 2026-10-06: Anthology links every program to one monthly
         # calendar page plus `#showing-N`; dropping it gave "Pgm 1" and
         # "Pgm 2" one URL key.
-        base = ("https://www.anthologyfilmarchives.org/film_screenings/calendar"
+        base = ("https://www.archive-cinema.example/film_screenings/calendar"
                 "?view=list&month=10&year=2026")
         k1 = merger.normalize_url_for_identity(base + "#showing-62071")
         k2 = merger.normalize_url_for_identity(base + "#showing-62073")
@@ -1347,8 +1347,8 @@ class TestUrlIdentityTier(unittest.TestCase):
     signal is held at maximum strictness. Each test removes exactly one."""
 
     COORDS = TestLocationsWithin.COORDS
-    URL = "https://www.boweryboyswalks.com/walking-tours/greenwich-village-history-walking-tour"
-    KEY = ("boweryboyswalks.com/walking-tours/greenwich-village-history-walking-tour")
+    URL = "https://www.walks.example/walking-tours/greenwich-village-history-walking-tour"
+    KEY = ("walks.example/walking-tours/greenwich-village-history-walking-tour")
     SLOTS = {("2026-08-12", "2pm")}
 
     def _index(self, name="The Hidden History of Greenwich Village", location_id=1,
@@ -1394,7 +1394,7 @@ class TestUrlIdentityTier(unittest.TestCase):
         self.assertIsNone(self._match(slots={("2026-08-12", "7pm")}))
 
     def test_distant_venue_is_refused(self):
-        """A run club that meets in two parks (w4860) publishes one club page,
+        """A run club that meets in two parks publishes one club page,
         one name and one weekly slot for both meeting points."""
         self.assertIsNone(self._match(index=self._index(location_id=3)))
 
@@ -1950,7 +1950,7 @@ class TestRehearsalKindVeto(unittest.TestCase):
     name tier matched them: the Bruce Liu concerts of Dec 3-5 sat inside the
     hidden rehearsal row 267310 from 2026-09-26 to 2026-11-24, and the John
     Adams concerts fused into 338302 in the very run that repaired the first
-    (cr 146554: ce 1825098 rehearsal, ce 1825099 concerts).
+    (rehearsal, concerts).
     """
 
     WEBSITE = 392
@@ -2000,7 +2000,7 @@ class TestRehearsalKindVeto(unittest.TestCase):
             'open rehearsal')
 
     def test_concert_does_not_join_the_rehearsal_row(self):
-        """cr 146554: the rehearsal listing came first and made the row."""
+        """the rehearsal listing came first and made the row."""
         self.assertTrue(self._veto(
             self.CONCERT, self.CONCERT_URL, self.CONCERT_SLOTS,
             self.REHEARSAL, self.REHEARSAL_URL, self.REHEARSAL_SLOTS))
@@ -2167,7 +2167,7 @@ class SingleOccasionGuardTests(unittest.TestCase):
         self.assertEqual(report['spans_dropped'], 0)
 
     def test_putnam_parent_run_span_is_refused(self):
-        """ce1188403 'Annual Juried Fine Arts Show' 10/17 → 11/8 into e204117."""
+        """'Annual Juried Fine Arts Show' 10/17 → 11/8 into e204117."""
         kept, report = merger.filter_single_occasion_occurrences(
             'Annual Juried Fine Arts Show Opening Reception',
             'Annual Juried Fine Arts Show',
@@ -2178,7 +2178,7 @@ class SingleOccasionGuardTests(unittest.TestCase):
         self.assertEqual(report['spans_collapsed'], 0)
 
     def test_public_art_fund_354_day_span_is_refused(self):
-        """ce1371677 'Camille Henrot Dog Sculptures' 9/9 → 2027-08-29 into e222964.
+        """'Camille Henrot Dog Sculptures' 9/9 → 2027-08-29 into e222964.
 
         Neither a `_subevent_kind_extension` nor an `_is_containment_match`, so
         no name-shape veto can see it — the span's shape is the only signal.
@@ -2195,7 +2195,7 @@ class SingleOccasionGuardTests(unittest.TestCase):
         self.assertEqual(report['spans_dropped'], 1)
 
     def test_ghp_run_listing_keeps_the_reception_point_and_loses_the_span(self):
-        """ce1394499 carried BOTH the run span and the reception's own point."""
+        """One listing carried BOTH the run span and the reception's own point."""
         kept, report = merger.filter_single_occasion_occurrences(
             'GHP Artists Exhibition Opening Reception',
             'GHP Artists Exhibition 2026',
@@ -2206,7 +2206,7 @@ class SingleOccasionGuardTests(unittest.TestCase):
         self.assertEqual(report['spans_dropped'], 1)
 
     def test_japan_society_cross_website_span_is_refused(self):
-        """ce1382012 from aaartsalliance.org, 10/6 → 2027-01-10, into e237978."""
+        """A listing from aaartsalliance.org, 10/6 → 2027-01-10, into e237978."""
         kept, report = merger.filter_single_occasion_occurrences(
             'Opening Reception: Gen’ichirō Inokuma’s NYC Salon',
             "Gen'Ichiro Inokuma's Nyc Salon",

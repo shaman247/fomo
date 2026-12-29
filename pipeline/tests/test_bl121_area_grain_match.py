@@ -1,16 +1,15 @@
 """BL121 (2026-12-03): a shared AREA row is not a shared venue.
 
-Comedy Village w6043's "New Years Eve Special" (l11882, global alias "Comedy
+Comedy Village's "New Years Eve Special" (l11882, global alias "Comedy
 Village Times Square", 8pm/10pm) twice joined the ball-drop row 280531 "New
-Year's Eve in Times Square" (l2693, a generic area row; 6pm/9pm; w1, w1757,
-w3524) through the containment tier, and the campus-to-hall refinement then
+Year's Eve in Times Square" (l2693, a generic area row; 6pm/9pm; w1) through the containment tier, and the campus-to-hall refinement then
 moved 280531's pin into the comedy club.
 """
 import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import merger  # noqa: E402
 from location_containment import LocationContainment  # noqa: E402
@@ -111,7 +110,7 @@ class SlotsAgreeTests(unittest.TestCase):
 class AreaRefineRepinTests(unittest.TestCase):
 
     def test_uncorroborated_source_never_moves_an_area_pin_into_its_venue(self):
-        # Linked venue or not: w6043 is linked to the club.
+        # Linked venue or not: the site is linked to the club.
         for linked in (set(), {COMEDY_CLUB}):
             self.assertFalse(merger.should_repin_location(
                 TIMES_SQUARE, COMEDY_CLUB, linked, containment(), area_refine_ok=False))

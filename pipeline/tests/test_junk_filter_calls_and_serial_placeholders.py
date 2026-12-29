@@ -7,13 +7,13 @@ hand-suppressed. Two of them were fixable shapes:
    front of it. The prefix rules were never the problem -- the noun list after
    "call for" was. e238812 "Arts on Terry - Call for Street Artists & Live
    Painters" and e238813 "CALL FOR MUSIC ... Spotlight Stage @ Arts on Terry"
-   (both w1970 Patchogue Arts Council) both failed on the words after the
+   (both Patchogue Arts Council) both failed on the words after the
    preposition: "Street Artists" has a qualifier in the way, and "Music" was
    not in the list at all. Corpus-checked over all 208,019 events: 33 -> 50
    matches, and every one of the 17 added rows is a genuine call for entries.
 
 2. Sequential placeholder rows. e239284/5/6 -- "Nyc #2174", "Nyc #2175",
-   "Nyc #2176" (w5147 Hash House Harriers) -- are hash runs whose start venue
+   "Nyc #2176" (Hash House Harriers) -- are hash runs whose start venue
    has not been announced, so the hareline gives the extractor a kennel name, a
    run number, and nothing else. Corpus-checked over all 208,019 events: 26
    matches, every one a venue-TBA run from that one website.

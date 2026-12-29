@@ -29,12 +29,12 @@ class WriterEnforcesBlocksTests(unittest.TestCase):
         reset_tag_caches(self)
 
     def test_additive_upsert_strips_a_blocked_tag_the_event_already_holds(self):
-        cur = FakeTagCursor('Talk', rows={'Music', 'Talk', 'Gathering', 'Format'}, blocks={'Music'})
+        cur = FakeTagCursor('Talk', rows={'Music', 'Talk', 'Format'}, blocks={'Music'})
         db.upsert_event_tags(cur, 1, ['Sports'])
-        self.assertEqual(cur.tags(), {'Sports', 'Talk', 'Gathering', 'Format'})
+        self.assertEqual(cur.tags(), {'Sports', 'Talk', 'Format'})
 
     def test_additive_upsert_without_blocks_keeps_existing_rows(self):
-        cur = FakeTagCursor('Talk', rows={'Music', 'Talk', 'Gathering', 'Format'})
+        cur = FakeTagCursor('Talk', rows={'Music', 'Talk', 'Format'})
         db.upsert_event_tags(cur, 1, ['Sports'])
         self.assertIn('Music', cur.tags())
 

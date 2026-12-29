@@ -3,7 +3,7 @@
 db.find_prior_crawl_with_same_content copies a prior extraction when the crawled
 text is byte-identical, and the hash cannot see settings that act after the
 crawl. Until this trigger, a notes or exclusion edit did nothing until someone
-set websites.fresh_extraction_after by hand (NECS w2573, 2026-12-02).
+set websites.fresh_extraction_after by hand (NECS, 2026-12-02).
 
 Runs the real migration file against the real `websites` definition from
 schema.sql in a throwaway database (triggers cannot be created on TEMPORARY

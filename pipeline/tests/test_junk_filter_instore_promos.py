@@ -1,7 +1,7 @@
 """Tests for the BL60 in-store promotion rules (`instore_giveaway`,
 `retail_personalization`).
 
-Raised by the 2026-10-19 run: three w6018 (Dumbo Improvement District) rows
+Raised by the 2026-10-19 run: three Dumbo Improvement District rows
 about the café maman were promotions, not events — a latte collaboration whose
 first 50 guests get a complimentary drink, a sticker hidden under the cup that
 wins a cookie, and a costume voucher for a croissant. The 2026-10-23 hide pass

@@ -2,13 +2,13 @@
 
 Two shapes from the 2026-10-18 / 10-30 runs:
 
-- DOC NYC w652 cr 133321: the listing gave each theatre's screening of a
+- DOC NYC the listing gave each theatre's screening of a
   two-venue film its own crawl_event under one /film/<slug>/ URL. The detail
   crawl of the description-less row read the film page, whose single location
   is the FIRST theatre and whose dates are both screenings, and rewrote the
   row: 21 of 169 crawl_events stored another theatre and both slots
-  (ce1603122 "Union Town": IFC Center 11-15 became SVA Theatre 11-13 + 11-15).
-- DSNY w594 cr 137157: every LES Ecology Center site is titled "Community
+  ("Union Town": IFC Center 11-15 became SVA Theatre 11-13 + 11-15).
+- DSNY every LES Ecology Center site is titled "Community
   Recycling". The first site's street-corner venue did not resolve, and every
   resolved site joined it as a MIXED id-vs-name pair (a street string reads as
   "the venue's door"), so 13 sites became one location-less crawl_event.
@@ -23,7 +23,7 @@ import processor
 from processor import apply_crawled_details, group_event_occurrences
 
 TAGS = ({}, {}, set(), [])
-LES = 'https://www.lesecologycenter.org/calendar/'
+LES = 'https://www.ecology.example/calendar/'
 
 
 def site(location, sub, slug, day, location_id=None):
@@ -116,7 +116,7 @@ def outreach(location, record_id, day, location_id=None):
 
 
 class SameSeriesHouseNumberedSiteTests(unittest.TestCase):
-    """BL75(a): nyc.gov w1 cr 148278 fused "Delivery Worker Outreach" at 246
+    """BL75(a): nyc.gov fused "Delivery Worker Outreach" at 246
     Grand Avenue with 22 Linden Blvd (Flatbush Library l297) once the Linden
     row resolved, because the per-record ?permalinkName=…&id=<n> URLs share a
     digit-free stem and the same-series exemption skipped the street test."""

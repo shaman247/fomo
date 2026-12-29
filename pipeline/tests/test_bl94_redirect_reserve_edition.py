@@ -8,7 +8,7 @@
     an event (NYC Parks "Cardio Sculpt" at three parks held 97638 at Torsney).
 BL88: an edition key carried onto a row by a listing whose dates were shared
     out over several rows (title-holder weekday routing) vetoed that row's own
-    listing (Mehanata 276875, ce 1762076 left on hidden 156307 on 11-12).
+    listing (Mehanata 276875, a source left on hidden 156307 on 11-12).
 """
 import sqlite3
 import sys

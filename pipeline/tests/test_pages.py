@@ -29,7 +29,7 @@ import page_data
 from test_php_endpoints import PHP, PhpServer
 
 LOOKS = {'icons': {'jazz': 'jazz.abc.svg', 'star': 'star.abc.svg'}, 'emoji': {'🎷': 'jazz'}, 'fallback': 'star',
-         'colors': {'Performance': ['#ff0000', '#990000'], 'Other': ['#aaaaaa', '#555555']}}
+         'colors': {'Shows': ['#ff0000', '#990000'], 'Other': ['#aaaaaa', '#555555']}}
 CONFIG = {'frontend': {'site_name': 'Test City', 'domain': 'events.test', 'timezone': 'America/New_York', 'description': 'A map.', 'currency': 'USD',
                        'list_pages': {'region': 'the test area', 'areas': {'the Bronx': ['Bronx'], 'Big Town': ['Bronx', 'Hills']},
                                       'topics': {'music': {'name': 'Music', 'phrase': 'live music', 'types': ['Concert']},
@@ -37,7 +37,7 @@ CONFIG = {'frontend': {'site_name': 'Test City', 'domain': 'events.test', 'timez
           'geotags': ['Bronx', 'Hills', 'Mott Haven']}
 FACTS = {1: ['2027-03-04', 2, '2027-03-01'], 2: ['2027-03-03', 1, '2027-02-20'], 3: ['2027-01-02', 1, '2027-01-02']}
 HIERARCHY = {'tags': [{'name': 'Music', 'parents': []}, {'name': 'Jazz', 'parents': ['Music']}],
-             'format_only_tags': [], 'formats': {'Performance': ['Concert']}}
+             'format_only_tags': [], 'format_groups': {'Shows': ['Concert']}}
 NOW = '?now=2027-03-05T20:30'  # a Friday
 
 

@@ -191,6 +191,10 @@ but substantially increases payloads and work. The user-approved default is comp
 matching. The same maximum-pair rule applies on both sides of a comparison, including
 candidate places/tags and the diversity penalty for suggested interest chips.
 
+The app has no dislikes since 2026-12-29 ("Not interested" was removed), so there
+`negative_strength` is always 0. The models keep the negative threshold, and the offline
+evaluation its mixed profiles.
+
 Liked and disliked profiles are separate unions of constituent vectors. For event
 or aggregate `x`, compute maximum cosine against each profile, then:
 
@@ -216,7 +220,7 @@ The ordinary crawl → extract → merge → export flow makes new events immedi
 eligible for display and exact preference matching. Before the next model refresh,
 their known tag constituents provide temporary inferred scores, without averaging
 multiple tags. Events with no known semantic tags get no inferred boost or penalty.
-A new-event like/dislike still remains exact-only until that event has a model vector.
+A new-event like still remains exact-only until that event has a model vector.
 New tags and places likewise need a refresh for full semantic preference propagation.
 
 The encoder cache makes refreshes incremental at the text-encoding stage. **A
@@ -272,7 +276,7 @@ ranking available and retry on later edits/lookups. Profile and suggestion scori
 use the same constituent rule. Place keys are `id:<location_id>`, using the IDs
 already exported with locations. After loading the complete location dataset,
 the browser migrates unambiguous legacy name/address preferences and preserves
-any explicit ID-based stance on a collision. Ambiguous or unavailable legacy
+any explicit ID-based entry on a collision. Ambiguous or unavailable legacy
 venues remain unresolved. Renames and address changes after migration preserve
 the preference. The core carries unambiguous legacy aliases, and the browser also
 resolves stable preferences against older models while they remain deployed.

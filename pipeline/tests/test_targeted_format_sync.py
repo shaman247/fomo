@@ -30,12 +30,29 @@ class TargetedFormatSyncTests(unittest.TestCase):
     def test_content_only_shared_leaf_is_not_added_from_event_type(self):
         cur, conn = MagicMock(), MagicMock()
         cur.fetchall.side_effect = [[(1, 'Workshop'), (2, 'Concert')], []]
-        ids = {'Workshop': 10, 'Concert': 11, 'Participatory': 20, 'Performance': 21, 'Format': 30}
+        ids = {'Workshop': 10, 'Concert': 11, 'Format': 30, 'Performance': 21}
         with patch.object(sync, '_tag_id', side_effect=lambda cur, name: ids.get(name, 99)):
             sync.sync_event_tags(cur, conn, event_ids=[1, 2], commit=False)
         rows = set(cur.executemany.call_args.args[1])
         # BL23: the Workshop topic chip is content-only; Concert keeps the union.
-        self.assertEqual(rows, {(1, 20), (1, 30), (2, 11), (2, 21), (2, 30)})
+        self.assertEqual(rows, {(1, 30), (2, 11), (2, 30)})
+        # The tags of the former groups are taken off and never put back.
+        self.assertIn(21, cur.execute.call_args_list[0].args[1])
+
+    def test_build_hangs_the_types_on_the_root_and_retires_the_former_groups(self):
+        cur, conn = MagicMock(), MagicMock()
+        ids = {name: i for i, name in enumerate(['Format', *sync.et.EVENT_TYPES, *sorted(sync.et.FORMER_CATEGORY_TAGS)], 1)}
+        cur.fetchone.return_value = None
+        with patch.object(sync, '_tag_id', side_effect=lambda cur, name: ids.get(name)), \
+                patch.object(sync, '_ensure_tag', side_effect=lambda cur, name, emoji: ids[name]), \
+                patch('db.get_tag_hierarchy_for_export', return_value=[]), \
+                patch('tag_hierarchy_policy.validate_hierarchy'):
+            sync.build_family(cur, conn)
+        sent = [(call.args[0], call.args[1]) for call in cur.execute.call_args_list]
+        former = [ids[name] for name in sorted(sync.et.FORMER_CATEGORY_TAGS)]
+        self.assertEqual([args for sql, args in sent if "type='keyword'" in sql], [former])
+        self.assertEqual({args for sql, args in sent if 'INSERT INTO tag_hierarchy' in sql},
+                         {(1, ids[t]) for t in sync.et.EVENT_TYPES})
 
     def test_empty_scope_is_noop(self):
         cur, conn = MagicMock(), MagicMock()

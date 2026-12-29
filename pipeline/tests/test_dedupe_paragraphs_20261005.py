@@ -11,7 +11,7 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import extractor  # noqa: E402
 
@@ -19,7 +19,7 @@ FIELDS = ('**Venue**: San Antonios — 247 Eldridge St, New York, NY 10002, US\n
           '**Date**: October 9, 2026\n'
           '**Start**: 5pm — **End**: 3am\n'
           '**Min Age**: 21+\n'
-          '**Tickets**: https://www.iboatnyc.com/')
+          '**Tickets**: https://www.boats.example/')
 
 FOOTER = ('Sign up for our newsletter to hear about upcoming shows, member presales '
           'and special offers. We never share your email address with anyone. '
@@ -73,7 +73,7 @@ class RepeatedChromeIsStillRemoved(unittest.TestCase):
         self.assertEqual(removed, len(FOOTER))
 
     def test_dated_nav_menu_on_concatenated_pages_is_dropped(self):
-        # Intrepid (w220): a nav menu listing dated items repeats on each page of
+        # Intrepid: a nav menu listing dated items repeats on each page of
         # a paginated crawl; the page break's "skip" link line is not a title and
         # a long title-less paragraph separates it from the last heading.
         nav = ('Menu\nMain navigation\n  * [Fleet Week, May 20](https://x.org/fw)\n'

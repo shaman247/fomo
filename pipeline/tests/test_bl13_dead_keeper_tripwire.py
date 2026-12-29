@@ -48,7 +48,7 @@ class ReportDeadKeepersDbTests(unittest.TestCase):
         self.cur = self.conn.cursor()
         for table, schema in self.SCHEMAS.items():
             self.cur.execute(f'CREATE TEMPORARY TABLE {table} ({schema})')
-        # 85140: the live carrier shape (Classic Mansion Tour 2026, w1675):
+        # 85140: the live carrier shape (Classic Mansion Tour 2026):
         # hidden, keeper 43678 archived.
         self.cur.execute("INSERT INTO events (id, name, archived, suppressed) VALUES "
                          "(85140, 'Classic Mansion Tour 2026', 0, 1), "

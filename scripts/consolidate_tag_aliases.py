@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'pipeline'))
 import db
 from dblock import write_lock
-from event_types import EVENT_TYPES, CATEGORY_TAG, FORMAT_ROOT_TAG
+from event_types import EVENT_TYPES, FORMER_CATEGORY_TAGS, FORMAT_ROOT_TAG
 from tag_canonicalization import normalize_tag_key, resolve_aliases
 
 
@@ -57,7 +57,7 @@ def prepare(cur, mapping, scope='event'):
         raise ValueError('Unknown tag scope')
     tags = read(cur, 'SELECT * FROM tags WHERE scope=%s ORDER BY id', (scope,))
     byname = {t['name']: t for t in tags}
-    protected = set(EVENT_TYPES) | {x[0] for x in CATEGORY_TAG.values()} | {FORMAT_ROOT_TAG}
+    protected = set(EVENT_TYPES) | FORMER_CATEGORY_TAGS | {FORMAT_ROOT_TAG}
     if scope == 'event' and set(mapping) & protected:
         raise ValueError('Formats require a separate taxonomy migration')
     if set(mapping) & set(mapping.values()):

@@ -6,10 +6,12 @@ import unittest
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import merger
 import occurrence_provenance
 import processor
+from merge_harness import MergeTestCase
 from merger import has_ongoing_run_signal, has_open_run_tag, plan_ongoing_run_extension
 
 TODAY = date(2026, 11, 30)
@@ -96,6 +98,59 @@ class WiringTests(unittest.TestCase):
                 raise AssertionError('queried without an ongoing signal')
         self.assertIsNone(merger.extend_ongoing_open_run(
             NoQueries(), 1, 2, 'Jazz Night', 'A concert.', TODAY))
+
+
+class AlternatingListingTests(MergeTestCase):
+    """BL12: a site prints "Mar 8, 2025–ongoing", and some crawls miss the date."""
+    START = date(2025, 3, 8)
+
+    def setUp(self):
+        super().setUp()
+        self.hall = self.world.location('Museum')
+        self.site = self.world.website('Museum', 'https://museum.example/calendar')
+
+    def crawl(self, days_ago, dated, end=None):
+        crawl = self.world.crawl(self.site, days_ago=days_ago)
+        horizon = self.world.day(60 - days_ago)
+        raw = None
+        if dated and end is None:
+            raw = {occurrence_provenance.PROVENANCE_KEY: {
+                'version': occurrence_provenance.VERSION, 'entries': [],
+                'endpoints': [{'slot': [str(self.START), '', str(horizon), ''],
+                               'kind': occurrence_provenance.END_OPEN_RUN_HORIZON}]}}
+        self.world.listing(
+            crawl, 'Atrium Mural', [(self.START, None, end or horizon)] if dated else [],
+            tags=['Art', 'Exhibition'], raw=raw, url='https://museum.example/exhibitions/1',
+            location_id=self.hall, description='Ongoing mural in the atrium.')
+        self.world.merge()
+
+    def spans(self):
+        return self.world.rows('SELECT start_date, end_date FROM event_occurrences ORDER BY end_date')
+
+    def test_a_dated_listing_replaces_the_renewed_end(self):
+        self.crawl(8, True)
+        self.crawl(6, False)
+        self.assertEqual(self.spans(), [(self.START, self.world.day(54))])
+        self.crawl(4, True)  # left the renewed end beside its own: two rows
+        self.assertEqual(self.spans(), [(self.START, self.world.day(56))])
+        self.crawl(2, False)  # and the renewal needs exactly one
+        self.assertEqual(self.spans(), [(self.START, self.world.day(58))])
+        self.assertEqual(len(self.world.events()), 1)
+
+    def test_an_end_no_listing_explains_is_kept(self):
+        self.crawl(8, True)
+        self.crawl(6, False)
+        reviewed = self.world.day(30)
+        self.world.execute('UPDATE event_occurrences SET end_date = %s', (reviewed,))
+        self.crawl(4, True)
+        self.assertEqual(self.spans(), [(self.START, reviewed), (self.START, self.world.day(56))])
+
+    def test_a_published_closing_date_is_kept(self):
+        closing = self.world.day(54)  # also the horizon of the dateless crawl below
+        self.crawl(8, True, end=closing)
+        self.crawl(6, False)
+        self.crawl(4, True)
+        self.assertIn((self.START, closing), self.spans())
 
 
 if __name__ == "__main__":

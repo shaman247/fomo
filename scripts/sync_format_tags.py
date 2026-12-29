@@ -7,15 +7,17 @@ Two phases (run both by default):
 
   --build   Ensure the tag nodes + hierarchy edges exist:
               Format (root)
-                └─ Performance / Participatory / Browsable / Social / Gathering / Excursions
-                     └─ the 40 event-type leaves
+                └─ the 40 event-type leaves
             Promotes keyword tags to curated (type='tag'), fills missing emojis,
-            and wires edges. Idempotent.
+            and wires edges. The six groups that stood between them until
+            2026-12-29 lose their edges and become keywords; the groups of the
+            site's filter are no tags (event_types.EVENT_TYPES_BY_CATEGORY).
+            Idempotent.
 
   --sync    Rebuild event_tags membership for the Format family from event_type
             (authoritative). For every active event, its event_type leaf +
-            category + Format root are (re)applied; stale Format-axis rows are
-            cleared first so reclassifications are reflected. A Concert, Comedy
+            Format root are (re)applied; stale Format-axis rows are cleared
+            first so reclassifications are reflected. A Concert, Comedy
             Show, Theater Show, Screening or Reading without any topic then takes
             the one its type names (db.sync_type_topics).
 
@@ -26,10 +28,9 @@ content-genre nodes with their own subtrees, so they are multi-parented (kept
 under their genre root AND added under Format) and their content-applied instances
 are preserved (additive, not wiped) to avoid orphaning the genre subtrees. Only
 Concert, Sports, Conference and Storytime are added from event_type (union); the
-other six topic chips are content-only (BL23), so sync adds just their category +
-Format root.
+other six topic chips are content-only (BL23), so sync adds just the Format root.
 
-The canonical taxonomy + emojis + category names live in pipeline/event_types.py.
+The canonical taxonomy + emojis live in pipeline/event_types.py.
 """
 import argparse
 import sys
@@ -49,6 +50,11 @@ def _tag_id(cur, name):
     cur.execute("SELECT id FROM tags WHERE name=%s AND scope='event'", (name,))
     r = cur.fetchone()
     return r[0] if r else None
+
+
+def _former_ids(cur):
+    """Ids of the tags of the six former groups."""
+    return [i for i in (_tag_id(cur, name) for name in sorted(et.FORMER_CATEGORY_TAGS)) if i is not None]
 
 
 def _ensure_tag(cur, name, emoji):
@@ -82,28 +88,26 @@ def _ensure_edge(cur, parent_id, child_id):
 
 def build_family(cur, conn):
     root = _ensure_tag(cur, et.FORMAT_ROOT_TAG, et.FORMAT_ROOT_EMOJI)
-    cat_id = {}
-    for cat, (tag_name, emoji) in et.CATEGORY_TAG.items():
-        cid = _ensure_tag(cur, tag_name, emoji)
-        _ensure_edge(cur, root, cid)
-        cat_id[cat] = cid
+    former = _former_ids(cur)
+    if former:
+        marks = ",".join(["%s"] * len(former))
+        cur.execute(f"DELETE FROM tag_hierarchy WHERE parent_tag_id IN ({marks}) OR child_tag_id IN ({marks})", former * 2)
+        cur.execute(f"UPDATE tags SET type='keyword' WHERE id IN ({marks})", former)
 
     moved, multiparented, created = [], [], []
-    for cat, types in et.EVENT_TYPES_BY_CATEGORY.items():
-        cid = cat_id[cat]
-        for t in types:
-            existed = _tag_id(cur, t) is not None
-            tid = _ensure_tag(cur, t, et.TYPE_EMOJI[t])
-            _ensure_edge(cur, cid, tid)
-            if t in GENRE_HOMONYMS:
-                multiparented.append(t)  # keep genre parent(s) too
-            else:
-                # Move fully into Format: drop any non-Format parent edges.
-                cur.execute(
-                    "DELETE FROM tag_hierarchy WHERE child_tag_id=%s AND parent_tag_id<>%s",
-                    (tid, cid),
-                )
-                (moved if existed else created).append(t)
+    for t in et.EVENT_TYPES:
+        existed = _tag_id(cur, t) is not None
+        tid = _ensure_tag(cur, t, et.TYPE_EMOJI[t])
+        _ensure_edge(cur, root, tid)
+        if t in GENRE_HOMONYMS:
+            multiparented.append(t)  # keep genre parent(s) too
+        else:
+            # Move fully into Format: drop any non-Format parent edges.
+            cur.execute(
+                "DELETE FROM tag_hierarchy WHERE child_tag_id=%s AND parent_tag_id<>%s",
+                (tid, root),
+            )
+            (moved if existed else created).append(t)
     from db import get_tag_hierarchy_for_export
     from tag_hierarchy_policy import validate_hierarchy
     try:
@@ -112,7 +116,6 @@ def build_family(cur, conn):
         conn.rollback()
         raise
     conn.commit()
-    print(f"  build: root+{len(cat_id)} categories ensured")
     print(f"  moved into Format (sole parent): {len(moved)} -> {sorted(moved)}")
     print(f"  multi-parented genre homonyms:   {len(multiparented)} -> {sorted(multiparented)}")
     print(f"  newly created leaves:            {len(created)} -> {sorted(created)}")
@@ -126,19 +129,17 @@ def sync_event_tags(cur, conn, event_ids=None, commit=True):
         if not event_ids:
             return
     root = _tag_id(cur, et.FORMAT_ROOT_TAG)
-    cat_id = {cat: _tag_id(cur, tn) for cat, (tn, _) in et.CATEGORY_TAG.items()}
     leaf_id = {t: _tag_id(cur, t) for t in et.EVENT_TYPES}
-    type_cat = {t: et.category_for(t) for t in et.EVENT_TYPES}
 
     missing = [t for t, i in leaf_id.items() if i is None]
     if missing:
         sys.exit(f"ERROR: Format leaf tags missing (run --build first): {missing}")
 
-    # 1) Wipe Format-axis-exclusive rows so reclassifications/category moves are
-    #    reflected. Clean leaves + categories + root are wiped; genre-homonym
-    #    leaves are left alone (their content membership is preserved).
+    # 1) Wipe Format-axis-exclusive rows so reclassifications are reflected.
+    #    Clean leaves + former groups + root are wiped; genre-homonym leaves are
+    #    left alone (their content membership is preserved).
     clean_leaf_ids = [leaf_id[t] for t in et.EVENT_TYPES if t not in GENRE_HOMONYMS]
-    wipe_ids = clean_leaf_ids + list(cat_id.values()) + [root]
+    wipe_ids = clean_leaf_ids + _former_ids(cur) + [root]
     fmt = ",".join(["%s"] * len(wipe_ids))
     scope_sql = (" AND event_id IN (" + ",".join(["%s"] * len(event_ids)) + ")"
                  if event_ids is not None else "")
@@ -146,7 +147,7 @@ def sync_event_tags(cur, conn, event_ids=None, commit=True):
                 wipe_ids + (event_ids or []))
     wiped = cur.rowcount
 
-    # 2) Reapply leaf + category + root from event_type for every active event.
+    # 2) Reapply leaf + root from event_type for every active event.
     fmt_t = ",".join(["%s"] * len(et.EVENT_TYPES))
     cur.execute(
         f"SELECT id, event_type FROM events "
@@ -166,8 +167,7 @@ def sync_event_tags(cur, conn, event_ids=None, commit=True):
     )
     blocked = set(cur.fetchall())
     ins = []
-    implied = {t: [leaf_id[t], cat_id[type_cat[t]], root] if t in format_membership(t)
-               else [cat_id[type_cat[t]], root] for t in et.EVENT_TYPES}
+    implied = {t: [leaf_id[t], root] if t in format_membership(t) else [root] for t in et.EVENT_TYPES}
     for eid, etype in rows:
         for tid in implied[etype]:
             if (eid, tid) not in blocked:
@@ -201,13 +201,9 @@ def print_stats(cur):
            FROM tags t
            JOIN event_tags et ON et.tag_id=t.id
            JOIN events e ON e.id=et.event_id AND e.archived=0 AND e.suppressed=0
-           WHERE t.name=%s OR t.name IN (%s) OR t.name IN (%s)
-           GROUP BY t.name ORDER BY c DESC""" % (
-            "%s",
-            ",".join(["%s"] * len(et.CATEGORY_TAG)),
-            ",".join(["%s"] * len(et.EVENT_TYPES)),
-        ),
-        [et.FORMAT_ROOT_TAG] + [tn for tn, _ in et.CATEGORY_TAG.values()] + list(et.EVENT_TYPES),
+           WHERE t.scope='event' AND t.name IN (%s)
+           GROUP BY t.name ORDER BY c DESC""" % ",".join(["%s"] * (len(et.EVENT_TYPES) + 1)),
+        [et.FORMAT_ROOT_TAG] + list(et.EVENT_TYPES),
     )
     for name, c in cur.fetchall():
         print(f"  {c:>5}  {name}")

@@ -1,6 +1,6 @@
 """Reviewed-title redirect fallback (run 2026-11-16).
 
-Ritmos 60 (w4462) lists one nightly party on Posh under several titles. Dedupe
+Ritmos 60 lists one nightly party on Posh under several titles. Dedupe
 merged "Colombian Latin Party at the Famous Ritmos 60 Bar Astoria" 307098 and
 "Cocktails & Dance: …" 307097 into "Salsa on Steinway …" 255087 on 10-27. On
 11-16 Posh re-slugged the instances, the same-capture veto refused the survivor

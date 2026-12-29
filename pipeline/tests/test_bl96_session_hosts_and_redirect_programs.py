@@ -1,15 +1,15 @@
 """BL96 follow-ups: an untitled multi-host group, and a redirect onto another program.
 
-1. Harlem Pilates (w6438, crawl_result 141700) lists each class per instructor
+1. Harlem Pilates (crawl_result 141700) lists each class per instructor
    ("Signature (Mat/Tower/Reformer): Piper O.") and, further out, the same
    class with mixed instructors as ONE untitled crawl_event whose
    `session_details` variants each name their instructor. The untitled group
-   joined Piper O.'s row 325273 (ce 1756441) and a row holding "…: Adia E."
-   at 129th (ce 1756447); both were split by hand on 2026-11-12.
+   joined Piper O.'s row 325273 and a row holding "…: Adia E."
+   at 129th; both were split by hand on 2026-11-12.
    `session_host_veto` keeps such a group off a row titled for one host that
    leads only some of its sessions.
 
-2. Brooklyn Museum (w295): "Manga Mornings" (6 Saturdays 10am) followed the
+2. Brooklyn Museum: "Manga Mornings" (6 Saturdays 10am) followed the
    dedupe redirect 240848 -> 219048 "Member Mornings: Art of Manga" because
    the survivor ran every one of its slots (`redirect_survivor_covers` waives
    the same-capture veto), although a sibling listing of the survivor's own
@@ -44,7 +44,7 @@ def group_raw(*hosts, text=CLASS):
         for i, host in enumerate(hosts)]}
 
 
-# ce 1756441: five variants, Piper O. leads one of them.
+# five variants, Piper O. leads one of them.
 HARLEM_117 = group_raw('Skylar S.', 'Taylor C.', 'Adia E.', 'Piper O.', 'Shannen M.')
 
 
@@ -61,7 +61,7 @@ class SessionHostVetoTests(unittest.TestCase):
         raw = group_raw('Ana B., Piper O.', 'Skylar S.')
         self.assertEqual(veto(SIGNATURE, f'{SIGNATURE}: Piper O.', merger.json.dumps(raw)),
                          'session-host')
-        # Saturday Night Swings (w1248): one month with George Gee, one band TBA.
+        # Saturday Night Swings: one month with George Gee, one band TBA.
         swing = {'session_details': [
             {'description': 'Monthly swing dance hosted by Prohibition Productions & YSBD with '
                             'George Gee Swing All Stars; free lesson at 7:15pm.'},

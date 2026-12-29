@@ -822,3 +822,12 @@ CREATE TABLE IF NOT EXISTS event_url_exclusions (
     UNIQUE KEY uq_event_url_exclusion (event_id,url_hash),
     FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Event links the link check opened and found unusable for a visitor (pipeline/link_checks.py)
+CREATE TABLE IF NOT EXISTS broken_links (
+    url_hash CHAR(40) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY COMMENT 'sha1 of link_sessions.page_key(url)',
+    url VARCHAR(2000) NOT NULL,
+    reason VARCHAR(200) NOT NULL COMMENT 'gone, over, sign-in, no such address, ...',
+    checked_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_broken_links_checked (checked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

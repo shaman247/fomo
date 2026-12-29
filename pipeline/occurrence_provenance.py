@@ -30,6 +30,7 @@ Dependency-free apart from ``occurrence_times`` so tests can import it alone.
 import hashlib
 import json
 import re
+from datetime import datetime
 
 from occurrence_times import standardize_time
 
@@ -50,6 +51,39 @@ OPEN_RUN_TAGS = frozenset({
     'exhibition', 'exhibitions', 'exhibit', 'exhibits',
     'onview', 'onviewnow', 'installation', 'gallery',
 })
+
+# "Mar 8, 2025–ongoing", "06.01.22 – Ongoing", "March 2025 to ongoing".
+_OPEN_RANGE_RE = re.compile(
+    r'(?<![\w./-])(\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./](?:\d{4}|\d{2})'
+    r'|[a-z]{3,9}\.?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?\d{4}'
+    r'|\d{1,2}\s+[a-z]{3,9}\.?,?\s+\d{4})'
+    r'\s*(?:[-–—]|\bto\b)\s*ongoing\b', re.I)
+_OPEN_RANGE_FORMATS = (
+    '%Y-%m-%d', '%m/%d/%Y', '%m/%d/%y', '%d/%m/%Y', '%d/%m/%y',
+    '%b %d %Y', '%B %d %Y', '%d %b %Y', '%d %B %Y', '%b %Y', '%B %Y')
+
+
+def open_range_starts(content):
+    """ISO start dates a page prints as an open range ("<date> – ongoing").
+
+    The page's own statement that a run from that date has no closing date. A
+    numeric date counts in both day/month orders, and a bare month as its first
+    day: the caller compares with the start the record already has.
+    """
+    starts = set()
+    for text in {m[1] for m in _OPEN_RANGE_RE.finditer(content or '')}:
+        if text[0].isdigit() and text[-1].isdigit() and '-' not in text and ' ' not in text:
+            text = text.replace('.', '/')
+        text = re.sub(r'(?<=\d)(?:st|nd|rd|th)\b', '', text, flags=re.I)
+        text = re.sub(r'\bsept\b', 'Sep', re.sub(r'[.,]', ' ', text), flags=re.I)
+        text = ' '.join(text.split())
+        for form in _OPEN_RANGE_FORMATS:
+            try:
+                starts.add(datetime.strptime(text, form).date().isoformat())
+            except ValueError:
+                pass
+    return frozenset(starts)
+
 
 # Canonical clocks of the full-day placeholder: 00:00 -> 23:59 / 23:59:59
 # both standardize to these. 12am alone (unknown end) is NOT a placeholder.

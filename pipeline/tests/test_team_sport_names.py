@@ -1,6 +1,6 @@
 """Two teams of one sport must not merge through a shared '<Sport>' suffix.
 
-Regression 2026-10-01: NYC Tourism (w3524) lists "New York Giants Football" and
+Regression 2026-10-01: NYC Tourism lists "New York Giants Football" and
 "New York Jets Football" at MetLife Stadium over overlapping season envelopes;
 3 of 4 shared words cleared the 0.75 asymmetric-containment tier and the Jets
 page merged into the Giants event (ev252897).

@@ -1,6 +1,6 @@
 """Source horizon must not be stretched by a few far-dated outlier occurrences.
 
-2026-10-04: BCCLS Libraries (w3530) fetches a 14-day LibCal window (~120
+2026-10-04: BCCLS Libraries fetches a 14-day LibCal window (~120
 occurrences/day), but reviewers correctly kept ~30 Nov/Dec dates spelled out in
 listing prose. The archival guard took the horizon as MAX(start_date) = +71d, so
 32 monthly programs whose next date fell just past the real window counted as
@@ -20,7 +20,7 @@ def day(n):
 
 
 def bccls_shape():
-    """14 dense days, then the real cr-128988 outlier tail (+16d .. +71d)."""
+    """14 dense days, then the real outlier tail (+16d .. +71d)."""
     dense = [13, 173, 179, 189, 172, 85, 77, 19, 58, 209, 195, 196, 81, 66]
     counts = [(day(i), c) for i, c in enumerate(dense)]
     tail = [16, 17, 18, 20, 23, 24, 25, 27, 29, 31, 31, 34, 36, 37, 37, 38, 40,

@@ -4,7 +4,7 @@ multi-week spans (gallery and museum exhibitions, theatre runs).
 An exhibition that opened before the crawl has start_date < crawl date, so it
 gives the analyzer no lead time, no horizon, no "new event" and no "upcoming";
 the site scored "No new events" on every crawl and walked to 90 days
-(Gagosian w268, Hauser & Wirth w989, Howard Greenberg w3601 on 2026-11-24).
+(Gagosian, Hauser & Wirth, Howard Greenberg on 2026-11-24).
 
 The SQL test uses connection-local TEMPORARY tables and only runs with
 FOMO_TEST_TEMP_DB=1; no production rows are touched.
@@ -32,7 +32,7 @@ def _recommend(current, span_profile, lead=(), horizons=(), new=None, upcoming=F
                                    upcoming, current, span_profile=span_profile)
 
 
-GALLERY = {'dated_names': 9, 'span_names': 9}      # Gagosian w268 over its window
+GALLERY = {'dated_names': 9, 'span_names': 9}      # Gagosian over its window
 ONE_SHOW = {'dated_names': 1, 'span_names': 1}     # a one-show gallery page
 MIXED = {'dated_names': 26, 'span_names': 12}      # MoMA PS1: programs + exhibitions
 ONE_OF_TWO = {'dated_names': 2, 'span_names': 1}   # one long run beside a one-night event
@@ -88,7 +88,7 @@ class CeilingTest(unittest.TestCase):
         self.assertTrue(rule['changed'])
 
     def test_ceiling_never_raises_a_faster_answer(self):
-        # Short-lead span source (Amos Eno w1869 shape): the analyzer's 9d stands.
+        # Short-lead span source (Amos Eno shape): the analyzer's 9d stands.
         new = {'total_crawls': 4, 'crawls_with_new_events': 4, 'rate': 1.0,
                'crawls': [{'new_events': 1}] * 4}
         base = _recommend(9, None, lead=[9, 9, 12, 20], horizons=[30, 40], new=new, upcoming=True)

@@ -19,6 +19,7 @@ CREATE TABLE events (id INTEGER PRIMARY KEY, name, short_name, description, emoj
     website_id, location_id, event_type, section, archived DEFAULT 0, suppressed DEFAULT 0, updated_at DEFAULT 'before');
 CREATE TABLE event_occurrences (id INTEGER PRIMARY KEY, event_id, start_date DAY, start_time, end_date DAY, end_time);
 CREATE TABLE event_urls (id INTEGER PRIMARY KEY, event_id, url, sort_order DEFAULT 0);
+CREATE TABLE broken_links (url_hash, url, reason, checked_at);
 CREATE TABLE event_tags (event_id, tag_id);
 CREATE TABLE tags (id INTEGER PRIMARY KEY, name, type, scope);
 CREATE TABLE locations (id INTEGER PRIMARY KEY, name, lat DEFAULT 40.0, lng DEFAULT -73.0, emoji, alt_emoji, address,
@@ -65,8 +66,8 @@ class ExportTestCase(unittest.TestCase):
                                 list(row.values()))
 
     def event(self, number, days=(0,), spans=(), website=None, location=1, **row):
-        self.insert('events', id=number, name=f'Event {number}', location_id=location, website_id=website,
-                    event_type='Class', **row)
+        self.insert('events', **{'id': number, 'name': f'Event {number}', 'location_id': location, 'website_id': website,
+                                 'event_type': 'Class', **row})
         self.insert('event_urls', event_id=number, url=f'https://example.test/{number}')
         for start, end in [*((d, None) for d in days), *spans]:
             self.insert('event_occurrences', event_id=number, start_date=(TODAY + timedelta(start)).isoformat(),
@@ -176,6 +177,21 @@ class ExportTests(ExportTestCase):
         self.export()
         self.assertEqual([[e['id'] for e in self.read(f'events.day{i}.json')] for i in range(4)],
                          [[], [2, 3, 4, 5, 1], [2, 3, 4, 1, 6, 7], []])
+
+    def test_shorter_titles_come_from_the_name_the_venue_and_the_sites_past_events(self):
+        self.insert('locations', id=1, name='Harbor Library & Annex', short_name='Harbor')
+        self.insert('websites', id=5, name='Library')
+        for number, title in enumerate(('Paper Boats', 'Tin Whistles', 'Clay Pots'), start=10):
+            self.event(number, (-400,), website=5, name=f'Rainy Hours: {title}', archived=1)
+        self.event(1, website=5, name='Rainy Hours: Kites and Lanterns', short_name='An old name')
+        self.event(2, website=5, name='*Glass Blowing* for Everyone at Harbor (Ages 9+)')
+        self.event(3, website=5, name='Paper Boats')
+        events = self.export()
+        self.assertEqual({number: event.get('short_titles') for number, event in events.items()}, {
+            1: ['Kites and Lanterns'],
+            2: ['Glass Blowing for Everyone at Harbor', 'Glass Blowing for Everyone'],
+            3: None})
+        self.assertFalse(any('short_name' in event for event in events.values()))
 
     def test_a_venue_is_not_its_own_organizer(self):
         for number in (1, 2, 3):

@@ -41,9 +41,10 @@ import venue_overrides
 import occurrence_provenance
 from tag_canonicalization import resolve_tag_name
 import crawler
+import link_sessions
 import site_profiles
-from event_name_guards import conversation_subject_mismatch, copied_card_mismatch, game_program_variant_mismatch, library_program_variant_mismatch, named_sub_event_mismatch, participatory_program_variant_mismatch
-from event_name_guards import class_show_identity_mismatch
+from event_name_guards import conversation_subject_mismatch, copied_card_mismatch, game_program_variant_mismatch, library_program_variant_mismatch, named_run_beside_series, named_sub_event_mismatch, participatory_program_variant_mismatch
+from event_name_guards import class_show_identity_mismatch, days_and_runs
 from symbol_levels import symbol_level_mismatch
 from remaining_name_identity import remaining_name_identity_mismatch
 from festival_member_identity import (explicit_festival_member_mismatch,
@@ -796,11 +797,14 @@ def _is_source_listing_metadata(row_dict, effective_url, source_url):
             and site_profiles.is_listing_url(effective_url, source_url))
 
 
-def filter_by_date(row_dict, current_date, future_limit_date, dated_slots=1):
+def filter_by_date(row_dict, current_date, future_limit_date, dated_slots=1,
+                   open_ranges=frozenset()):
     """Filters a row based on its start and end dates.
 
     `dated_slots` is how many dated rows the row's event extracted with; only a
-    sole slot can be an open-ended run (`_is_open_ended_run`).
+    sole slot can be an open-ended run (`_is_open_ended_run`). `open_ranges` is
+    the start dates the page prints as "<date> – ongoing"
+    (`occurrence_provenance.open_range_starts`).
 
     Returns (True, None) if the row passes, or (False, reason) if rejected.
     Reason is one of: 'start_too_future', 'end_in_past', 'duration_too_long', 'placeholder_span',
@@ -815,13 +819,15 @@ def filter_by_date(row_dict, current_date, future_limit_date, dated_slots=1):
     start_date; row_dict['start_date'] is backfilled with today so the row
     survives (see below).
 
-    Explicit, untimed exhibition spans may exceed 400 days. Missing endpoints
-    and timed/non-exhibition events retain the duration guard.
+    Explicit, untimed exhibition spans may exceed 400 days, and so may an
+    open-ended run the page itself prints as open ("Mar 8, 2025–ongoing").
+    Other missing endpoints and timed/non-exhibition events retain the guard.
     """
     start_date_str = (row_dict.get('start_date') or '').strip()
     end_date_str = (row_dict.get('end_date') or '').strip()
     explicit_exhibition_span = bool(start_date_str and end_date_str
                                     and _is_explicit_exhibition_span(row_dict))
+    announced_open_run = False
 
     # Open-ended run: an exhibition listed only by its closing date ("Through
     # Aug 22") comes back from Gemini as {"start_date": null, "end_date":
@@ -863,18 +869,26 @@ def filter_by_date(row_dict, current_date, future_limit_date, dated_slots=1):
                 # bounded horizon anchored on TODAY, so every crawl slides it
                 # forward and the show stays on the map until it actually drops
                 # off the page. The duration_too_long guard below still rejects
-                # a scrape-artifact opening from years ago.
+                # a scrape-artifact opening from years ago, unless the page
+                # prints this very date as an open range: MoMA's mural "Mar 8,
+                # 2025–ongoing" passed 400 days with its horizon and was
+                # dropped while on the wall (BL12, 2026-12-26). The extracted
+                # description is not enough: a replay had "currently on view"
+                # for shows whose page gave a closing date long past.
+                announced_open_run = start_date.isoformat() in open_ranges
                 open_run_end = current_date + timedelta(days=OPEN_RUN_HORIZON_DAYS)
                 end_date_str = open_run_end.strftime('%Y-%m-%d')
                 row_dict['end_date'] = end_date_str
                 row_dict[SYNTHESIZED_ENDPOINT_KEY] = occurrence_provenance.END_OPEN_RUN_HORIZON
                 duration_days = (open_run_end - start_date).days
 
-        if duration_days > 400 and not explicit_exhibition_span:
+        if duration_days > 400 and not (explicit_exhibition_span or announced_open_run):
             return False, 'duration_too_long'
+        if (explicit_exhibition_span or announced_open_run) and (
+                start_date < current_date - timedelta(days=365 * PLACEHOLDER_SPAN_PAST_YEARS)):
+            return False, 'placeholder_span'
         if explicit_exhibition_span and (
-                start_date < current_date - timedelta(days=365 * PLACEHOLDER_SPAN_PAST_YEARS)
-                or end_date > current_date + timedelta(days=365 * PLACEHOLDER_SPAN_FUTURE_YEARS)):
+                end_date > current_date + timedelta(days=365 * PLACEHOLDER_SPAN_FUTURE_YEARS)):
             return False, 'placeholder_span'
     except (ValueError, TypeError):
         return False, 'invalid_date'
@@ -4042,13 +4056,17 @@ def _is_cancelled_caps_suffix(name, description=None):
 # "indefinitely", "date"). A title that merely uses the word ("Book Talk: The
 # Postponed Life") survives.
 #
-# Three vetoes keep real listings:
+# Four vetoes keep real listings:
 #   - the title carries the NEW day ("Drink and Draw – POSTPONED – NEW DATE
 #     August 27", "POSTPONED EVENT: Story Adventures - NEW DATE: Wednesday,
 #     December 23rd", "[Postponed to July 25th] Future Heads", "POSTPONED TO
 #     11/4 …"): that row is the event on its new date. A year, a month or "TBA"
 #     alone is not a new date ("POSTPONED to 2027", "Postponed to September.
 #     Date TBD");
+#   - the description gives the new day and the row is ON it ("Macy's
+#     Thanksgiving Day Parade - Postponed", "…has been postponed to Saturday,
+#     November 28th", dated 11-28; crawl_event 1841237). A row still on the old
+#     day is dropped, or the event would show on a date that will not happen;
 #   - "postponed from <date>": the rescheduled event itself;
 #   - a conditional weather caveat ("Sunday June 14 | May Be Postponed").
 #
@@ -4064,12 +4082,30 @@ _POSTPONED_MARKER_RE = re.compile(
     r'|\bpostponed\s+(?:to|until|till|due|during|indefinitely|date|for\s+now)\b'
     r'|\b(?:has|have)\s+been\s+postponed\b|\b(?:is|are|was|were)\s+postponed\b',
     re.IGNORECASE)
-_POSTPONED_MONTH = (r'(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?')
+_POSTPONED_MONTHS = ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec')
+_POSTPONED_MONTH = (r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?'
+                    r'|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?')
+# A day: "Sat, Nov. 28th, 2026", "Saturday the 28th of November" or "11/28".
+_POSTPONED_DAY = (
+    r'(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?(?:the\s+)?'
+    r'(?:(?P<month>' + _POSTPONED_MONTH + r')\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(?P<year>20\d\d)\b)?'
+    r'|(?P<day2>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<month2>' + _POSTPONED_MONTH + r')(?:,?\s+(?P<year2>20\d\d)\b)?'
+    r'|(?P<month3>\d{1,2})/(?P<day3>\d{1,2})\b(?:/(?P<year3>(?:20)?\d\d)\b)?)')
 _POSTPONED_NEW_DATE_RE = re.compile(
     r'(?:postponed\s+(?:to|until|till)|new\s+date|make[\s-]?up\s+date|re-?scheduled\s+(?:to|for))'
-    r'[\s:,\-–—]*'
-    r'(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?'
-    r'(?:' + _POSTPONED_MONTH + r'\s+\d{1,2}(?:st|nd|rd|th)?\b|\d{1,2}/\d{1,2}\b)',
+    r'[\s:,\-–—]*' + _POSTPONED_DAY,
+    re.IGNORECASE)
+# Prose has more ways to announce the new day. Nothing but the listed words may
+# stand before it: "a new date to be announced and will not take place on
+# October 8" names the old one. Not for titles, whose day is not compared with the
+# row: "(rain date 9/27)" there can be an offer made before the postponement.
+_POSTPONED_NEW_DATE_DESC_RE = re.compile(
+    r'\b(?:postponed(?:\s+from\b[^;!?\n]{1,40}?)?\s+(?:to|until|till)'
+    r'|(?:re-?scheduled|moved)(?:\s+from\b[^;!?\n]{1,40}?)?\s+(?:to|until|till|for|on)'
+    r'|now\s+(?:be\s+)?(?:held|scheduled|taking\s+place)\s+(?:on|for)'
+    r'|(?:new|make[\s-]?up|rain)\s+date)\b'
+    r'[\s:,\-–—]*(?:(?:is|of|on|for|the|(?:new|make[\s-]?up|rain)\s+date)\b[\s:,\-–—]*){0,4}'
+    + _POSTPONED_DAY,
     re.IGNORECASE)
 _POSTPONED_KEEP_RE = re.compile(
     r'\bpostponed\s+from\b'
@@ -4077,13 +4113,30 @@ _POSTPONED_KEEP_RE = re.compile(
     re.IGNORECASE)
 
 
-def _is_postponed_notice(name, description=None):
+def _is_postponed_notice(name, description=None, start_date=None):
     """True for a "POSTPONED" instance notice that carries no new date."""
     if not name or not _POSTPONED_MARKER_RE.search(name):
         return False
     if _POSTPONED_KEEP_RE.search(name) or _POSTPONED_NEW_DATE_RE.search(name):
         return False
-    return True
+    return not _is_on_new_date(description, start_date)
+
+
+def _is_on_new_date(description, start_date):
+    """True when `start_date` ("YYYY-MM-DD") is the new day the description gives."""
+    try:
+        row_day = datetime.strptime(start_date or '', '%Y-%m-%d')
+    except ValueError:
+        return False
+    for match in _POSTPONED_NEW_DATE_DESC_RE.finditer(description or ''):
+        found = match.groupdict()
+        month = found['month'] or found['month2']
+        month = _POSTPONED_MONTHS.index(month[:3].lower()) + 1 if month else int(found['month3'])
+        day = int(found['day'] or found['day2'] or found['day3'])
+        year = found['year'] or found['year2'] or found['year3']
+        if (month, day) == (row_day.month, row_day.day) and (not year or int(year) % 100 == row_day.year % 100):
+            return True
+    return False
 
 
 def _is_early_close_notice(name, description=None):
@@ -4255,7 +4308,7 @@ def _is_food_holiday_promo(name, description=None):
 #   vetoes      patterns that must NOT hit, each over 'name', 'desc' or 'both'
 #               (name + ' ' + description)
 #
-# — or a bespoke predicate `pred(name, description, location, sublocation)` for
+# — or a bespoke predicate `pred(name, description, location, sublocation, start_date)` for
 # the shapes a regex triple can't express (still gated by desc_mode).
 #
 # High precision by design; anything fuzzier belongs in
@@ -4280,7 +4333,7 @@ class _JunkRule:
         self.pred = pred
 
 
-def _junk_rule_fires(rule, name, description, location, sublocation):
+def _junk_rule_fires(rule, name, description, location, sublocation, start_date):
     if rule.desc_mode == 'present' and not description:
         return False
     if rule.desc_mode == 'blank' and not _description_is_blank(description):
@@ -4288,7 +4341,7 @@ def _junk_rule_fires(rule, name, description, location, sublocation):
     if rule.desc_mode == 'adds_nothing' and not _description_adds_nothing(name, description):
         return False
     if rule.pred is not None:
-        return bool(rule.pred(name, description, location, sublocation))
+        return bool(rule.pred(name, description, location, sublocation, start_date))
     subject = name.strip() if rule.strip_name else name
     for pattern, how in rule.name:
         if not getattr(pattern, how)(subject):
@@ -4303,8 +4356,8 @@ def _junk_rule_fires(rule, name, description, location, sublocation):
 
 
 def _pred(fn):
-    """Adapt a (name, description) helper to the four-argument pred signature."""
-    return lambda name, description, location, sublocation: fn(name, description)
+    """Adapt a (name, description) helper to the five-argument pred signature."""
+    return lambda name, description, location, sublocation, start_date: fn(name, description)
 
 
 _JUNK_RULES = (
@@ -4321,7 +4374,7 @@ _JUNK_RULES = (
     # Private venue buyout leaking off a room-booking calendar. The signal is the
     # sublocation; the blank description keeps a real described event safe.
     _JunkRule('private_buyout_sublocation', desc_mode='blank',
-              pred=lambda n, d, loc, sub: bool(sub and _PRIVATE_BOOKING_SUBLOC_RE.search(sub))),
+              pred=lambda n, d, loc, sub, start: bool(sub and _PRIVATE_BOOKING_SUBLOC_RE.search(sub))),
     # Bare generic name with no description at all -> placeholder junk.
     _JunkRule('bare_generic_name', _BARE_GENERIC_NAME_RE, how='fullmatch', strip_name=True,
               desc_mode='blank'),
@@ -4330,7 +4383,7 @@ _JUNK_RULES = (
     # "<generic place> #<number>", no description, no venue -> a scheduled slot
     # whose details have not been published yet.
     _JunkRule('serial_placeholder',
-              pred=lambda n, d, loc, sub: _is_serial_placeholder(n, d, loc)),
+              pred=lambda n, d, loc, sub, start: _is_serial_placeholder(n, d, loc)),
     # Library room-booking placeholder. Uses `adds_nothing` rather than `blank`:
     # these feeds echo the title into the body.
     _JunkRule('room_reservation', pred=_pred(_is_room_reservation)),
@@ -4369,8 +4422,10 @@ _JUNK_RULES = (
     _JunkRule('cancelled_space_prefix', pred=_pred(_is_cancelled_space_prefix)),
     # (5k''') "<Program> CANCELLED" upper-case suffix with no delimiter.
     _JunkRule('cancelled_caps_suffix', pred=_pred(_is_cancelled_caps_suffix)),
-    # (5k'') "POSTPONED" instance notices; a title carrying its new day survives.
-    _JunkRule('postponed_notice', pred=_pred(_is_postponed_notice)),
+    # (5k'') "POSTPONED" instance notices; a title carrying its new day survives,
+    # and so does a row on the new day its description gives.
+    _JunkRule('postponed_notice',
+              pred=lambda n, d, loc, sub, start: _is_postponed_notice(n, d, start)),
     _JunkRule('admin_deadline', pred=_pred(_is_admin_deadline)),
     _JunkRule('maintenance_tail_block', pred=_pred(_is_maintenance_tail_block)),
     _JunkRule('housing_corp_booking', pred=_pred(_is_housing_corp_booking)),
@@ -4480,7 +4535,7 @@ _JUNK_RULES = (
     # Chain-wide / nationwide marketing promotion -- the body says the offer runs
     # at every branch, so nothing is programmed at this venue on this date.
     _JunkRule('chainwide_promo', desc=_CHAINWIDE_PROMO_DESC_RE, desc_mode='present',
-              pred=lambda n, d, loc, sub: bool(
+              pred=lambda n, d, loc, sub, start: bool(
                   _CHAINWIDE_PROMO_DESC_RE.search(d)
                   and _PROMO_OFFER_DESC_RE.search(d)
                   and not _ATTENDABLE_OCCASION_NAME_RE.search(n)
@@ -4494,15 +4549,15 @@ _JUNK_RULES = (
     _JunkRule('one_on_one_service_desk', desc_mode='present', pred=_pred(_is_one_on_one_service_desk)),
     _JunkRule('card_member_exclusive', desc_mode='present', pred=_pred(_is_card_member_exclusive)),
     _JunkRule('private_booking_desc', (( _PRIVATE_BOOKING_DESC_RE, 'search'),), desc_mode='present',
-              pred=lambda n, d, loc, sub: bool(_PRIVATE_BOOKING_DESC_RE.search(d)
-                                               and _NOT_PUBLIC_DESC_RE.search(d))),
+              pred=lambda n, d, loc, sub, start: bool(_PRIVATE_BOOKING_DESC_RE.search(d)
+                                                      and _NOT_PUBLIC_DESC_RE.search(d))),
     _JunkRule('info_booth', _BOOTH_NAME_RE, desc=_BOOTH_MARKETING_DESC_RE),
     _JunkRule('congregate_meal', desc=_CONGREGATE_MEAL_DESC_RE,
               vetoes=((_MEAL_ATTENDABLE_NAME_RE, 'name'), (_MEAL_REAL_EVENT_DESC_RE, 'desc'))),
     _JunkRule('attraction_listing', desc_mode='present',
-              pred=lambda n, d, loc, sub: bool(_ATTRACTION_DESC_RE.search(d)
-                                               and _ATTRACTION_VISIT_RE.search(d)
-                                               and not _ATTRACTION_NAME_VETO_RE.search(n))),
+              pred=lambda n, d, loc, sub, start: bool(_ATTRACTION_DESC_RE.search(d)
+                                                      and _ATTRACTION_VISIT_RE.search(d)
+                                                      and not _ATTRACTION_NAME_VETO_RE.search(n))),
     _JunkRule('holiday_marker_closure', _HOLIDAY_MARKER_NAME_RE, desc=_CLOSURE_OBSERVANCE_DESC_RE,
               vetoes=((_HOLIDAY_ATTENDABLE_DESC_VETO_RE, 'desc'),)),
     _JunkRule('holiday_open_notice',
@@ -4571,14 +4626,18 @@ def strip_showing_ordinal(name):
     return stripped if stripped.strip() else name
 
 
-def which_junk_rule(name, description=None, location=None, sublocation=None):
-    """Label of the first `_JUNK_RULES` row that fires, or None."""
+def which_junk_rule(name, description=None, location=None, sublocation=None, start_date=None):
+    """Label of the first `_JUNK_RULES` row that fires, or None.
+
+    `start_date` ("YYYY-MM-DD") is read by the postponed rule only, which without
+    it drops a notice whose new day is in the description alone.
+    """
     if not name:
         return None
     name = normalize_registration_status(name)
     description = description or ''
     for rule in _JUNK_RULES:
-        if _junk_rule_fires(rule, name, description, location, sublocation):
+        if _junk_rule_fires(rule, name, description, location, sublocation, start_date):
             return rule.label
     return None
 
@@ -5173,6 +5232,20 @@ class _OccurrenceGroups:
             return not any(existing_online)
         return all(existing_online)
 
+    def named_run_apart(self, existing_key, event_name, normalized_event, row_loc):
+        """The row and the group are a weekly series and its named run (BL125).
+
+        Judged on every slot the page gives either title, so the order of the
+        rows does not matter."""
+        def slots(name, loc):
+            return self.evidence.get((name, loc), (None, ()))[1]
+
+        own = slots(normalized_event, row_loc)
+        return any(
+            named_run_beside_series(event_name, own, name, slots(_grouping_norm(name), loc))
+            for name, loc in {(r['name'], _group_loc_key(r)) for r in self.rows[existing_key]}
+            if _grouping_norm(name) != normalized_event)
+
     def accepts(self, existing_key, event_name, normalized_event, row_loc, row_url,
                 row_name_loc='', row_profile=None, row_sub=''):
         """Whether a row is another session of the group's event."""
@@ -5328,6 +5401,8 @@ class _OccurrenceGroups:
                 # BL25 A1: "<course> II" is not a date of "<course>".
                 if _trailing_sequence_marker_only(event_name, existing.get('name', '')):
                     return False
+                if self.named_run_apart(existing_key, event_name, normalized_event, row_loc):
+                    return False
                 return True
         return False
 
@@ -5467,6 +5542,14 @@ def group_event_occurrences(rows, source_url=None, location_refs=None,
             end_dates = [occ[2] for occ in occurrences if len(occ) > 2 and occ[2]]
             start_dates = [occ[0] for occ in occurrences if occ[0]]
             if end_dates and len(set(end_dates)) == 1 and len(set(start_dates)) > 3:
+                # A show's run end spans its other listed dates. A run none of
+                # them falls into (a weekend class among weekday ones, an
+                # anniversary week among twelve Mondays) is a session of its
+                # own and keeps its end (BL125).
+                days, runs = days_and_runs(occurrences)
+                if runs and not any(first < day <= last for first, last in runs
+                                    for day in days | {start for start, _ in runs}):
+                    continue
                 # Same end_date for many different start_dates = run end date
                 # Clear the end_date from all occurrences
                 for occ in occurrences:
@@ -10692,6 +10775,7 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
     dated_per_event = Counter(_event_key(r) for r in parsed_rows
                               if r.get('start_date') or r.get('end_date'))
     dated_slots = [dated_per_event[_event_key(r)] for r in parsed_rows]
+    open_ranges = occurrence_provenance.open_range_starts(crawled_content)
 
     for row_index, row_dict in enumerate(parsed_rows):
         # Sanitize fields
@@ -10731,7 +10815,8 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
         junk_rule = which_junk_rule(row_dict.get('name', ''),
                                     row_dict.get('description', ''),
                                     row_dict.get('location', ''),
-                                    row_dict.get('sublocation', ''))
+                                    row_dict.get('sublocation', ''),
+                                    (row_dict.get('start_date') or '').strip())
         if junk_rule:
             _reject('non_event_junk', f'Matched non-event junk rule: {junk_rule}')
             continue
@@ -10788,7 +10873,8 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
 
         if not row_dict.get('missing_date'):
             ok, reason = filter_by_date(row_dict, current_date, future_limit_date,
-                                        dated_slots=dated_slots[row_index])
+                                        dated_slots=dated_slots[row_index],
+                                        open_ranges=open_ranges)
             if not ok:
                 if reason in ('end_in_past', 'start_too_future', 'duration_too_long',
                               'placeholder_span'):
@@ -10871,6 +10957,7 @@ def process_events(cursor, connection, crawl_result_id, website_name, run_date_s
     events = group_event_occurrences(
         processed_rows, source_url, location_refs=location_refs,
         location_addresses=location_addresses_for(locations_map, location_refs))
+    link_sessions.add_card_sessions(events, crawled_content)
 
     # Last-resort URL: an event with no URL at all is dropped by the exporter, so
     # a rejected event-specific URL must not be able to turn a real event into an

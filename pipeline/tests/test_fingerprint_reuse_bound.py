@@ -4,7 +4,7 @@ A byte-stable page used to be extracted exactly ONCE, ever: every later crawl
 matched its `content_hash` and copied that first extraction verbatim. Fine for the
 page's content, wrong for the DATE WINDOW, which slides — an event beyond
 FUTURE_WINDOW_DAYS when the hash was first cached was rejected as
-`start_too_future` then, and never re-offered. Observed on w2813 Crown Hill, whose
+`start_too_future` then, and never re-offered. Observed on Crown Hill, whose
 November and December shows were on the page all along and never published.
 
 The fix has two halves that ONLY work together:

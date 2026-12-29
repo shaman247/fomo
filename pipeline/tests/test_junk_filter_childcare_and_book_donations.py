@@ -21,14 +21,14 @@ def rule(name, description=None):
 class ChildcareAmenityTests(unittest.TestCase):
 
     def test_bare_titles_with_no_body_are_dropped(self):
-        # w3278 "Child Care" x20, w2770 "Nursery", w1668 "Childcare", w1419
+        # "Child Care" x20, "Nursery", "Childcare",
         # "Nursery Care" -- all with the merged placeholder body.
         for name in ('Child Care', 'Nursery', 'Childcare', 'Nursery Care',
                      'Nursery - Childcare'):
             with self.subTest(name=name):
                 self.assertEqual(rule(name, 'No description available.'), 'childcare_amenity')
                 self.assertEqual(rule(name, None), 'childcare_amenity')
-        # w2770 placeholder body.
+        # Placeholder body.
         self.assertEqual(rule('Nursery', 'Stay tuned for more information.'),
                          'childcare_amenity')
 
@@ -47,7 +47,7 @@ class ChildcareAmenityTests(unittest.TestCase):
                 self.assertEqual(rule(name, desc), 'childcare_amenity')
 
     def test_during_performances_and_events(self):
-        # Hudson Valley Shakespeare (w1668): the extended during-wording.
+        # Hudson Valley Shakespeare: the extended during-wording.
         self.assertEqual(rule(
             'Childcare', 'Childcare is offered during selected Hudson Valley Shakespeare '
                          'Festival events.'), 'childcare_amenity')
@@ -88,7 +88,7 @@ class BookDonationWindowTests(unittest.TestCase):
             ('The Friends of the Plumsted Library Book Donation/Drop-Off',
              'Drop off gently used, mold-free books, CDs, DVDs, puzzles, audiobooks on CD, '
              'and video games at the trailer behind Plumsted Library.'),
-            # w3530: the body is the sale's own blurb; the dates (Sep 16-23) are
+            # The body is the sale's own blurb; the dates (Sep 16-23) are
             # the intake window before the Sep 24-28 sale.
             ('Friends Book Sale Donations',
              'Sale Dates: September 24-28 Shoppers will find a large selection of books and '

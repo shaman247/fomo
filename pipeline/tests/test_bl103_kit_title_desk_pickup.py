@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """BL103: kits titled only "<Month> <Name> Kit" whose body says to collect the
-kit at a desk are distributions, not gatherings (Oceanside Library w5247,
+kit at a desk are distributions, not gatherings (Oceanside Library,
 events 315432 / 315478 "January/February Alphabits Kit (3 - 5 years)").
 
 Measured 2026-11-24: over the 696 events with "kit" in the name the second arm

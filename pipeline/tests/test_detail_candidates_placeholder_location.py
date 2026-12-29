@@ -42,7 +42,7 @@ class TestPlaceholderLocationIsCandidate(unittest.TestCase):
                 "INSERT INTO crawl_events (id, crawl_result_id, name, url, location_name,"
                 " description, detail_crawl_attempts, created_at)"
                 " VALUES (?, 1, ?, ?, ?, 'A real description.', 0, ?)",
-                (ce_id, name, f'https://www.archny.org/events/e{ce_id}', loc, FRESH_AT))
+                (ce_id, name, f'https://www.diocese.example/events/e{ce_id}', loc, FRESH_AT))
             self.conn.execute(
                 "INSERT INTO crawl_event_occurrences (crawl_event_id) VALUES (?)", (ce_id,))
         self.conn.commit()

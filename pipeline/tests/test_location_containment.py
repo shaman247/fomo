@@ -1,6 +1,6 @@
 """Campus/venue containment and the merger's location re-pin rule (2026-10-07).
 
-Lincoln Center Presents w4833 is linked to the campus row 493, so a source row
+Lincoln Center Presents is linked to the campus row 493, so a source row
 that only said "Lincoln Center" re-pinned Hania Rani 220582 off David Geffen
 Hall 248, and the OSL Koch Theater programs never left 493 for 249.
 """
@@ -110,7 +110,7 @@ class ContainmentTests(unittest.TestCase):
 class RepinTests(unittest.TestCase):
     def setUp(self):
         self.lc = containment()
-        self.linked = {CAMPUS}   # Lincoln Center Presents w4833
+        self.linked = {CAMPUS}   # Lincoln Center Presents
 
     def repin(self, current, incoming, linked=None):
         return should_repin_location(current, incoming,

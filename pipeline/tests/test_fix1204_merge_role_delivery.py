@@ -1,7 +1,7 @@
 """fix1204 (2026-12-04): volunteer roles and online/in-person siblings in the merge.
 
-1. NYRR w6094 lists one row per volunteer job, "<race> - Volunteers: <role>".
-   From cr 147067 the containment tiers put roles on the bare race ("NYRR
+1. NYRR lists one row per volunteer job, "<race> - Volunteers: <role>".
+   The containment tiers put roles on the bare race ("NYRR
    Midnight Run" took Bag Check, Post-Race Amenities, ... with their 10pm shift
    times) and the website fallback put Gridiron's Bag Check, Course Marshal and
    Fluid Station on its Ambassador row. `_volunteer_roles_differ` makes a role

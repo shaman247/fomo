@@ -33,7 +33,7 @@ pipeline/sources/*.js
 
 # Tests whose subject is itself gitignored — one per area under
 # pipeline/tests/untracked/ (sources/ for plugin tests, scripts/ for local-only
-# script tests). They import their subject at module scope, so on a checkout
+# script tests, sites/ for one site's setup and copies of real pages). They import their subject at module scope, so on a checkout
 # without it they ERROR during discovery (`unittest discover` imports every
 # test_*.py) rather than skipping — one missing plugin would fail the whole
 # suite. Put a new test here whenever `git check-ignore` claims its subject.

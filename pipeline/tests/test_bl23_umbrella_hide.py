@@ -78,7 +78,7 @@ KOU = umbrella('Kou Records at Blank Forms—Fall 2026 season',
 KOU_PROGRAMS = [child(21, 'Drew McDowall: Coil', [day(d(11, 10), '7:30pm')], 'Concert', 638,
                       'Part of the Kou Records season at Blank Forms.'),
                 child(22, 'Oren Ambarchi trio', [day(d(11, 12), '7:30pm')], 'Concert', 638,
-                      urls=['https://www.blankforms.org/events/kou-records-oren-ambarchi']),
+                      urls=['https://www.forms.example/events/kou-records-oren-ambarchi']),
                 child(23, 'Kou Records: Laetitia Sonami', [day(d(11, 14), '7:30pm')],
                       'Concert', 638)]
 # The live e284908 "children" (2026-10-23 replay): Keiji Haino's own Blank Forms
@@ -86,11 +86,11 @@ KOU_PROGRAMS = [child(21, 'Drew McDowall: Coil', [day(d(11, 10), '7:30pm')], 'Co
 HAINO_RESIDENCY = [
     child(21, 'Keiji Haino solo & duo with Loren Connors', [day(d(11, 10), '7:30pm')],
           'Concert', 638, 'Keiji Haino performs as part of his Blank Forms residency.',
-          ['https://www.blankforms.org/events/keiji-haino-solo-duo-with-loren-connors']),
+          ['https://www.forms.example/events/keiji-haino-solo-duo-with-loren-connors']),
     child(22, 'Keiji Haino & special guest', [day(d(11, 12), '7:30pm')], 'Concert', 638,
-          urls=['https://www.blankforms.org/events/keiji-haino-special-guest']),
+          urls=['https://www.forms.example/events/keiji-haino-special-guest']),
     child(23, 'Fushitsusha', [day(d(11, 14), '7:30pm')], 'Concert', 638,
-          urls=['https://www.blankforms.org/events/fushitsusha'])]
+          urls=['https://www.forms.example/events/fushitsusha'])]
 
 # Rossellini 120 (Film Forum, e302792, hidden by the rc1023d merge and restored
 # by hand): a declared series naming no titles, "covered" by the venue's
@@ -103,18 +103,18 @@ ROSSELLINI = umbrella(
 FILM_FORUM_OTHERS = [
     child(302801, "Lady Windermere's Fan", [day(d(11, 23), '6:30pm')],
           description='No description available.',
-          urls=['https://my.filmforum.org/lady-windermeres-fan/53572']),
+          urls=['https://my.cinema.example/lady-windermeres-fan/53572']),
     child(302802, 'Pinocchio', [day(d(11, 29), '11am')], description='No description available.',
-          urls=['https://my.filmforum.org/pinocchio-ffjr/52519']),
+          urls=['https://my.cinema.example/pinocchio-ffjr/52519']),
     child(302803, 'The Marriage Circle', [day(d(11, 30), '6pm')],
           description='No description available.',
-          urls=['https://my.filmforum.org/the-marriage-circle/53574']),
+          urls=['https://my.cinema.example/the-marriage-circle/53574']),
     child(302804, "The Bells of ST. Mary's", [day(d(12, 6), '11am')],
           description='No description available.',
-          urls=['https://my.filmforum.org/the-bells-of-st-marys-ffjr/52521']),
+          urls=['https://my.cinema.example/the-bells-of-st-marys-ffjr/52521']),
     child(302805, "I Don't Want to Be a Man", [day(d(12, 7), '6:10pm')],
           description='No description available.',
-          urls=['https://my.filmforum.org/i-dont-want-to-be-a-man/53576']),
+          urls=['https://my.cinema.example/i-dont-want-to-be-a-man/53576']),
 ]
 
 
@@ -138,7 +138,7 @@ class PlanUmbrellaHideTests(unittest.TestCase):
 
     def test_rossellini_series_with_its_own_films_is_hidden(self):
         films = [child(91, 'Rome Open City', [day(d(11, 20), '7pm')],
-                       urls=['https://filmforum.org/series/rossellini/rome-open-city']),
+                       urls=['https://cinema.example/series/rossellini/rome-open-city']),
                  child(92, 'Stromboli', [day(d(11, 27), '7pm')],
                        description='Part of our Rossellini 120 retrospective.'),
                  child(93, 'Rossellini: Journey to Italy', [day(d(12, 9), '7pm')])]
@@ -147,7 +147,7 @@ class PlanUmbrellaHideTests(unittest.TestCase):
     def test_identity_rows_alone_must_still_cover(self):
         # One identity row plus unrelated films that reach the edges: keep.
         films = [child(91, 'Rome Open City', [day(d(11, 27), '7pm')],
-                       urls=['https://filmforum.org/series/rossellini/rome-open-city'])]
+                       urls=['https://cinema.example/series/rossellini/rome-open-city'])]
         action, detail = plan(ROSSELLINI, films + FILM_FORUM_OTHERS)
         self.assertEqual(action, 'keep')
         self.assertNotIn('e91', detail)
@@ -254,10 +254,10 @@ class PlanUmbrellaHideTests(unittest.TestCase):
         # ... but its own films (BAM slugs /film/2026/area-coded-<title>) do,
         # and a new release on the same dates is left out of the cover.
         films = [child(c['id'], c['name'], c['occurrences'],
-                       urls=[f"https://www.bam.org/film/2026/area-coded-{c['id']}"])
+                       urls=[f"https://www.academy.example/film/2026/area-coded-{c['id']}"])
                  for c in GREAVES_FILMS]
         other = child(19, 'Wild Horse Nine', [day(d(10, 24), '7pm')],
-                      urls=['https://www.bam.org/film/2026/wild-horse-nine'])
+                      urls=['https://www.academy.example/film/2026/wild-horse-nine'])
         self.assertEqual(plan(week, films + [other]), ('hide', [11, 12, 13, 14]))
 
     def test_team_season_name_declares(self):
@@ -415,7 +415,7 @@ class HideCoveredUmbrellasDbTests(unittest.TestCase):
         for film in FILM_FORUM_OTHERS:
             self.add(film)
         self.add(child(91, 'Rome Open City', [day(d(11, 21), '7pm')],
-                       urls=['https://filmforum.org/series/rossellini/rome-open-city']))
+                       urls=['https://cinema.example/series/rossellini/rome-open-city']))
         self.add(child(92, 'Journey to Italy', [day(d(12, 8), '7pm')],
                        description='A Rossellini 120 screening.'))
         decisions, out = self.run_step([50])

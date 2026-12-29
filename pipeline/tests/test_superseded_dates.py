@@ -1,7 +1,7 @@
 """Future dates only a superseded crawl ever listed (db.prune_superseded_dates).
 
 The merge only adds occurrences, so when a website moves to a better source the
-dates the old one invented survive: Laugh Tour w1367's homepage synthesized
+dates the old one invented survive: Laugh Tour's homepage synthesized
 weekly shows on Thanksgiving, Christmas and New Year's Day that the Ticket
 Tailor feed replacing it never listed (16 dates removed by hand, 2026-10-07).
 Runs the real SQL through test_archival's SQLite shim.

@@ -3,8 +3,8 @@
 Two closed-audience events reached the live map and were reported by the user:
 
     220070  AI Incubator for Solopreneurs | Work Session | MEMBERS ONLY
-            (w662 Fabrik DUMBO)
-    207564  New Student Orientation                 (w536 Pratt Institute)
+            (Fabrik DUMBO)
+    207564  New Student Orientation                 (Pratt Institute)
 
 Both are real, attendable occasions — but not attendable by the general
 public, so they don't belong on the map. Each capped a long hand-suppression

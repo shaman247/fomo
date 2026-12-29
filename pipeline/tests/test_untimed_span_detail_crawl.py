@@ -1,7 +1,7 @@
 """Untimed listing spans get their own page fetched, and its sessions replace them.
 
 Found 2026-10-07 by the Gothamist October music cross-reference: Park Avenue
-Armory (w224) 196536 "Music for 18 Musicians: Staged Variations" was one
+Armory 196536 "Music for 18 Musicians: Staged Variations" was one
 untimed 10/14–10/18 occurrence while its own page lists Wed–Sat 7pm and Sun
 3pm. Six crawl_events all had detail_crawl_attempts = 0: a row with dates, a
 description and a real venue was never a detail candidate, and the
@@ -29,7 +29,7 @@ from schedule_envelopes import refined_envelopes
 from tests.test_archival import _ShimCursor
 from tests.test_detail_crawl_candidates import SCHEMA, FRESH_AT, RECRAWL_AT, STALE_AT
 
-URL = 'https://www.armoryonpark.org/season-events/2026-season/music-for-18-musicians-staged-variations/'
+URL = 'https://www.armory.example/season-events/2026-season/music-for-18-musicians-staged-variations/'
 NAME = 'Music for 18 Musicians: Staged Variations'
 SPAN = ('2026-10-14', '', '2026-10-18', '')
 SESSIONS = [('2026-10-14', '7pm', None, ''), ('2026-10-15', '7pm', None, ''),
@@ -141,7 +141,7 @@ class TestUntimedSpanCandidates(unittest.TestCase):
         self.assertEqual(skipped, [1])
 
     def test_sessions_from_another_publisher_beside_the_range_still_fetch(self):
-        # 196536 on 2026-10-07: MSM w1036 added the five sessions, the range stayed.
+        # 196536 on 2026-10-07: MSM added the five sessions, the range stayed.
         self._add(1)
         self._event(rows=(SPAN,) + tuple(SESSIONS))
         self.assertEqual(self._ids(), {1})
@@ -166,16 +166,16 @@ class TestUntimedSpanCandidates(unittest.TestCase):
     def test_site_cap_still_applies(self):
         os.environ['DETAIL_CRAWL_SITE_CAP'] = '2'
         for i in range(1, 5):
-            url = f'https://www.armoryonpark.org/e/{i}'
+            url = f'https://www.armory.example/e/{i}'
             self._add(i, url=url, name=f'Recital {i}')
             self._event(event_id=100 + i, url=url, name=f'Recital {i}')
         self.assertEqual(self._ids(), {1, 2})
 
     def test_revalidation_scope_is_respected(self):
         self._add(1)
-        self._add(2, url='https://www.armoryonpark.org/e/other', name='Other Recital')
+        self._add(2, url='https://www.armory.example/e/other', name='Other Recital')
         self._event()
-        self._event(event_id=2, url='https://www.armoryonpark.org/e/other', name='Other Recital')
+        self._event(event_id=2, url='https://www.armory.example/e/other', name='Other Recital')
         self.assertEqual(self._ids(crawl_event_ids=[2]), {2})
 
 
@@ -220,7 +220,7 @@ class TestRefinedEnvelopes(unittest.TestCase):
 
     def test_range_claimed_by_a_second_publisher_is_kept(self):
         self.assertFalse(self.plan([source(1, [PSPAN]), source(2, [PSPAN], website=1036,
-                                                               url='https://msmnyc.edu/x'),
+                                                               url='https://conservatory.example/x'),
                                     source(3, PSESSIONS)]))
 
     def test_no_provenance_no_removal(self):
@@ -235,7 +235,7 @@ class TestRefinedEnvelopes(unittest.TestCase):
         other = (date(2026, 10, 16), '', date(2026, 10, 20), '')
         self.assertFalse(self.plan([source(1, [PSPAN]), source(2, PSESSIONS)], rows=[PSPAN, other] + PSESSIONS))
         self.assertFalse(self.plan([source(1, [PSPAN]), source(2, PSESSIONS),
-                                    source(3, [other], website=1036, url='https://msmnyc.edu/x')]))
+                                    source(3, [other], website=1036, url='https://conservatory.example/x')]))
 
     def test_other_venue_vetoes(self):
         self.assertFalse(self.plan([source(1, [PSPAN]), source(2, PSESSIONS, location=493)]))

@@ -135,6 +135,12 @@ historical source URLs intact and expire when the reviewed event state changes.
 An exact publisher/title/URL/date venue override can preserve an explicitly
 reviewed unknown venue without changing general venue fallback behavior.
 
+The export needs the table of `20261227_broken_links.sql`. It holds the event
+links that `scripts/check_main_links.py` opened and found unusable for a visitor
+(gone, finished, sign-in, certificate warning). They stay stored, because the
+merger recognises listings by them, and are left out of the export while the
+event has another link. Run the check without `--apply` first and read its report.
+
 `--ids` selects websites for crawling and candidate merging; post-merge duplicate
 cleanup also respects that selection. A forced web recrawl replaces older web
 captures in the new run's extraction scope, but preserves independently imported

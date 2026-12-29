@@ -4,6 +4,7 @@ from contextlib import ExitStack, redirect_stdout
 from datetime import date, timedelta
 import io
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import merger
+import site_profiles
 
 
 class SQLCursor:
@@ -98,9 +100,13 @@ class GroupedEventURLTests(unittest.TestCase):
         self.assertEqual(self.rows(), [(1, self.SECOND, 0)])
 
     def test_host_aliases_are_canonicalized_before_duplicate_checks(self):
-        self.seed('https://luma.com/class')
-        self.merge({'urls': ['https://lu.ma/class', 'https://luma.com/class', self.SECOND]})
-        self.assertEqual(self.rows(), [(1, 'https://luma.com/class', 0), (1, self.SECOND, 1)])
+        plugin = site_profiles.SiteProfile(
+            'alias', re.compile(r'^tickets\.example$'),
+            canonicalize_url=lambda url: url.replace('https://tix.example/', 'https://tickets.example/'))
+        self.seed('https://tickets.example/class')
+        with patch.object(site_profiles, 'PROFILES', [plugin]):
+            self.merge({'urls': ['https://tix.example/class', 'https://tickets.example/class', self.SECOND]})
+        self.assertEqual(self.rows(), [(1, 'https://tickets.example/class', 0), (1, self.SECOND, 1)])
 
 
 class GroupedURLMergePathTests(unittest.TestCase):

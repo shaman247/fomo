@@ -1,9 +1,6 @@
 """Per-site title exclusions applied before chunking (BL37, 2026-10-12).
 
-The Dram Shop's Eventbrite organizer feed (w5053, cr-131206) is ~99% recurring
-food/drink specials. Measured on that capture: 259 excluded records, 169,770 ->
-18,841 chars, 8 chunked packets -> 1 single call, all 3 real events kept. The
-card excerpts below are trimmed from it.
+A bar's organizer feed can be almost all recurring food and drink specials.
 """
 from pathlib import Path
 import sys
@@ -13,10 +10,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import extractor as ex
 
 PATTERNS = ex.parse_title_exclusions(
-    '^The Best Happy Hour in Park Slope!?$\n'
+    '^The Best Happy Hour in Elm Park!?$\n'
     '^Weekday Lunch & Happy Hour!?$\n'
     '\n'
-    '^Tex-Mex Brunch( in Crown Heights)?$\n'
+    '^Tex-Mex Brunch( in Oak Heights)?$\n'
     '^Taco Thursday$\n')
 
 
@@ -24,21 +21,21 @@ def card(title, slug, when):
     return (f'[![{title} primary image](https://img.evbuc.com/x/{slug}.jpg)]'
             f'(https://www.eventbrite.com/e/{slug}?aff=ebdsoporgprofile)\n'
             f'### [{title}](https://www.eventbrite.com/e/{slug}?aff=ebdsoporgprofile)\n'
-            f'{when}\nThe Dram Shop Bar\nFree\n'
+            f'{when}\nThe Corner Bar\nFree\n'
             f'_Save this event: {title}_ _Share this event: {title}_\n')
 
 
-PAGE = ('# The Dram Shop Bar\n'
+PAGE = ('# The Corner Bar\n'
         + card('Taco Thursday', 'taco-thursday-tickets-1', 'Thursday • 3:00 PM and 9+ more')
         + card('NBA Season Opener: 76ers @ KNICKS', 'nba-season-opener-2', 'Tue, Oct 20 • 7:00 PM')
         + 'October 24Saturday\n'
         + card('Weekday Lunch & Happy Hour!', 'weekday-lunch-3', 'Tomorrow • 11:00 AM and 9+ more')
-        + card('The Dram Shop Bar Annual Pumpkin Carving', 'pumpkin-4', 'Sat, Oct 24 • 11:00 AM')
-        + card('Tex-Mex Brunch in Crown Heights', 'tex-mex-5', 'Saturday • 11:00 AM and 9+ more')
+        + card('The Corner Bar Annual Pumpkin Carving', 'pumpkin-4', 'Sat, Oct 24 • 11:00 AM')
+        + card('Tex-Mex Brunch in Oak Heights', 'tex-mex-5', 'Saturday • 11:00 AM and 9+ more')
         + '## Eventbrite organizer API — upcoming events\n'
         + '### [Taco Thursday](https://www.eventbrite.com/e/taco-6)\n**Date** : October 15, 2026\n'
         + 'EVENT DETAIL URL: https://www.eventbrite.com/e/taco-6\n* * *\n'
-        + '### [Camp Friendship Brooklyn 1st annual Pancake Breakfast](https://www.eventbrite.com/e/pb-7)\n'
+        + '### [1st annual Pancake Breakfast](https://www.eventbrite.com/e/pb-7)\n'
         + '**Date** : November 1, 2026\nEVENT DETAIL URL: https://www.eventbrite.com/e/pb-7\n* * *\n')
 
 
@@ -60,7 +57,7 @@ class TitleExclusionTests(unittest.TestCase):
             self.assertNotIn(gone, text)
         for kept in ('NBA Season Opener', 'Tue, Oct 20', 'Annual Pumpkin Carving',
                      'Sat, Oct 24', 'Pancake Breakfast', 'November 1, 2026',
-                     'October 24Saturday', '# The Dram Shop Bar',
+                     'October 24Saturday', '# The Corner Bar',
                      '## Eventbrite organizer API'):
             self.assertIn(kept, text)
 

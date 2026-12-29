@@ -117,7 +117,7 @@ class TestOfferBundle(unittest.TestCase):
 class TestPurchaseDonationPromo(unittest.TestCase):
 
     def test_champions_for_charity(self):
-        # e341692 -- w1950.
+        # e341692.
         self.assertEqual('purchase_donation_promo', which_junk_rule(
             'Champions for Charity at Americana Manhasset',
             'Shop Americana Manhasset from Dec 3 - Dec 5 and 25% of your full '

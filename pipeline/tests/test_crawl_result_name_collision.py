@@ -9,10 +9,10 @@ site's, stored under the wrong `website_id`, while the losing site got a
 scheduling (`get_websites_to_crawl` keys off `last_crawled_at`) and starves its
 events of sources.
 
-Observed on 2026-08-17, run 326: w3501 "Caveat" finished at 05:22:17 and stamped
-itself; w180 "Caveat" finished at 05:22:42, wrote its content into w3501's
-cr-114535 (whose `crawled_at` then read 05:22:42, LATER than w3501's own
-last_crawled_at) and left w180 with a last_crawled_at and no row. 28 filename
+Observed on 2026-08-17, run 326: one "Caveat" website finished at 05:22:17 and stamped
+itself; another "Caveat" website finished at 05:22:42, wrote its content into the first one's
+row (whose `crawled_at` then read 05:22:42, LATER than that site's own
+last_crawled_at) and left the second with a last_crawled_at and no row. 28 filename
 collisions exist among enabled crawlable websites.
 """
 

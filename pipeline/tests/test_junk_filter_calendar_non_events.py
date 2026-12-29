@@ -5,7 +5,7 @@ classifier labelling them UNKNOWN:
 
   * Academic / registrar calendar milestones — seven Long Island University rows
     hand-suppressed on 2026-08-06 (211669-211675) and e214913 on 2026-08-09.
-    NYU (w590) and Bronx Community College (w2952) emit the same shape
+    NYU and Bronx Community College emit the same shape
     continuously. Measured over all 183,900 events: 71 matches, all of them
     registrar/school-calendar markers, exactly ONE currently live (117776 "Last
     Day of Summer 2026 5W1 Instruction / Final Exams", itself junk), zero false
@@ -211,7 +211,7 @@ class TestDarkNightNotices(unittest.TestCase):
 class TestMonthCalendarPlaceholders(unittest.TestCase):
     """A venue's own monthly CALENDAR page extracted as if it were an event.
 
-    e221887 "The Stone at The New School: September Calendar" (w653) — venue
+    e221887 "The Stone at The New School: September Calendar" — venue
     boilerplate for a description, one occurrence spanning the whole month
     (2026-09-01 → 2026-09-30) — reached the map and was only caught by the
     event-type classifier labelling it UNKNOWN on 2026-08-17. **The shape
@@ -262,7 +262,7 @@ class TestMonthCalendarPlaceholders(unittest.TestCase):
         """A bare `calendar$` rule kills three real rows; the month spares them.
 
         e217078 (LIVE) is a Queens Library craft program, e143159 a real panel
-        at Printed Matter, and e17132 is Atom Egoyan's FILM "Calendar" at w986.
+        at Printed Matter, and e17132 is Atom Egoyan's FILM "Calendar" at a cinema.
         """
         cases = [
             ('Back-to-School: Design you Own Calendar',
@@ -295,8 +295,7 @@ class TestMonthCalendarPlaceholders(unittest.TestCase):
     def test_month_less_venue_listing_placeholders_stay_unfiltered(self):
         """A DIFFERENT shape, deliberately left alone.
 
-        "Chelsea Studio Calendar" (w1190, 20 rows) and "Event Calendar"
-        (w1979) really are junk, but the only name gate that takes them also
+        "Chelsea Studio Calendar" (20 rows) and "Event Calendar" really are junk, but the only name gate that takes them also
         takes the film and the two craft programs above. They stay on the
         human-review path.
         """

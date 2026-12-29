@@ -1,7 +1,7 @@
 """BL72 (b): a stale location label a source wrote at a venue the event has left.
 
 `resolve_stale_location_name` never rewrote a label any source had written, so
-a Middle Country PL w6058 program re-pinned to Selden 12083 kept "Middle
+a Middle Country PL program re-pinned to Selden 12083 kept "Middle
 Country Public Library Centereach" because its first source resolved to
 Centereach 12082 (64 rows by hand on 2026-10-17). Condition 1: the label's
 writers are set aside when every one resolved to another venue and some source
@@ -109,7 +109,7 @@ class ConditionOneTests(unittest.TestCase):
 
 
 MCPL = 6058
-URL = 'https://mcplibrary.events.mylibrary.digital/event?id=370337'
+URL = 'https://lib-six.events.mylibrary.digital/event?id=370337'
 NAME = 'SNAP Enrollment'
 
 

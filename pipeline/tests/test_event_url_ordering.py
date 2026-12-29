@@ -22,12 +22,12 @@ TODAY = date(2026, 8, 17)
 class TestUrlEmbeddedDate(unittest.TestCase):
     def test_iso_and_us_day_precision_dates_parse(self):
         cases = {
-            "https://stpaulandstandrew.org/event/wscah-86th-street-market-2-2/2026-08-11/":
+            "https://parish-three.example/event/wscah-86th-street-market-2-2/2026-08-11/":
                 date(2026, 8, 11),
             "https://www.nypl.org/events/programs/2026/08/03/chair-yoga": date(2026, 8, 3),
-            "https://www.brooklynmuseum.org/programs/member-mornings-2026/09-19-2026":
+            "https://www.museum-one.example/programs/member-mornings-2026/09-19-2026":
                 date(2026, 9, 19),
-            "https://calendar.aiany.org/2026/08/06/petals-and-pushcarts/": date(2026, 8, 6),
+            "https://calendar.architects.example/2026/08/06/petals-and-pushcarts/": date(2026, 8, 6),
         }
         for url, expected in cases.items():
             with self.subTest(url=url):
@@ -35,9 +35,9 @@ class TestUrlEmbeddedDate(unittest.TestCase):
 
     def test_bare_year_slugs_are_not_dates(self):
         """`/long-play-2026` read as Jan 1 would rank a live URL as expired."""
-        for url in ("https://bangonacan.org/long-play-2026/",
+        for url in ("https://ensemble.example/long-play-2026/",
                     "https://example.org/summer-2026",
-                    "https://www.brooklynmuseum.org/programs/member-mornings-iris-van-herpen-2026",
+                    "https://www.museum-one.example/programs/member-mornings-iris-van-herpen-2026",
                     "https://example.org/shows/a-true-york-comedy-experience-f06f6b5b"):
             with self.subTest(url=url):
                 self.assertIsNone(url_embedded_date(url))
@@ -51,20 +51,20 @@ class TestUrlEmbeddedDate(unittest.TestCase):
         picks up the slug's year, which is wrong the moment they disagree."""
         self.assertEqual(
             url_embedded_date(
-                "https://www.brooklynmuseum.org/programs/member-mornings-2025/09-19-2026"),
+                "https://www.museum-one.example/programs/member-mornings-2025/09-19-2026"),
             date(2026, 9, 19))
         self.assertEqual(
             url_embedded_date(
-                "https://www.brooklynmuseum.org/programs/member-mornings-2026/08-15-2026"),
+                "https://www.museum-one.example/programs/member-mornings-2026/08-15-2026"),
             date(2026, 8, 15))
 
 
 class TestOrderEventUrls(unittest.TestCase):
     def test_expired_primary_yields_to_the_next_upcoming_url(self):
         urls = [
-            "https://www.stmarkscomedy.com/shows/friday-night-laughs-2026-08-14-4c805c45",
-            "https://www.stmarkscomedy.com/shows/friday-night-laughs-2026-10-02-aaaa",
-            "https://www.stmarkscomedy.com/shows/friday-night-laughs-2026-09-04-c3fea67f",
+            "https://www.comedy-three.example/shows/friday-night-laughs-2026-08-14-4c805c45",
+            "https://www.comedy-three.example/shows/friday-night-laughs-2026-10-02-aaaa",
+            "https://www.comedy-three.example/shows/friday-night-laughs-2026-09-04-c3fea67f",
         ]
         self.assertEqual(order_event_urls(urls, TODAY), [urls[2], urls[0], urls[1]])
 
@@ -77,9 +77,14 @@ class TestOrderEventUrls(unittest.TestCase):
                 "https://x.org/e/2026-09-01/"]
         self.assertCountEqual(order_event_urls(urls, TODAY), urls)
 
-    def test_live_primary_is_left_alone(self):
-        """Only a demonstrably expired head moves — this is not a re-sort."""
+    def test_the_page_of_the_next_date_beats_one_of_a_later_date(self):
+        """Both pages say themselves which date they are for (user ruling 2026-12-27)."""
         urls = ["https://x.org/e/2026-09-01/", "https://x.org/e/2026-08-20/"]
+        self.assertEqual(order_event_urls(urls, TODAY), urls[::-1])
+
+    def test_a_date_inside_the_path_does_not_beat_a_live_primary(self):
+        """`/2026/08/20/story-time` is often the page of a whole month of dates."""
+        urls = ["https://x.org/2026/09/01/story-time", "https://x.org/2026/08/20/story-time"]
         self.assertEqual(order_event_urls(urls, TODAY), urls)
 
     def test_undated_primary_is_left_alone(self):

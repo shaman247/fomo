@@ -3528,8 +3528,8 @@ def build_tag_ancestor_map(cursor):
       - root_tags: set of normalized names for root tags (no parents, excl. Free/Virtual)
 
     Topic ancestry only: edges touching a Format-exclusive node (Format root,
-    categories, exclusive type leaves) are skipped, so Running never derives
-    Performance/Format. Format membership comes from event_type alone
+    former groups, exclusive type leaves) are skipped, so Running never derives
+    Format. Format membership comes from event_type alone
     (tag_facets, upsert_event_tags, scripts/sync_format_tags.py).
     """
     from tag_facets import FORMAT_EXCLUSIVE

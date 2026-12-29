@@ -1,6 +1,6 @@
 """Open-ended copies of timed slots collapse at grouping (2026-11-12).
 
-Art Studio NY (w6356) listings print "1pm" on the card and "1pm - 3pm" in the
+Art Studio NY listings print "1pm" on the card and "1pm - 3pm" in the
 detail block, so one crawl_event carried [d, 1pm, '', ''] beside
 [d, 1pm, '', '3pm']. The merger's (date, start, end_date) dedupe collapses
 that for an existing event, but a new event stored both rows.
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from processor import group_event_occurrences, drop_open_ended_copies
 
 NAME = 'Fear-Free Beginners Drawing Class (in-Person/ W. 72 Nyc Art Studio)'
-URL = 'https://theartstudiony.com/class/beginners-drawing'
+URL = 'https://art-studio.example/class/beginners-drawing'
 
 
 def _row(date, start, end):

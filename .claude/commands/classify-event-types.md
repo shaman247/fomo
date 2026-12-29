@@ -4,7 +4,7 @@ Populate the `events.event_type` column by classifying events against a fixed
 taxonomy. The classifier runs as Claude (no Gemini call), reading event name +
 description + venue + tags + occurrence shape and assigning one type per event.
 
-## Taxonomy (40 types + Other catch-all, 6 categories)
+## Taxonomy (40 types + Other catch-all, 11 groups)
 
 > The exact storable label strings are also defined in `pipeline/event_types.py`
 > (`VALID_EVENT_TYPES`) — the machine-readable single source of truth. When you
@@ -15,18 +15,30 @@ description + venue + tags + occurrence shape and assigning one type per event.
 > `Drop-In Service` "Walk-In Help". Always store the name used in this doc.
 
 The organizing question is **"what is the attendee doing?"** — orthogonal to
-content tags. A "Jazz Concert" is `Performance > Concert` + content tag `Jazz`;
-a "Jazz Workshop" is `Participatory > Workshop` + content tag `Jazz`. Same
+content tags. A "Jazz Concert" is `Concert` + content tag `Jazz`;
+a "Jazz Workshop" is `Workshop` + content tag `Jazz`. Same
 content, different *type*. **Do not introduce types that duplicate content
 tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
 
-### Performance — audience watches a billed showing
+The groups below are how the site lists the types (`EVENT_TYPES_BY_CATEGORY`,
+decisions.md "Event categories"). They are never stored: choose the type by its
+own description, not by the name of its group.
+
+### Shows — an audience watches a billed showing
 - **Concert** — billed musical act(s); attendee watches/listens
 - **Theater Show** — any billed stage performance: scripted play, dance, opera, drag, burlesque, magic, musical theater. (Genre lives in content tags.)
 - **Comedy Show** — stand-up, sketch, improv lineup billed as comedy
 - **Screening** — film/video with a fixed start time
-- **Sports** — physical, in-person game/match watched as spectator (esports is NOT Sports — see `Game`)
-- **Reading** — single-author or panel reading, book talk, poetry reading. Read-alouds for children are `Storytime`.
+
+### Classes — learn, make or train with someone who leads it
+- **Class** — instructor-led skill-building with a **curriculum or level**: language course, ceramics 101, dance level 2. Multi-session implied.
+- **Workshop** — **single-session** hands-on making (cocktails, bookbinding, mosaic). One-off making event with an instructor.
+- **Fitness** — yoga, run club, dance fitness, group exercise where the point is the body workout
+- **Camp** — multi-day immersive program, usually kids/teens
+
+### Activities — take part, on your own or with others
+- **Open Practice** — **recurring drop-in participatory with no curriculum or level**: figure drawing, jam session, open mic, social dance practica, meditation sits without religious framing, affinity-group swim/climb/skate sessions
+- **Game** — structured play with a win condition: trivia, MTG, bingo, scrabble, tournaments, **esports/LAN parties**
 - **Storytime** — a session where a **leader reads aloud to children**, usually with songs, rhymes or movement: storytime, toddler time, baby lapsit, bilingual storytime, Drag Story Hour, books-and-babies. (Added 2026-12-25: 706 of 997 `Reading` rows were children's storytimes, which hid the author readings and poetry.)
   **Boundary rules:**
   - An **author reading or book talk** → `Reading`, also for a children's author, unless the author simply leads the library's storytime.
@@ -37,16 +49,8 @@ tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
   - **Free play without a read-aloud** (Lapsit Playdate, open-play Toddler Time) → `Open Practice`. "Toddler Time" and "Baby Time" are used for both, so read the description.
   - Children **reading to someone** (Read to a Therapy Dog) → `Open Practice`/`Drop-In Service`: nobody leads a read-aloud.
   - **Storytelling for adults** → `Reading`, or `Theater Show` when it is a billed stage show.
-
-### Participatory — attendee is the active subject
-- **Class** — instructor-led skill-building with a **curriculum or level**: language course, ceramics 101, dance level 2. Multi-session implied.
-- **Workshop** — **single-session** hands-on making (cocktails, bookbinding, mosaic). One-off making event with an instructor.
-- **Camp** — multi-day immersive program, usually kids/teens
-- **Fitness** — yoga, run club, dance fitness, group exercise where the point is the body workout
-- **Game** — structured play with a win condition: trivia, MTG, bingo, scrabble, tournaments, **esports/LAN parties**
-- **Open Practice** — **recurring drop-in participatory with no curriculum or level**: figure drawing, jam session, open mic, social dance practica, meditation sits without religious framing, affinity-group swim/climb/skate sessions
 - **Volunteer** — labor-donation event (food pantry, park cleanup, tax prep, mentoring)
-- **Tasting** — a **guided sampling of food or drink is the main event**: wine/beer/whiskey/sake flights, cheese-and-wine pairings, distillery and cidery tastings, "meet the winemaker" pours, in-store bottle samplings. The attendee is actively sampling and evaluating, which is why this sits in Participatory rather than Browsable.
+- **Tasting** — a **guided sampling of food or drink is the main event**: wine/beer/whiskey/sake flights, cheese-and-wine pairings, distillery and cidery tastings, "meet the winemaker" pours, in-store bottle samplings. The attendee is actively sampling and evaluating, which is why this is not a `Market`.
   **Boundary rules** (added 2026-09-02 after ~120 events were found split four ways across `Workshop`/`Class`/`Pop-Up`/`Mixer` — the same venue's tastings were landing in different types, which made the Format facet useless for them):
   - Sampling is the **draw** → `Tasting`, whether or not instruction is explicit. Do NOT split on "was there a teacher": that was the accidental axis that produced the inconsistency.
   - You **make** something (blend your own, cook, cocktail-building class with a curriculum) → `Workshop`/`Class`.
@@ -56,47 +60,56 @@ tags** (e.g. no `Dance` type — a dance show is `Theater Show` + `Dance` tag).
   - **Tour + tasting** (added 2026-09-02 after the backfill hit this repeatedly): an **on-premises** tour-and-flight at the producer — distillery, winery, sake brewery — is a `Tasting`; a **neighborhood or vehicle** tour that includes tastings (food-cart tour, trolley tour, coffee walking tour, cider-tasting sail) stays `Tour`, because the itinerary is the product.
   - **Seated multi-course meals are not tastings.** A plated wine dinner, chef's table, or ticketed guest-chef dinner is `Pop-Up`/`Party`/`Class` per its own draw, even when a winemaker presents between courses. The line is **flights and pours vs. a meal**.
   - **Demonstrations and certifications are not tastings**: a cooking demo with sampling is a `Talk`/`Class`; a server certification course is a `Class`.
-
-- **Drop-In Service** — show up to receive **individualized free service**: legal clinic, mock citizenship interview, drop-in resume help, library tech help, 1:1 consultations (career, design, HR), mobile health van, period pantry, community acupuncture by donation, free haircuts. Different from `Volunteer` (you receive, not give labor) and `Workshop` (no group instruction).
-- **Exam** — a scheduled sitting where the attendee is **formally assessed**: SAT/PSAT/ACT practice exams (in person or proctored online), certification and licensing exam sessions (amateur-radio VE session, civil service, notary). Different from `Class` (instruction *about* a test — "Citizenship Exam Prep", "SAT Prep Course" — is a `Class`, not an `Exam`) and from `Drop-In Service` (you are being measured, not served). An **audition** is not an Exam: it is a selection call, and is typed by what the attendee does on the day.
+- **Outing** — group outdoor activity not framed as instruction or place-learning: social bike ride, group skate, casual group walk
 - **Self-Paced Challenge** — a program you complete **on your own time across a published window**, with no session to attend: library reading challenges and reading logs, film challenges, "1,000 Books Before Kindergarten", Inktober drop-in prompts, decorate-at-home-and-return contests, photo challenges. The venue supplies the prompt, sheet, log or materials; the dates bound the window, not a gathering.
   - **The occurrence shape is the tell.** These rows carry a date span or bare dates with **no clock time**. A row with a start *time* is a scheduled session — type it `Workshop`/`Game`/`Class` by what happens in the room, however "Challenge" its name is ("Lego Challenge", "Engineering Challenge: Bridge Builders", "Chess Challenge").
   - **Boundary with the junk filter (they must agree):** an entry you simply *send in* — an open call with a submission deadline and nothing to do at the venue — is **not an event at all**; `processor.is_obvious_non_event`'s `open_call_contest` rule drops it upstream and it should never reach classification. The line is venue-side participation: "grab a challenge sheet at the library", "pick up your reading log", "stop by every day in October" → `Self-Paced Challenge`; "submit your ideas by December", "deadline to enter" → junk.
   - **Pick-up kits** (a craft, STEAM or "Alphabits" kit collected at a desk and done at home, no session; BL90, 315432/315478) → `Self-Paced Challenge`, never `Workshop`: nobody instructs and nothing happens in the room. A kit handed out *at* a timed, instructed session is that session's type (`Workshop`/`Class`). Most "Grab & Go" / "Take-Home Kit" titles never get here: `processor._is_take_home_kit` drops them upstream.
+- **Drop-In Service** — show up to receive **individualized free service**: legal clinic, mock citizenship interview, drop-in resume help, library tech help, 1:1 consultations (career, design, HR), mobile health van, period pantry, community acupuncture by donation, free haircuts. Different from `Volunteer` (you receive, not give labor) and `Workshop` (no group instruction).
+- **Exam** — a scheduled sitting where the attendee is **formally assessed**: SAT/PSAT/ACT practice exams (in person or proctored online), certification and licensing exam sessions (amateur-radio VE session, civil service, notary). Different from `Class` (instruction *about* a test — "Citizenship Exam Prep", "SAT Prep Course" — is a `Class`, not an `Exam`) and from `Drop-In Service` (you are being measured, not served). An **audition** is not an Exam: it is a selection call, and is typed by what the attendee does on the day.
 - **Voting** — **in-person voting at a designated poll site**: early-voting days, Election Day poll hours. A genuine dated civic occurrence with posted hours. Different from `Civic Meeting` (a poll site has no agenda and convenes nobody), `Drop-In Service` (a civic transaction you perform, not a service delivered to you), and `Volunteer` (poll-worker *shifts* are `Volunteer`). Voter-registration drives, candidate forums and "know your ballot" sessions are **not** Voting — they are `Drop-In Service`/`Civic Meeting`/`Talk`.
   - Prefer **one event with one occurrence per voting day** over one event per day. Nine consecutive "Early Voting Oct 24th … Nov 1st" rows for a single poll site is an extraction defect, not nine events.
 
-### Browsable — self-paced consumption of a curated environment
+### Exhibits — look around at your own pace
 - **Exhibition** — gallery/museum show with a defined open run. Static single-piece installations you view at your own pace live here too. (A *scripted, sensory, time-slotted* environment you move through is `Immersive Experience`, not Exhibition.)
+- **Immersive Experience** — a ticketed, time-slotted, multi-sensory environment or scenario the attendee is enveloped in: museum overnights, dining-in-the-dark, scent/sensory journeys, interactive narrative installations, immersive wellness retreats. Different from `Exhibition` (self-paced viewing of works on a run), `Theater Show` (no billed stage performance), and `Tour` (not place-learning). The event is sold as an "experience."
 - **Open House** — venue opens normally-gated space (museum free Fridays, school open house, open studios, artist-residency open hours)
+
+### Markets — go from stall to stall
 - **Market** — vendor-driven commerce: flea market, greenmarket, craft bazaar, vendor fair. Attendee browses to buy.
 - **Fair** — booth/table-walking convening where the attendee circulates among many exhibitors to gather information, meet representatives, or sign up: career/job fair, college or grad-school fair, resource or benefits fair, volunteer fair, health fair. Different from `Market` (vendors selling goods — a fair's tables recruit and inform rather than transact), `Exhibition` (curated works on view, not staffed booths), `Open House` (one venue opening its own doors, not many organizations convening in a hall), and `Festival` (multi-act programming sprawl — a "street fair" or "renaissance faire" is `Festival`/`Community Celebration` despite the name).
 - **Pop-Up** — venue hosts a one-off guest artist/vendor that doesn't fit the Market pattern: tattoo day at a bar, food pop-up at a brewery, plant giveaway, pet portrait session at a café. Different from `Market` (single guest, not vendor sprawl) and `Workshop` (no instruction).
-- **Immersive Experience** — a ticketed, time-slotted, multi-sensory environment or scenario the attendee is enveloped in: museum overnights, dining-in-the-dark, scent/sensory journeys, interactive narrative installations, immersive wellness retreats. Different from `Exhibition` (self-paced viewing of works on a run), `Theater Show` (no billed stage performance), and `Tour` (not place-learning). The event is sold as an "experience."
 
-### Social — open-ended gathering; being among others is the point
-- **Club Night** — DJ-driven late-night dancing. **Weekly recurring DJ + dancing → Club Night** regardless of "Party" in the name.
-- **Party** — themed celebratory social gathering: brunch party, holiday party, birthday, dance party that isn't a Club Night. Festive framing is the tell. Default Social bucket when nothing else fits **and the event is celebratory**.
-- **Mixer** — a **hosted, low-key gathering whose purpose is meeting people or being among a group**, with no celebratory or nightlife framing: coffee hours, member receptions, networking events, meet-and-greets, happy hours, speed-dating, newcomer socials, alumni/affinity socials. Typically daytime or early-evening, often organised by an institution (university office, museum membership, library, professional group). Different from `Party` (celebratory/festive — a Mixer is sociable but not a celebration), `Discussion Group` (a facilitated topic is the point — a Mixer has no agenda), `Talk` (no billed speaker), `Community Celebration` (public/civic occasion), and `Open House` (Browsable — touring a space, not meeting people).
-  **Gallery opening / closing / artist receptions are `Mixer`.** They are point-in-time social events where you look at work and meet people; the exhibition's own open run is a separate `Exhibition` row. Do not type a reception `Exhibition`.
-  **Speed dating and singles/friend-matching events are `Mixer`** — meeting people is the entire purpose.
-  **Watch the false friends.** "Happy hour" and "social" in a name are not sufficient: a happy hour with a **billed DJ or live act** is `Club Night`/`Concert`, a **bar crawl** is an `Outing`, a **paddle/hike/kayak social** is `Outing` or `Fitness`, a **co-working session** is `Open Practice`, and something like "Social Media Marketing" is a `Class`/`Talk` that merely contains the word.
-- **Benefit** — fundraiser / gala / awards ceremony with a **mixed program** (cocktails + auction + performance + dinner). Different from `Concert` (single billed perf), `Party` (celebration, no program), and `Mixer` (no fundraising, no program).
-- **Watch Party** — group viewing of a broadcast (World Cup, album listening)
+### Festivals — a big public occasion with many parts
 - **Festival** — multi-act, multi-day curated programming sprawl (film fest, multi-stage music fest, citywide arts week). NOT markets/bazaars (those are `Market`).
 - **Community Celebration** — a public, festive gathering marking a civic, seasonal, or milestone occasion with light mixed programming, open to all ages: anniversary celebrations, "X Day" community/neighborhood days, park/plaza celebrations, holiday family days, seasonal kickoffs ("Summer Celebration", "School's Out"). Different from `Festival` (multi-act/multi-day sprawl — Celebration is typically single-day and occasion-anchored), `Ceremony` (formal ritual observance — Celebration is festive, not ritual), `Party` (adult mixer/nightlife — Celebration is civic/family/public-occasion), and `Benefit` (no fundraising program).
 
-### Gathering — facilitated convening around topic/faith/function
+### Parties — being among others is the point
+- **Party** — themed celebratory social gathering: brunch party, holiday party, birthday, dance party that isn't a Club Night. Festive framing is the tell. The default for a social gathering when nothing else fits **and the event is celebratory**.
+- **Club Night** — DJ-driven late-night dancing. **Weekly recurring DJ + dancing → Club Night** regardless of "Party" in the name.
+- **Mixer** — a **hosted, low-key gathering whose purpose is meeting people or being among a group**, with no celebratory or nightlife framing: coffee hours, member receptions, networking events, meet-and-greets, happy hours, speed-dating, newcomer socials, alumni/affinity socials. Typically daytime or early-evening, often organised by an institution (university office, museum membership, library, professional group). Different from `Party` (celebratory/festive — a Mixer is sociable but not a celebration), `Discussion Group` (a facilitated topic is the point — a Mixer has no agenda), `Talk` (no billed speaker), `Community Celebration` (public/civic occasion), and `Open House` (touring a space, not meeting people).
+  **Gallery opening / closing / artist receptions are `Mixer`.** They are point-in-time social events where you look at work and meet people; the exhibition's own open run is a separate `Exhibition` row. Do not type a reception `Exhibition`.
+  **Speed dating and singles/friend-matching events are `Mixer`** — meeting people is the entire purpose.
+  **Watch the false friends.** "Happy hour" and "social" in a name are not sufficient: a happy hour with a **billed DJ or live act** is `Club Night`/`Concert`, a **bar crawl** is an `Outing`, a **paddle/hike/kayak social** is `Outing` or `Fitness`, a **co-working session** is `Open Practice`, and something like "Social Media Marketing" is a `Class`/`Talk` that merely contains the word.
+- **Watch Party** — group viewing of a broadcast (World Cup, album listening)
+- **Benefit** — fundraiser / gala / awards ceremony with a **mixed program** (cocktails + auction + performance + dinner). Different from `Concert` (single billed perf), `Party` (celebration, no program), and `Mixer` (no fundraising, no program).
+
+### Talks — listen to people speak
 - **Talk** — lecture, panel, single-topic informational session; audience listens. Industry panels (Tech Week) live here.
+- **Reading** — single-author or panel reading, book talk, poetry reading. Read-alouds for children are `Storytime`.
 - **Conference** — a **multi-speaker professional or academic convening with a programmed agenda** that attendees register for: conference, summit, symposium, convention, annual meeting with sessions. Usually half a day or longer, often multi-track or multi-day. Different from `Talk` (one lecture or one panel — a single industry panel during Tech Week is still `Talk`), `Fair` (an exhibitor/vendor floor you browse — a trade show without a session program), `Festival` (multi-act celebration), and `Civic Meeting` (governance agenda). A "summit" that is really one panel discussion is `Talk`.
+
+### Meetings — come together around a topic, a faith or a public matter
+- **Discussion Group** — discussion-based book club, support group, study circle, peer-led topical discussion. Repeating convening around shared interest, no liturgy and no governance agenda.
+- **Civic Meeting** — community board hearing, town hall, advocacy group meeting, governance session
 - **Service** — **religious** ritual requiring liturgy/ritual/clergy/consecrated space. Worship, Mass, vespers, sermon, zazen with a teacher, secular humanist Sunday platform.
 - **Ceremony** — **secular/civic** *formal/ritual* observance: flag raising, civic memorial, dedication, naming, swearing-in, awards ceremony without performance program. The defining mark is a ritual/formal moment, not festivity. A festive public occasion (anniversary party, "X Day" celebration, holiday family day) is `Community Celebration`, not Ceremony. Different from `Service` (religious), `Festival` (multi-act).
-- **Civic Meeting** — community board hearing, town hall, advocacy group meeting, governance session
-- **Discussion Group** — discussion-based book club, support group, study circle, peer-led topical discussion. Repeating convening around shared interest, no liturgy and no governance agenda.
 
-### Outing — bounded group experience anchored to a place
+### Tours — explore a place
 - **Tour** — docent-led or self-guided exploration of place: walking tour, garden tour, birding, factory tour
-- **Outing** — group outdoor activity not framed as instruction or place-learning: social bike ride, group skate, casual group walk
+
+### Sports — a game or match to watch
+- **Sports** — physical, in-person game/match watched as spectator (esports is NOT Sports — see `Game`)
 
 ### Catch-all
 - **Other** — Use ONLY when an event is genuinely a real event but none of the 40 types above describe its structure. Prefer the closest-fitting real type over `Other` whenever defensible. If `Other` accumulates a recurring pattern (3+ events of the same shape), the taxonomy probably needs a new type — flag it for review. Do NOT use `Other` for junk rows (closures, submission calls, marketing) — those go to `UNKNOWN`.
@@ -219,13 +232,17 @@ sweep in Mode B above is the sustaining mechanism for now.
 
 ## Valid type labels (exact strings for storage)
 
-`Concert`, `Theater Show`, `Comedy Show`, `Screening`, `Sports`, `Reading`, `Storytime`,
-`Class`, `Workshop`, `Tasting`, `Camp`, `Fitness`, `Game`, `Open Practice`, `Volunteer`, `Drop-In Service`,
-`Exam`, `Self-Paced Challenge`, `Voting`,
-`Exhibition`, `Open House`, `Market`, `Fair`, `Pop-Up`, `Immersive Experience`,
-`Club Night`, `Party`, `Mixer`, `Benefit`, `Watch Party`, `Festival`, `Community Celebration`,
-`Talk`, `Conference`, `Service`, `Ceremony`, `Civic Meeting`, `Discussion Group`,
-`Tour`, `Outing`,
+`Concert`, `Theater Show`, `Comedy Show`, `Screening`,
+`Class`, `Workshop`, `Fitness`, `Camp`,
+`Open Practice`, `Game`, `Storytime`, `Volunteer`, `Tasting`, `Outing`, `Self-Paced Challenge`, `Drop-In Service`, `Exam`, `Voting`,
+`Exhibition`, `Immersive Experience`, `Open House`,
+`Market`, `Fair`, `Pop-Up`,
+`Festival`, `Community Celebration`,
+`Party`, `Club Night`, `Mixer`, `Watch Party`, `Benefit`,
+`Talk`, `Reading`, `Conference`,
+`Discussion Group`, `Civic Meeting`, `Service`, `Ceremony`,
+`Tour`,
+`Sports`,
 `Other` (genuine event, no taxonomy fit — flag for review),
 `UNKNOWN` (not an event — closures, submissions, marketing).
 

@@ -1,7 +1,7 @@
 """BL25 items 1 and 2: the URL tier for a listing that lost its venue or time,
 or was retitled.
 
-1. NYC-DSA w591's 10-09 crawl lost venue and time for 42 canvass rows. They
+1. NYC-DSA's 10-09 crawl lost venue and time for 42 canvass rows. They
    landed on the organizer fallback (NYC-DSA Office, l1940) untimed, missed
    their twins at the greenmarkets (strict URL tier: shared date+time slot and
    venues within 2 km) and forked ("1 Candidate Canvass (2026-10-31)" 284891 vs
@@ -112,7 +112,7 @@ class RetitleTests(unittest.TestCase):
 
     def test_url_carrying_two_names_is_no_rename_evidence(self):
         # Carnegie's presenter page after a second concert bled onto it.
-        url = 'https://www.carnegiehall.org/calendar/2026/12/21/oratorio-society-of-new-york-0700pm'
+        url = 'https://www.concert-hall.example/calendar/2026/12/21/oratorio-society-of-new-york-0700pm'
         a = event(259702, 'Oratorio Society of New York: Fauré, Beethoven, Brahms & Barnes',
                   177, [('2026-12-21', '7pm')])
         b = event(283187, 'Oratorio Society of New York: Handel Messiah', 177,

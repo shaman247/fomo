@@ -157,7 +157,7 @@ class TestFingerprintCopyIsSuspect(unittest.TestCase):
                          [(3, 8000), (3, 8100), (2, 7900), (4, 8050)])
         self.assertFalse(_fingerprint_copy_is_suspect(cur, prior_id=1))
 
-    # --- floor rule: the polluted-median feedback loop (w1776) ---
+    # --- floor rule: the polluted-median feedback loop ---
 
     # Bloomingdale School of Music, 2026-08-20: per-state counts 1,0,7,5,7,0,1,1
     # on a page that stayed 125-127 KB. sorted → median 1.0, so the median rule's
@@ -181,7 +181,7 @@ class TestFingerprintCopyIsSuspect(unittest.TestCase):
         self.assertFalse(_fingerprint_copy_is_suspect(cur, prior_id=1))
 
     def test_collapsed_page_size_not_suspect(self):
-        # BWAC w2074: the page shrank 42 KB → 3.5 KB when the gallery emptied.
+        # BWAC: the page shrank 42 KB → 3.5 KB when the gallery emptied.
         # The old 22-event states are not evidence about a 3.5 KB page.
         cur = FakeCursor((2074, 0, 3547),
                          [(0, 3547), (1, 4084), (2, 4551), (2, 4552),
@@ -516,12 +516,12 @@ class ChunkBySizeHeadingBoundaryTests(unittest.TestCase):
     nothing about event records. Measured over 3 days of crawls, 24 chunk
     boundaries landed on a bare heading line across 15 websites: the event's
     name went to Gemini in one chunk and its date in the next, and the record
-    came back with `occurrences: null` (Elsewhere w75 "Klingande", cr 108131).
+    came back with `occurrences: null` (Elsewhere w75 "Klingande").
     """
 
     HEADINGS = [
         '  * ### [Klingande](https://example.com/klingande)',   # bulleted (w75)
-        '# [Rhythm & Booze](https://example.com/rb)',            # h1 link (Barbès w358)
+        '# [Rhythm & Booze](https://example.com/rb)',            # h1 link (Barbès)
         '#### [Late Show](https://example.com/late)',            # h4 link
         '### Members Preview',                                   # unlinked
         '1. ### [Numbered Show](https://example.com/n)',          # numbered
@@ -568,7 +568,7 @@ class ChunkBySizeHeadingBoundaryTests(unittest.TestCase):
         self.assertIn(body, chunks[1])
 
     def test_by_line_path_no_blank_lines(self):
-        """The Alamo Brooklyn shape (cr 108283): a document with NO blank lines
+        """The Alamo Brooklyn shape: a document with NO blank lines
         at all, so the whole page is one paragraph and the cap splits it BY
         LINE. That is what severed `### The Untouchables` from its
         `Showtimes: August 5, 2026 at 6:15pm` line."""
@@ -664,7 +664,7 @@ def _legacy_chunk_by_size(content, max_chars):
 
 class ChunkBySizeRecordBoundaryTests(unittest.TestCase):
     """Chunks must not end mid-record either — one line past the heading is the
-    same bug (Alamo Brooklyn w3253 "Where is the Friend's House?": heading +
+    same bug (Alamo Brooklyn "Where is the Friend's House?": heading +
     synopsis closed the chunk, `Showtimes: August 21, 2026 at 12:30pm` opened the
     next one). Everything after a closing chunk's last heading is carried
     forward, so every chunk after the first starts at a record boundary.
@@ -750,9 +750,9 @@ class ChunkBySizeRecordBoundaryTests(unittest.TestCase):
 class ChunkBySizeOversizedLineTests(unittest.TestCase):
     """A single line longer than max_chars used to become one whole chunk.
 
-    Measured over crawl run 293+: Skinny Dennis w4832 handed Gemini a single
+    Measured over crawl run 293+: Skinny Dennis handed Gemini a single
     303,877-char chunk (a minified `?format=json` calendar dump on one line)
-    and got 3 events back; Climate Cafe w489 178,332; Columbia w708 176,239.
+    and got 3 events back; Climate Cafe 178,332; Columbia 176,239.
     """
 
     def test_single_giant_line_is_split(self):
@@ -844,7 +844,7 @@ class SimpleOccurrenceEndDateTests(unittest.TestCase):
 
 
 class TestForceChunkedSetting(unittest.TestCase):
-    """w950 Nook: ~30 Eventbrite-API cards, estimate 32-34 (< LARGE_PAGE_THRESHOLD)
+    """Nook: ~30 Eventbrite-API cards, estimate 32-34 (< LARGE_PAGE_THRESHOLD)
     on 43 KB (< MAX_CHUNK_CHARS * 2) routed the page to a SINGLE call whose output
     budget cannot hold 30 events, so extracted_content collapsed 28,254 -> 7,290 ->
     8,383 chars across three crawls. `websites.force_chunked` names the site
@@ -1053,7 +1053,7 @@ class TestNoEventsVetoEvidenceGuard(unittest.TestCase):
     document, Gemini is never called, and the crawl is stored as a healthy
     0-event result.
 
-    Regression: w618 Freshkills renders a populated Tribe widget followed by an
+    Regression: Freshkills renders a populated Tribe widget followed by an
     empty embedded Eventbrite widget whose i18n string is "No Upcoming Events at
     this time." — four consecutive good crawls (100144, 101658, 103843, …) were
     discarded before a per-site js_code workaround landed on 2026-07-26.
@@ -1130,7 +1130,7 @@ class TestNoEventsVetoEvidenceGuard(unittest.TestCase):
         self.assertFalse(self._evidence(''))
         self.assertFalse(self._evidence(None))
 
-    # w5235 Slope Comics, crawl 130206 (2026-10-08): an empty signings widget
+    # Slope Comics, crawl 130206 (2026-10-08): an empty signings widget
     # above three undated weekly game nights.
     SLOPE_COMICS = (
         "# In store Signings TBA\n#### No upcoming events.\n"
@@ -1183,7 +1183,7 @@ class TestNoEventsVetoEvidenceGuard(unittest.TestCase):
         with mock.patch.object(extractor, 'db', FakeDb):
             prep = asyncio.run(extractor.prepare_extraction(
                 FakeCursor(), 130206, 'Slope Comics',
-                base_url='https://slopecomics.com/events'))
+                base_url='https://comics.example/events'))
         self.assertIsNone(prep.error)
         self.assertIsNone(prep.resolved_result)
         self.assertIn('EVERY friday', prep.content)
@@ -1429,7 +1429,7 @@ class TestVisionPromptCarriesTheFullPageText(unittest.TestCase):
         self.assertNotIn('For EACH event flyer/image', prompt)
 
     def test_empty_text_is_still_handled(self):
-        # Genuinely image-only sources (w1969 LTV Studios: 9 flyers, 263 chars)
+        # Genuinely image-only sources (LTV Studios: 9 flyers, 263 chars)
         # must keep working — they are the case vision exists for.
         self.assertIn('No additional text', self._prompt(''))
 
@@ -1677,7 +1677,7 @@ class TestPartialChunkFailureFailsClosed(unittest.TestCase):
 class ChunkPromptStatedDateBeatsRecurrenceTests(unittest.TestCase):
     """A date printed on the page must survive a recurrence rule.
 
-    w5156 pools.events prints an absolute date per listing (`**When**: Sun,
+    pools.events prints an absolute date per listing (`**When**: Sun,
     Aug 9 at 8:00pm`) AND a cadence in the body ("second Sunday of every
     month", "Second Mondays") or the name ("Monthly ..."). The old chunk prompt
     said `If an event is described as "monthly", "weekly", ... set
@@ -1737,7 +1737,7 @@ class ChunkPromptStatedDateBeatsRecurrenceTests(unittest.TestCase):
 class OccurrenceBudgetChunkingTests(unittest.TestCase):
     """A chunk's OUTPUT budget, not just its input size.
 
-    w944 The Tiny Cupboard's js_code emitted every upcoming date per club, so a
+    The Tiny Cupboard's js_code emitted every upcoming date per club, so a
     single 3 KB card demanded 60 occurrence objects. `chunk_content` measured
     only chars and record headings, so 13 such cards landed in one 29 KB chunk
     demanding ~780 occurrences — and the model returned `occurrences: null` for
@@ -2077,11 +2077,11 @@ class ListingContentHygieneTests(unittest.TestCase):
 
 
 class JsonFeedDatesKeepChunksTests(unittest.TestCase):
-    """2026-10-06: w4618 Hands Off NYC crawls Squarespace `calendar?format=json`.
+    """2026-10-06: a site crawled as Squarespace `calendar?format=json`.
     Its `upcoming[]` entries are dated ONLY by epoch-ms `startDate`/`endDate`
     values, so `prune_chunks` dropped 3 of 4 chunks (~10 of 11 upcoming events)
-    as chrome-only. The fixture is two real entries from crawl_results 129468,
-    bodies trimmed (note "October 15th": an ordinal is not a date token)."""
+    as chrome-only. The fixture has the shape of two real entries
+    (note "October 15th": an ordinal is not a date token)."""
 
     FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'squarespace_upcoming_epoch_chunk.txt'
     TODAY = date(2026, 10, 6)
@@ -2141,15 +2141,15 @@ class JsonFeedDatesKeepChunksTests(unittest.TestCase):
 
 
 class EmptyApiPayloadTests(unittest.TestCase):
-    """2026-10-06: w6019's Luma feed answered `{"entries":[],"has_more":false}`
+    """2026-10-06: one site's Luma feed answered `{"entries":[],"has_more":false}`
     (crawl_results 129298, 152 bytes). The `< MIN_CONTENT_SIZE` guard failed the
     crawl result as a "likely failed crawl", which stopped the whole `--ids` run.
     An explicitly empty API document is a successful 0-event crawl."""
 
     LUMA = ('https://api.lu.ma/calendar/get-items?calendar_api_id=cal-OG2J09fbB8KMMeG'
             '&period=future&pagination_limit=100\n\n```\n{"entries":[],"has_more":false}\n```\n\n\n\n')
-    TRIBE = ('https://photodom.nyc/wp-json/tribe/events/v1/events?per_page=50\n\n```\n'
-             '{"events":[],"rest_url":"https:\\/\\/photodom.nyc\\/wp-json\\/tribe\\/events\\/v1\\/events\\/'
+    TRIBE = ('https://photo-shop.example/wp-json/tribe/events/v1/events?per_page=50\n\n```\n'
+             '{"events":[],"rest_url":"https:\\/\\/photo-shop.example\\/wp-json\\/tribe\\/events\\/v1\\/events\\/'
              '?page=1&per_page=50&start_date=2026-09-06 00:00:00&end_date=2028-09-07 23:59:59'
              '&status=publish","total":0,"total_pages":0}\n```\n\n\n\n')
 

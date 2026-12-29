@@ -26,13 +26,13 @@ CE_ID = 1600001
 TAMI_WEB = 2549
 TAMI_LOC = 3689
 TAMI_CLOSING = 'Closing Event: The Next Leg of Tami Luchow’s Dis Tour'
-TAMI_CLOSING_URL = 'https://positiveexposure.org/event/closing-event-the-next-leg-of-tami-luchows-dis-tour/'
+TAMI_CLOSING_URL = 'https://photo-gallery.example/event/closing-event-the-next-leg-of-tami-luchows-dis-tour/'
 TAMI_EXHIBIT = (254561, 'The Next Leg of Tami Luchow’s Dis Tour: Vision Quest', TAMI_LOC)
 TAMI_TALK = (277552, 'Tami Luchow’s Dis Tour: Aging with PIZAZZ!', TAMI_LOC)
 
 RU_WEB = 301
 RU_DAY1 = 'Open House New York Weekend: The Climate Imaginarium, Day 1'
-RU_URL = 'https://www.govisland.com/things-to-do/events/open-house-new-york-weekend-the-climate-imaginarium-day-1'
+RU_URL = 'https://www.island.example/things-to-do/events/open-house-new-york-weekend-the-climate-imaginarium-day-1'
 RU_OPEN_HOUSE = (225277, 'RU Open House Weekends', 356)
 RU_OHNY = (226662, 'Open House New York Weekend: The Climate Imaginarium (Day 1)', 4659)
 
@@ -149,7 +149,7 @@ class DismissedPairMergeTests(unittest.TestCase):
     def test_shared_page_other_names_are_not_this_listing(self):
         # The exhibition's own sources sit on the SAME URL under other names;
         # the reception's home (276644) holds the reception name.
-        url = 'https://www.huntingtonarts.org/event/artist-member-jo-wadler-featured-in-instincts/'
+        url = 'https://www.town-arts.example/event/artist-member-jo-wadler-featured-in-instincts/'
         run = (276485, 'Instincts: Schery Markee-Sullivan, Gina Mars and Jo Wadler', 7832)
         talk = (276645, 'Artist Member Jo Wadler featured in Instincts: Art Talk', 7832)
         links, _, _ = run_merge(
@@ -205,7 +205,7 @@ class DismissedHomeVetoUnitTests(unittest.TestCase):
         self.assertIsNone(self.veto({1: [], 2: [('site/e/9', self.NAME, 8)]}))
 
     def test_url_alone_is_not_identity(self):
-        # A festival umbrella's URL carried by every show (United Solo w195).
+        # A festival umbrella's URL carried by every show (United Solo).
         self.assertIsNone(self.veto({1: [], 2: [('site/e/1', 'festival', 8)]}))
         # A listing URL never counts.
         self.assertIsNone(self.veto({1: [], 2: [('site/e/1', self.NAME, 8)]}, url_key=''))

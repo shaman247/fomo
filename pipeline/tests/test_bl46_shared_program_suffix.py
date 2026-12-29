@@ -1,8 +1,8 @@
 """BL46: library classes that share only a format/branch tail are different events.
 
-Half Hollow Hills (w3880) capture cr-131738 listed "CardioFit - Virtual Program
-- Zoom", "Arthritis Exercise - Virtual Program - Zoom" (ce 1570502) and
-"Wednesday Zumba - Virtual Program - Zoom" (ce 1570507), each at its own
+Half Hollow Hills listed "CardioFit - Virtual Program
+- Zoom", "Arthritis Exercise - Virtual Program - Zoom" and
+"Wednesday Zumba - Virtual Program - Zoom", each at its own
 permalink. The shared 23-character " - Virtual Program - Zoom" tail lifted the
 normalized ratio past SAME_CAPTURE_MIN_NAME_RATIO, so the same-capture veto
 let both classes fuse onto e290122 (split by hand in BL45 as e290268/e290269).
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merger
 from test_bl25_same_capture_partition import run_merge
 
-HHH = 'https://hhhlibrary.libcal.com/event/'
+HHH = 'https://lib-two.libcal.com/event/'
 CARDIO = ('CardioFit - Virtual Program - Zoom', HHH + '15700001')
 ARTHRITIS = ('Arthritis Exercise - Virtual Program - Zoom', HHH + '15700002')
 ZUMBA = ('Wednesday Zumba - Virtual Program - Zoom', HHH + '15700003')

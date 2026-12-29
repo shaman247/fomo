@@ -1,7 +1,7 @@
 """Tests for the "Submit <work> for ..." gap found on 2026-11-03.
 
 e312894 "Submit Art and Photography for Lenoir Nature Center's Exhibit"
-(w4718 Westchester County Parks) is an artwork drop-off for an exhibit, not an
+(Westchester County Parks) is an artwork drop-off for an exhibit, not an
 attendable event. It said "Submit" rather than "open call", so no name rule
 fired and it was hand-suppressed at classification. The same start-anchored
 shape covers "Submit by <date> | <show>" entry deadlines (three such rows were

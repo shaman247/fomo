@@ -89,7 +89,7 @@ class ChallengeMarkersTests(unittest.TestCase):
             self.assertTrue(crawler._is_bot_challenge(text))
 
     def test_recaptcha_quota_footer_is_not_a_challenge(self):
-        # w1381 Patchogue Theatre detail page: a short event body followed by a
+        # Patchogue Theatre detail page: a short event body followed by a
         # newsletter form whose reCAPTCHA badge prints the quota notice.
         page = ('# Spyro Gyra\nBUY TICKETS\n#### EVENT DATE\nThursday, Mar 04\n8:00PM\n'
                 + 'Jazz fusion band celebrating fifty years. ' * 40

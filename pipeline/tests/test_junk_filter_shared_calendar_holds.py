@@ -4,16 +4,16 @@ The 2026-08-24 `/run-pipeline` event-type classification pass returned three of
 550 newly-typed events as UNKNOWN — i.e. they were not events at all and had
 reached the public map:
 
-    231355  Closing: Labor Day Weekend 2026   (w2014 New York Society Library)
-    231327  HOLD Kitchen Lithography          (w716  NYC Resistor)
-    231431  Community Sponsored: RMA Book Group (w5242 Greenwich Library)
+    231355  Closing: Labor Day Weekend 2026   (New York Society Library)
+    231327  HOLD Kitchen Lithography          (NYC Resistor)
+    231431  Community Sponsored: RMA Book Group (Greenwich Library)
 
 Each is the visible tip of a class, and each was measured DB-wide before the arm
 shipped. Counts below are from 2026-08-24 over all 199,916 `events` and, for the
 description arm, all 1,130,648 `crawl_events`.
 
 1. `^Closing<sep>` -> `_CLOSURE_NOTICE_NAME_RE`
-   4 matches, all four w2014 holiday closures (28631, 75335, 132286, 231355),
+   4 matches, all four holiday closures (28631, 75335, 132286, 231355),
    0 false positives. The ANCHORING is the whole rule: 33 of the 37 events whose
    name merely starts with "Closing" are real ("Closing Reception", "Closing
    Party for IDENTITIES", "Closing Night With Juilliard Music", "Closing the Gap:
